@@ -150,10 +150,11 @@ namespace Brumeval
         readonly Txt tVolMusic = new Txt(), tVolSfx = new Txt();
 
         // Styles et textures
-        GUIStyle sTitle, sText, sTextMid, sSmall, sTiny, sCenter, sCenterSmall, sBig, sBarNum, sDisc, sDiscBig, sLine;
+        GUIStyle sTitle, sText, sTextMid, sSmall, sTiny, sCenter, sCenterSmall, sBig, sBarNum, sDisc, sDiscBig, sLine, sSkill;
         GUIStyle sBtn, sTab, sCard, sParch, sParchName, sBossName, sNote, sValue;
         GUIStyle bxPanel, bxDark, bxGold, bxParch, bxFake;
-        Texture2D texDisc, texRing, texArrow, texDiamond, texTitle, texEnd;
+        Texture2D texDisc, texRing, texDiamond, texTitle, texEnd;
+        readonly Texture2D[] texArrows = new Texture2D[Art.ArrowSteps];
         bool stylesReady;
         string[] classSkillLines;       // « Tourbillon · Cri de guerre · Rage », préparé une fois par classe
 
@@ -703,7 +704,7 @@ namespace Brumeval
         {
             texDisc = Art.UiDisc;
             texRing = Art.UiRing;
-            texArrow = Art.UiArrow;
+            for (int i = 0; i < texArrows.Length; i++) texArrows[i] = Art.UiArrow(i);
             texDiamond = Art.UiDiamond;
             texTitle = Art.Texture("carte_brumeval");
             texEnd = Art.Texture("carte_lisiere");
@@ -727,6 +728,8 @@ namespace Brumeval
             sBarNum.clipping = TextClipping.Overflow;
             sDisc = TextStyle(15, TextAnchor.MiddleCenter, Color.white, true);
             sDisc.clipping = TextClipping.Overflow;
+            sSkill = TextStyle(15, TextAnchor.MiddleCenter, Color.white, false);     // lignes préparées par SkillLabel
+            sSkill.clipping = TextClipping.Overflow;
             sDiscBig = TextStyle(22, TextAnchor.MiddleCenter, Color.white, false);
             sDiscBig.fontStyle = FontStyle.Bold;
             sDiscBig.clipping = TextClipping.Overflow;
@@ -746,7 +749,7 @@ namespace Brumeval
             bxPanel = BoxStyle(Art.UiBox("panneau", new Color(0.04f, 0.05f, 0.10f, 0.78f), border));
             bxDark = BoxStyle(Art.UiBox("sombre", new Color(0.07f, 0.08f, 0.13f, 0.94f), new Color(0.35f, 0.36f, 0.44f, 0.95f)));
             bxGold = BoxStyle(Art.UiBox("contour_or", new Color(1f, 0.85f, 0.4f, 0f), new Color(1f, 0.85f, 0.4f, 1f)));
-            bxParch = BoxStyle(Art.UiBox("parchemin", new Color(0.87f, 0.78f, 0.59f, 0.98f), new Color(0.45f, 0.30f, 0.15f, 1f)));
+            bxParch = BoxStyle(Art.UiBox("parchemin", new Color(0.87f, 0.78f, 0.59f, 1f), new Color(0.45f, 0.30f, 0.15f, 1f)));
             var up = Art.UiBox("bouton", new Color(0.15f, 0.18f, 0.27f, 0.97f), new Color(0.80f, 0.74f, 0.55f, 1f));
             var down = Art.UiBox("bouton_enfonce", new Color(0.36f, 0.41f, 0.54f, 1f), new Color(1f, 0.95f, 0.75f, 1f));
             bxFake = BoxStyle(up);
@@ -811,13 +814,40 @@ namespace Brumeval
             return true;
         }
 
-        /// Flèche tournée de « angle » degrés (0 = vers la droite, 90 = vers le bas).
-        void DrawArrow(Vector2 center, float size, float angle, Color c)
+        /// Flèche qui pointe dans la direction « dir », donnée en coordonnées d'écran (x vers la droite, y vers le BAS).
+        /// On choisit parmi des flèches déjà tournées (une tous les 15 degrés) : pas de rotation à l'affichage.
+        void DrawArrow(Vector2 center, float size, Vector2 dir, Color c)
         {
-            var m = GUI.matrix;
-            GUI.matrix = m * Matrix4x4.TRS(new Vector3(center.x, center.y, 0f), Quaternion.Euler(0f, 0f, angle), Vector3.one);
-            Tint(texArrow, new Rect(-size * 0.5f, -size * 0.5f, size, size), c);
-            GUI.matrix = m;
+            if (dir.sqrMagnitude < 0.0001f) return;
+            // -dir.y : les flèches sont rangées en tournant vers le haut de l'écran.
+            float turn = Mathf.Atan2(-dir.y, dir.x) / (2f * Mathf.PI);
+            int step = Mathf.RoundToInt(turn * Art.ArrowSteps);
+            step = ((step % Art.ArrowSteps) + Art.ArrowSteps) % Art.ArrowSteps;
+            Tint(texArrows[step], new Rect(center.x - size * 0.5f, center.y - size * 0.5f, size, size), c);
+        }
+
+        /// Nom d'une compétence pour son bouton rond : coupé aux espaces seulement, jamais au milieu d'un mot ;
+        /// si un mot est trop long, c'est la police qui rétrécit. Calculé une fois par compétence.
+        static void SkillLabel(SkillDef sk)
+        {
+            const int perLine = 9;              // lettres par ligne à la taille normale (15)
+            string[] words = sk.name.Split(' ');
+            string text = "", line = "";
+            int longest = 0;
+            foreach (var w in words)
+            {
+                if (line.Length > 0 && line.Length + 1 + w.Length > perLine)
+                {
+                    text += line + "\n";
+                    longest = Mathf.Max(longest, line.Length);
+                    line = w;
+                }
+                else line = line.Length > 0 ? line + " " + w : w;
+            }
+            text += line;
+            longest = Mathf.Max(longest, line.Length);
+            sk.hudLabel = text;
+            sk.hudSize = longest <= perLine ? 15 : Mathf.Max(11, Mathf.FloorToInt(15f * perLine / longest));
         }
 
         /// Bouton rond du jeu : disque teinté, contour clair, état enfoncé (plus clair et un peu réduit),
@@ -998,6 +1028,9 @@ namespace Brumeval
             bandBottom = topY;
             DrawTargetBar(L);
 
+            // Pendant un dialogue ou un choix, les commandes sont rangées : rien ne transparaît sous le parchemin.
+            if (InDialogue) return;
+
             // Manette
             if (joyId != NoPointer)
             {
@@ -1034,7 +1067,9 @@ namespace Brumeval
                     }
                     else
                     {
-                        Shadow(new Rect(r.x + 6, r.y + 12, r.width - 12, r.height - 36), sk.name, sDisc);
+                        if (sk.hudLabel == null) SkillLabel(sk);
+                        sSkill.fontSize = sk.hudSize;
+                        Shadow(new Rect(r.x + 6, r.y + 12, r.width - 12, r.height - 36), sk.hudLabel, sSkill);
                         string cost = passive ? "passif" : tCost[i].Of(sk, Mathf.RoundToInt(sk.mp), "", "", " PM");
                         var old = GUI.color;
                         GUI.color = passive ? new Color(0.8f, 0.8f, 0.8f) : new Color(0.65f, 0.8f, 1f);
@@ -1059,7 +1094,7 @@ namespace Brumeval
             Shadow(new Rect(rMana.x, rMana.y + 14, rMana.width, 26), "Mana", sDisc);
             GUI.Label(new Rect(rMana.x, rMana.y + 42, rMana.width, 22), tMana.Of(null, nMana, "", "x", ""), sBarNum);
 
-            if (npcNear && !InDialogue)
+            if (npcNear)
             {
                 var r = pTalk ? Scaled(rTalk, 0.95f) : rTalk;
                 Box(r, bxDark);
@@ -1175,26 +1210,38 @@ namespace Brumeval
         /// Elle disparaît dès que l'objectif est visible.
         void DrawObjective()
         {
-            if (!g.objValid || g.Cam == null || InDialogue) return;
-            Vector3 sp = g.Cam.WorldToScreenPoint(new Vector3(g.objPos.x, g.objPos.y, 0f));
-            Vector2 q = ToGui(new Vector2(sp.x, sp.y));
-            if (q.x > 30f && q.x < vw - 30f && q.y > 40f && q.y < VH - 40f) return;
+            var L = g.Leader;
+            var cam = g.Cam;
+            if (!g.objValid || cam == null || L == null || InDialogue) return;
 
-            // La flèche reste dans la zone de jeu libre : à droite de la manette, à gauche des boutons ronds,
+            // Objectif déjà à l'écran ? On compare dans le monde, avec ce que voit la caméra.
+            Vector2 camPos = cam.transform.position;
+            float halfH = cam.orthographicSize, halfW = halfH * cam.aspect;
+            if (Mathf.Abs(g.objPos.x - camPos.x) < halfW - 0.5f && Mathf.Abs(g.objPos.y - camPos.y) < halfH - 0.7f) return;
+
+            // Direction : du héros vers l'objectif, dans le monde. À l'écran, y est inversé (le haut du monde est en haut).
+            Vector2 world = g.objPos - L.Pos;
+            if (world.sqrMagnitude < 0.01f) return;
+            Vector2 dir = new Vector2(world.x, -world.y).normalized;
+
+            // Zone de jeu libre : à droite de la manette, à gauche des boutons ronds,
             // sous les bandeaux du haut et la mini-carte, au-dessus des potions.
             float x0 = joyHome.x + JoyR + 30f, x1 = rSkill[0].x - 40f;
             float y0 = rMini.yMax + 50f, y1 = rTalk.y - 30f;
             if (x1 - x0 < 60f || y1 - y0 < 60f) return;
-            var c = new Vector2((x0 + x1) * 0.5f, (y0 + y1) * 0.5f);
-            Vector2 d = q - c;
-            if (d.sqrMagnitude < 1f) return;
-            float hx = (x1 - x0) * 0.5f, hy = (y1 - y0) * 0.5f;
-            float k = Mathf.Min(hx / Mathf.Max(Mathf.Abs(d.x), 0.01f), hy / Mathf.Max(Mathf.Abs(d.y), 0.01f));
-            Vector2 p = c + d * k;
-            float ang = Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg;
+
+            // On part du héros à l'écran (ramené dans la zone libre) et on avance dans la direction jusqu'au bord de la zone.
+            Vector3 sp = cam.WorldToScreenPoint(new Vector3(L.Pos.x, L.Pos.y, 0f));
+            Vector2 start = ToGui(new Vector2(sp.x, sp.y));
+            start.x = Mathf.Clamp(start.x, x0, x1);
+            start.y = Mathf.Clamp(start.y, y0, y1);
+            float tx = dir.x > 0.0001f ? (x1 - start.x) / dir.x : (dir.x < -0.0001f ? (x0 - start.x) / dir.x : float.MaxValue);
+            float ty = dir.y > 0.0001f ? (y1 - start.y) / dir.y : (dir.y < -0.0001f ? (y0 - start.y) / dir.y : float.MaxValue);
+            Vector2 p = start + dir * Mathf.Min(tx, ty);
+
             float size = 46f * (1f + 0.12f * Mathf.Sin(Time.unscaledTime * 5f));
-            DrawArrow(p + new Vector2(2f, 2f), size, ang, new Color(0f, 0f, 0f, 0.5f));
-            DrawArrow(p, size, ang, Gold);
+            DrawArrow(p + new Vector2(2f, 2f), size, dir, new Color(0f, 0f, 0f, 0.5f));
+            DrawArrow(p, size, dir, Gold);
         }
 
         void DrawNotes()
@@ -1296,7 +1343,7 @@ namespace Brumeval
             if (n >= line.Length)
             {
                 float bob = 4f * Mathf.Sin(Time.unscaledTime * 6f);
-                DrawArrow(new Vector2(box.xMax - 36, box.yMax - 34 + bob), 26f, 90f, new Color(0.42f, 0.26f, 0.12f, 0.95f));
+                DrawArrow(new Vector2(box.xMax - 36, box.yMax - 34 + bob), 26f, new Vector2(0f, 1f), new Color(0.42f, 0.26f, 0.12f, 0.95f));
             }
         }
 

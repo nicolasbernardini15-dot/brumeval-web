@@ -12,6 +12,9 @@ namespace Brumeval
         public string id, name, desc;
         public SkillKind kind;
         public float mp, cooldown, power = 1f, range, radius, duration, stun, slow;
+        // Nom mis en forme pour le bouton rond (coupé aux espaces) et taille de police : calculés par l'interface.
+        public string hudLabel;
+        public int hudSize;
     }
 
     public class ClassDef

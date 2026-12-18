@@ -220,18 +220,26 @@ namespace Brumeval
             }
         }
 
-        /// Triangle blanc qui pointe vers la droite (flèche d'objectif, flèche de dialogue).
-        public static Texture2D UiArrow
+        public const int ArrowSteps = 24;       // une flèche tous les 15 degrés
+
+        /// Triangle blanc déjà tourné (flèche d'objectif, flèche de dialogue). « step » va de 0 à ArrowSteps - 1 :
+        /// 0 pointe vers la droite, puis on tourne vers le HAUT de l'écran (sens inverse des aiguilles d'une montre).
+        /// Les flèches sont dessinées dans le bon sens dès la création : aucune rotation au moment de l'affichage.
+        public static Texture2D UiArrow(int step)
         {
-            get
+            step = ((step % ArrowSteps) + ArrowSteps) % ArrowSteps;
+            float ang = step * (2f * Mathf.PI / ArrowSteps);
+            float ca = Mathf.Cos(ang), sa = Mathf.Sin(ang);
+            return UiTex("ui_fleche_" + step, 64, (x, y) =>
             {
-                return UiTex("ui_fleche", 64, (x, y) =>
-                {
-                    float left = x - 10f;
-                    float side = (56f - x) * 0.55f - Mathf.Abs(y - 32f);
-                    return new Color(1f, 1f, 1f, Mathf.Clamp01(Mathf.Min(left, side) / 1.5f));
-                });
-            }
+                // Dans une texture, la ligne 0 est en bas : y monte vers le haut de l'écran.
+                float px = x - 32f, py = y - 32f;
+                float u = px * ca + py * sa;            // le long de la flèche
+                float v = -px * sa + py * ca;           // en travers
+                float back = u + 20f;
+                float side = (24f - u) * 0.55f - Mathf.Abs(v);
+                return new Color(1f, 1f, 1f, Mathf.Clamp01(Mathf.Min(back, side) / 1.5f));
+            });
         }
 
         /// Petit losange blanc (repère de quête principale).
