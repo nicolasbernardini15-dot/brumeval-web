@@ -232,7 +232,7 @@ namespace Brumeval
             float ca = Mathf.Cos(ang), sa = Mathf.Sin(ang);
             return UiTex("ui_fleche_" + step, 64, (x, y) =>
             {
-                // Dans une texture, la ligne 0 est en bas : y monte vers le haut de l'écran.
+                // Angle compté dans le repère de l'écran (voir Hud.DrawArrow).
                 float px = x - 32f, py = y - 32f;
                 float u = px * ca + py * sa;            // le long de la flèche
                 float v = -px * sa + py * ca;           // en travers

@@ -819,8 +819,9 @@ namespace Brumeval
         void DrawArrow(Vector2 center, float size, Vector2 dir, Color c)
         {
             if (dir.sqrMagnitude < 0.0001f) return;
-            // -dir.y : les flèches sont rangées en tournant vers le haut de l'écran.
-            float turn = Mathf.Atan2(-dir.y, dir.x) / (2f * Mathf.PI);
+            // GUI.DrawTexture affiche la ligne 0 de la texture en haut : l'angle se prend donc tel quel
+            // dans le repère de l'écran (y vers le bas). Vérifié à l'écran dans Unity (bêta 0.4).
+            float turn = Mathf.Atan2(dir.y, dir.x) / (2f * Mathf.PI);
             int step = Mathf.RoundToInt(turn * Art.ArrowSteps);
             step = ((step % Art.ArrowSteps) + Art.ArrowSteps) % Art.ArrowSteps;
             Tint(texArrows[step], new Rect(center.x - size * 0.5f, center.y - size * 0.5f, size, size), c);
