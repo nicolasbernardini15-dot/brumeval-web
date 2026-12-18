@@ -13,6 +13,8 @@ namespace Brumeval
         static bool[,] blocked;
         static char[,] cells;
         static GameObject root;
+        // Sorties de la carte en cours : carte de destination -> (somme x, somme y, nombre de cases).
+        static readonly Dictionary<string, Vector3> exitAcc = new Dictionary<string, Vector3>();
 
         const string Blocking = "#~THDFLS";
 
@@ -41,12 +43,38 @@ namespace Brumeval
                 && !BlockedAt(p.x - r, p.y + r) && !BlockedAt(p.x + r, p.y + r);
         }
 
+        /// Position (centre des cases) de la sortie qui mène à la carte « toMap ». Sert à la flèche d'objectif.
+        public static bool ExitTo(string toMap, out Vector2 pos)
+        {
+            Vector3 v;
+            if (toMap != null && exitAcc.TryGetValue(toMap, out v) && v.z > 0f)
+            {
+                pos = new Vector2(v.x / v.z, v.y / v.z);
+                return true;
+            }
+            pos = Vector2.zero;
+            return false;
+        }
+
+        /// Retire la carte en cours (retour à l'écran titre).
+        public static void Unload()
+        {
+            var g = Game.I;
+            if (root != null) Object.Destroy(root);
+            root = null;
+            map = null;
+            exitAcc.Clear();
+            g.mobs.Clear();
+            g.npcs.Clear();
+        }
+
         public static void Load(string id, char spawn)
         {
             var g = Game.I;
             if (root != null) Object.Destroy(root);
             g.mobs.Clear();
             g.npcs.Clear();
+            exitAcc.Clear();
 
             map = Database.Maps[id];
             H = map.rows.Length;
@@ -113,6 +141,14 @@ namespace Brumeval
                     }
 
                     if (c == spawn && !spawnFound) { spawnPos = p; spawnFound = true; }
+
+                    ExitDef exit;
+                    if (map.exits.TryGetValue(c, out exit))
+                    {
+                        Vector3 acc;
+                        exitAcc.TryGetValue(exit.map, out acc);
+                        exitAcc[exit.map] = acc + new Vector3(p.x, p.y, 1f);
+                    }
 
                     string eid;
                     if (map.npcs.TryGetValue(c, out eid))

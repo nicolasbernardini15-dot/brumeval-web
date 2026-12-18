@@ -6,7 +6,7 @@ using UnityEngine.InputSystem;
 
 namespace Brumeval
 {
-    public enum GKey { Up, Down, Left, Right, Attack, Skill1, Skill2, Skill3, Potion, Interact, Switch, Menu }
+    public enum GKey { Up, Down, Left, Right, Attack, Skill1, Skill2, Skill3, Potion, Interact, Switch, Menu, Dodge }
 
     public struct PointerInfo
     {
@@ -96,6 +96,7 @@ namespace Brumeval
                 case GKey.Potion: return new[] { Key.R };
                 case GKey.Interact: return new[] { Key.E, Key.Enter };
                 case GKey.Switch: return new[] { Key.Tab };
+                case GKey.Dodge: return new[] { Key.LeftShift, Key.X };
                 default: return new[] { Key.Escape };
             }
         }
@@ -131,6 +132,7 @@ namespace Brumeval
                 case GKey.Potion: return new[] { KeyCode.R };
                 case GKey.Interact: return new[] { KeyCode.E, KeyCode.Return };
                 case GKey.Switch: return new[] { KeyCode.Tab };
+                case GKey.Dodge: return new[] { KeyCode.LeftShift, KeyCode.X };
                 default: return new[] { KeyCode.Escape };
             }
         }

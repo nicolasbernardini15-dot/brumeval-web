@@ -17,6 +17,7 @@ namespace Brumeval
     public class ClassDef
     {
         public string id, name, role;
+        public string pitch = "";              // phrase de rôle affichée au choix de classe
         public Color color;
         public float hp, mp, atk, def, hpLv, mpLv, atkLv, defLv, range, interval, speed = 3.6f, crit;
         public bool ranged;
@@ -30,6 +31,17 @@ namespace Brumeval
         public float hp, atk, def, speed, range = 1f, interval = 1.2f, aggro = 4f, scale = 0.9f;
         public int level = 1, xp, goldMin, goldMax;
         public bool boss;
+
+        // Annonce avant l'attaque de base : le monstre recule pendant « windup » secondes puis bondit (0 = coup direct).
+        public float windup;
+
+        // --- Réglages des boss (ignorés pour les monstres ordinaires)
+        public float slamRadius = 2.4f, slamDelay = 0.9f, slamMult = 1.7f;                              // piétinement
+        public float ring2Radius = 3.6f, ring2Delay = 0.6f, ring2Mult = 1.2f;                           // 2e anneau (phase 2)
+        public float chargeDelay = 0.8f, chargeMult = 1.5f, chargeSpeed = 15f, chargeLength = 8f, chargeWidth = 1f;   // charge
+        public float specialEvery = 6f, specialEveryP2 = 3.8f;                                          // rythme des attaques spéciales
+        public float phase2At = 0.5f, phase2Speed = 1.2f;                                               // phase 2 sous ce ratio de PV
+        public string phase2Msg = "";
     }
 
     public class ItemDef
@@ -84,6 +96,32 @@ namespace Brumeval
         public static readonly Dictionary<string, MapDef> Maps = new Dictionary<string, MapDef>();
         public static readonly string[] Shop = { "potion_soin", "potion_mana", "arme_fer", "armure_cuir" };
 
+        // --- Chapitre en cours et textes d'habillage
+        public const string Version = "Bêta 0.4";
+        public const string GameTitle = "Les Veilleurs de Brumeval";
+        public const string GameSubtitle = "Quand la lanterne s'éteint, quelque chose remonte de la crypte.";
+        public const string ChapterLabel = "Chapitre 1";
+        public const string ChapterName = "La lanterne éteinte";
+        public const string ChapterEndQuest = "q_cerf";
+        public const string ChapterTeaser = "Le Marais des Lanternes vous attend… (chapitre 2 en préparation)";
+        public const float ChapterCardTime = 2.5f;
+
+        // --- Astuces de première fois (une seule fois chacune). Même ordre dans les trois tableaux.
+        public const int TipAttack = 0, TipSkill = 1, TipTalk = 2;
+        public static readonly string[] TipIds = { "attaque", "competence", "parler" };
+        public static readonly string[] TipsTouch =
+        {
+            "Maintiens Attaque : ton héros va au contact",
+            "Point de compétence gagné : Menu > Compétences",
+            "Touche Parler pour discuter"
+        };
+        public static readonly string[] TipsKeys =
+        {
+            "Maintiens Espace : ton héros va au contact",
+            "Point de compétence gagné : Échap > Compétences",
+            "Appuie sur E pour parler"
+        };
+
         public static ClassDef Class(string id)
         {
             foreach (var c in Classes) if (c.id == id) return c;
@@ -128,7 +166,7 @@ namespace Brumeval
             var rage = S("rage", "Rage", SkillKind.Passive, 0, 0, 1f, "Passif : frappe plus fort sous 50 % de PV.");
             Classes.Add(new ClassDef
             {
-                id = "barbare", name = "Barbare", role = "Dégâts de zone, résistant", color = new Color(0.78f, 0.36f, 0.24f),
+                id = "barbare", name = "Barbare", role = "Dégâts de zone, résistant", pitch = "Fonce dans la mêlée et frappe tout ce qui l'entoure. Simple et solide.", color = new Color(0.78f, 0.36f, 0.24f),
                 hp = 130, mp = 30, atk = 13, def = 5, hpLv = 16, mpLv = 3, atkLv = 2.6f, defLv = 1.0f,
                 range = 1.2f, interval = 1.0f, crit = 0.08f, skills = new[] { tourbillon, cri, rage }
             });
@@ -141,7 +179,7 @@ namespace Brumeval
             var priere = S("priere_lumiere", "Prière de lumière", SkillKind.Heal, 12, 9, 1.2f, "Soigne l'allié le plus blessé.");
             Classes.Add(new ClassDef
             {
-                id = "templier", name = "Templier", role = "Tank, protège le groupe", color = new Color(0.86f, 0.78f, 0.45f),
+                id = "templier", name = "Templier", role = "Tank, protège le groupe", pitch = "Encaisse à la place des autres, étourdit, et soigne quand ça tourne mal.", color = new Color(0.86f, 0.78f, 0.45f),
                 hp = 150, mp = 40, atk = 10, def = 8, hpLv = 18, mpLv = 4, atkLv = 2.0f, defLv = 1.5f,
                 range = 1.1f, interval = 1.1f, crit = 0.05f, skills = new[] { justice, provoc, priere }
             });
@@ -154,7 +192,7 @@ namespace Brumeval
             var critiques = S("coups_critiques", "Coups critiques", SkillKind.Passive, 0, 0, 1f, "Passif : augmente les chances de critique.");
             Classes.Add(new ClassDef
             {
-                id = "voleur", name = "Voleur", role = "Gros dégâts sur une cible", color = new Color(0.55f, 0.42f, 0.72f),
+                id = "voleur", name = "Voleur", role = "Gros dégâts sur une cible", pitch = "Rapide mais fragile. Surgit dans le dos de l'ennemi et frappe fort.", color = new Color(0.55f, 0.42f, 0.72f),
                 hp = 95, mp = 35, atk = 14, def = 4, hpLv = 11, mpLv = 3, atkLv = 3.0f, defLv = 0.8f,
                 range = 1.0f, interval = 0.7f, crit = 0.15f, skills = new[] { doubleFrappe, pasOmbre, critiques }
             });
@@ -168,7 +206,7 @@ namespace Brumeval
             piege.radius = 1.8f; piege.stun = 1.5f;
             Classes.Add(new ClassDef
             {
-                id = "chasseur", name = "Chasseur de l'ombre", role = "Distance, affaiblit l'ennemi", color = new Color(0.30f, 0.62f, 0.50f),
+                id = "chasseur", name = "Chasseur de l'ombre", role = "Distance, affaiblit l'ennemi", pitch = "Tire de loin, pose des pièges et rend sa proie vulnérable.", color = new Color(0.30f, 0.62f, 0.50f),
                 hp = 100, mp = 40, atk = 12, def = 4, hpLv = 12, mpLv = 4, atkLv = 2.6f, defLv = 0.8f,
                 range = 5f, interval = 1.1f, crit = 0.10f, ranged = true, skills = new[] { tir, faiblesse, piege }
             });
@@ -181,7 +219,7 @@ namespace Brumeval
             lumiere.range = 6f;
             Classes.Add(new ClassDef
             {
-                id = "pretre", name = "Prêtre", role = "Soins et bénédictions", color = new Color(0.85f, 0.85f, 0.95f),
+                id = "pretre", name = "Prêtre", role = "Soins et bénédictions", pitch = "Garde le groupe debout : soins, bénédictions et traits de lumière.", color = new Color(0.85f, 0.85f, 0.95f),
                 hp = 90, mp = 70, atk = 9, def = 3, hpLv = 10, mpLv = 7, atkLv = 1.8f, defLv = 0.7f,
                 range = 4.5f, interval = 1.3f, crit = 0.05f, ranged = true, skills = new[] { soin, benediction, lumiere }
             });
@@ -194,7 +232,7 @@ namespace Brumeval
             var bouclier = S("bouclier_mana", "Bouclier de mana", SkillKind.Shield, 12, 14, 1.5f, "Absorbe les prochains dégâts.");
             Classes.Add(new ClassDef
             {
-                id = "archimage", name = "Archimage", role = "Magie de zone", color = new Color(0.30f, 0.50f, 0.90f),
+                id = "archimage", name = "Archimage", role = "Magie de zone", pitch = "Feu et givre sur toute une zone. Dévastateur, mais à protéger.", color = new Color(0.30f, 0.50f, 0.90f),
                 hp = 80, mp = 80, atk = 13, def = 2, hpLv = 9, mpLv = 8, atkLv = 2.8f, defLv = 0.6f,
                 range = 5f, interval = 1.3f, crit = 0.06f, ranged = true, skills = new[] { feu, givre, bouclier }
             });
@@ -202,10 +240,10 @@ namespace Brumeval
 
         static void BuildMonsters()
         {
-            Monsters["loup"] = new MonsterDef { id = "loup", level = 2, name = "Loup gris", color = new Color(0.50f, 0.52f, 0.58f), hp = 42, atk = 9, def = 2, speed = 3.0f, aggro = 4.5f, xp = 12, goldMin = 2, goldMax = 5 };
+            Monsters["loup"] = new MonsterDef { id = "loup", level = 2, name = "Loup gris", color = new Color(0.50f, 0.52f, 0.58f), hp = 42, atk = 9, def = 2, speed = 3.0f, aggro = 4.5f, xp = 12, goldMin = 2, goldMax = 5, windup = 0.25f };
             Monsters["champignon"] = new MonsterDef { id = "champignon", level = 1, name = "Champignon rôdeur", color = new Color(0.72f, 0.30f, 0.42f), hp = 30, atk = 7, def = 1, speed = 1.8f, aggro = 3.5f, xp = 9, goldMin = 1, goldMax = 4, scale = 0.8f };
             Monsters["slime"] = new MonsterDef { id = "slime", level = 3, name = "Slime de mousse", color = new Color(0.36f, 0.66f, 0.30f), hp = 55, atk = 8, def = 4, speed = 1.6f, aggro = 3.5f, xp = 14, goldMin = 2, goldMax = 6 };
-            Monsters["cerf"] = new MonsterDef { id = "cerf", level = 6, name = "Grand Cerf blanc", color = new Color(0.92f, 0.93f, 0.98f), hp = 520, atk = 20, def = 6, speed = 3.2f, range = 1.5f, interval = 1.4f, aggro = 6f, xp = 220, goldMin = 60, goldMax = 90, boss = true, scale = 1.6f };
+            Monsters["cerf"] = new MonsterDef { id = "cerf", level = 6, name = "Grand Cerf blanc", color = new Color(0.92f, 0.93f, 0.98f), hp = 520, atk = 20, def = 6, speed = 3.2f, range = 1.5f, interval = 1.4f, aggro = 6f, xp = 220, goldMin = 60, goldMax = 90, boss = true, scale = 1.6f, phase2Msg = "Le Cerf se cabre !" };
         }
 
         static void BuildItems()

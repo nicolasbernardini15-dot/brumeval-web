@@ -23,6 +23,43 @@ namespace Brumeval
         public List<int> qStates = new List<int>();
         public List<int> qProg = new List<int>();
         public List<string> bosses = new List<string>();
+        // Ajoutés en bêta 0.4 : absents des anciennes sauvegardes, ils valent alors 0.
+        public float playTime;
+        public int kills;
+    }
+
+    /// Réglages du joueur, enregistrés à part de la sauvegarde (ils survivent à une nouvelle partie).
+    public static class Settings
+    {
+        public static float music = 0.8f, sfx = 0.8f;      // volumes de 0 à 1
+        public static bool joyFixed;                       // manette fixe (sinon flottante)
+        public static bool shake = true;                   // secousses d'écran
+
+        const string Prefix = "brumeval_opt_";
+
+        public static void Load()
+        {
+            music = Mathf.Clamp01(PlayerPrefs.GetFloat(Prefix + "musique", 0.8f));
+            sfx = Mathf.Clamp01(PlayerPrefs.GetFloat(Prefix + "effets", 0.8f));
+            joyFixed = PlayerPrefs.GetInt(Prefix + "manette_fixe", 0) == 1;
+            shake = PlayerPrefs.GetInt(Prefix + "secousses", 1) == 1;
+        }
+
+        public static void Save()
+        {
+            PlayerPrefs.SetFloat(Prefix + "musique", music);
+            PlayerPrefs.SetFloat(Prefix + "effets", sfx);
+            PlayerPrefs.SetInt(Prefix + "manette_fixe", joyFixed ? 1 : 0);
+            PlayerPrefs.SetInt(Prefix + "secousses", shake ? 1 : 0);
+            PlayerPrefs.Save();
+        }
+
+        public static bool TipSeen(string id) { return PlayerPrefs.GetInt(Prefix + "astuce_" + id, 0) == 1; }
+
+        public static void SetTipSeen(string id, bool seen)
+        {
+            PlayerPrefs.SetInt(Prefix + "astuce_" + id, seen ? 1 : 0);
+        }
     }
 
     /// Chef d'orchestre : se crée tout seul au lancement (aucune scène à préparer),
@@ -42,20 +79,51 @@ namespace Brumeval
         readonly Dictionary<string, int> talkIdx = new Dictionary<string, int>();
 
         public Hud hud;
-        public bool modal, started;
+        public bool started;
+        public bool busy;                   // fondu en cours (changement de carte, chargement, défaite) : le jeu attend
+        public float freezeUntil;
+        float shake;
         public string mapId = "brumeval";
         public int gold;
         public int leaderIdx;
 
+        // Statistiques de la partie (sauvegardées, affichées à la fin du chapitre)
+        public float playTime;
+        public int kills;
+
+        // Boss en plein combat (null sinon) : barre de boss, musique, pas de retour des monstres ordinaires.
+        public Actor bossActive;
+
+        // Prochain objectif de la quête principale (flèche au bord de l'écran, point sur la mini-carte).
+        public bool objValid;
+        public Vector2 objPos;
+        public string lastQuestId = "";     // dernière quête acceptée (suivi de quête)
+
         Camera cam;
         Transform vignette;
-        AudioSource music, sfx;
+        AudioSource musicCur, musicOld, sfx;
+        float musicCurK, musicOldK;         // avancement des fondus (0 à 1)
         string curMusic;
-        bool wiping, snapCam;
-        float exitLock;
+        bool wiping, snapCam, inInn;
+        float exitLock, nextSlowTick;
+        int session;                        // change à chaque nouvelle partie, chargement ou retour au titre
+        readonly Dictionary<string, AudioClip> sfxCache = new Dictionary<string, AudioClip>();
+        readonly bool[] tipSeen = new bool[Database.TipIds.Length];
 
         const int MercenaryPrice = 60;
         static readonly string[] MercNames = { "Brenn", "Sora", "Talis", "Mirko", "Ivy", "Corwin" };
+
+        // --- Réglages
+        const float MusicBase = 0.6f;       // volume de la musique quand le réglage est à 100 %
+        const float MusicFade = 1f;         // fondu enchaîné entre deux morceaux
+        const float TalkRange = 1.7f;
+        const float HitStop = 0.045f, HitStopCrit = 0.09f;
+        const float WipeDelay = 1.4f;       // temps laissé au message de défaite avant le fondu
+
+        public Camera Cam { get { return cam; } }
+
+        /// Vrai quand le jeu doit attendre : menu, dialogue, écran de fin, fondu…
+        public bool modal { get { return busy || hud == null || hud.Blocking; } }
 
         public Actor Leader
         {
@@ -87,6 +155,8 @@ namespace Brumeval
             I = this;
             Application.targetFrameRate = 60;
             if (Application.isMobilePlatform) Screen.orientation = ScreenOrientation.LandscapeLeft;
+            Settings.Load();
+            for (int i = 0; i < tipSeen.Length; i++) tipSeen[i] = Settings.TipSeen(Database.TipIds[i]);
 
             cam = Camera.main;
             if (cam == null)
@@ -111,10 +181,14 @@ namespace Brumeval
             sr.sortingOrder = 5900;
             vignette = v.transform;
 
-            music = gameObject.AddComponent<AudioSource>();
-            music.loop = true;
-            music.volume = 0.6f;
+            // Deux pistes de musique pour le fondu enchaîné, une piste pour les effets.
+            musicCur = gameObject.AddComponent<AudioSource>();
+            musicOld = gameObject.AddComponent<AudioSource>();
+            musicCur.loop = musicOld.loop = true;
+            musicCur.playOnAwake = musicOld.playOnAwake = false;
+            musicCur.volume = musicOld.volume = 0f;
             sfx = gameObject.AddComponent<AudioSource>();
+            sfx.playOnAwake = false;
 
             hud = gameObject.AddComponent<Hud>();
             PlayMusic("titre");
@@ -136,8 +210,29 @@ namespace Brumeval
             return a;
         }
 
+        /// Nouvelle partie : fondu au noir, carton de chapitre, puis l'introduction.
         public void NewGame(ClassDef heroClass)
         {
+            if (busy) return;
+            StartCoroutine(NewGameRoutine(heroClass));
+        }
+
+        IEnumerator NewGameRoutine(ClassDef heroClass)
+        {
+            busy = true;
+            yield return hud.Fade(1f);
+            SetupNewGame(heroClass);
+            hud.EnterPlay();
+            hud.ShowCard(Database.ChapterLabel, Database.ChapterName, Database.ChapterCardTime);
+            yield return new WaitForSecondsRealtime(Database.ChapterCardTime);
+            hud.Intro();
+            busy = false;
+            yield return hud.Fade(0f);
+        }
+
+        void SetupNewGame(ClassDef heroClass)
+        {
+            session++;
             ClearParty();
             gold = 30;
             inv.Clear();
@@ -146,6 +241,17 @@ namespace Brumeval
             qProg.Clear();
             bosses.Clear();
             talkIdx.Clear();
+            playTime = 0f;
+            kills = 0;
+            lastQuestId = "";
+            inInn = false;
+            wiping = false;
+            // Un nouveau joueur revoit les astuces de première fois.
+            for (int i = 0; i < tipSeen.Length; i++)
+            {
+                tipSeen[i] = false;
+                Settings.SetTipSeen(Database.TipIds[i], false);
+            }
 
             AddHero(heroClass, "Ilan", 1);
             var companion = heroClass.id == "pretre" ? Database.Class("templier") : Database.Class("pretre");
@@ -153,7 +259,52 @@ namespace Brumeval
 
             started = true;
             World.Load("brumeval", '@');
-            hud.Intro();
+        }
+
+        /// « Continuer » depuis l'écran titre.
+        public void ContinueGame()
+        {
+            if (busy) return;
+            StartCoroutine(ContinueRoutine());
+        }
+
+        IEnumerator ContinueRoutine()
+        {
+            busy = true;
+            yield return hud.Fade(1f);
+            if (LoadGame())
+            {
+                hud.EnterPlay();
+                hud.Toast(World.map.name);
+            }
+            else hud.Toast("Sauvegarde illisible");
+            busy = false;
+            yield return hud.Fade(0f);
+        }
+
+        /// Retour à l'écran titre (la partie est sauvegardée avant).
+        public void ToTitle()
+        {
+            if (busy) return;
+            StartCoroutine(ToTitleRoutine());
+        }
+
+        IEnumerator ToTitleRoutine()
+        {
+            busy = true;
+            if (started && party.Count > 0) Save();
+            yield return hud.Fade(1f);
+            session++;
+            started = false;
+            wiping = false;
+            bossActive = null;
+            objValid = false;
+            World.Unload();
+            ClearParty();
+            hud.EnterTitle();
+            PlayMusic("titre");
+            busy = false;
+            yield return hud.Fade(0f);
         }
 
         // ------------------------------------------------------------------ boucle
@@ -161,10 +312,24 @@ namespace Brumeval
         void Update()
         {
             InputBridge.Poll();
+            // Si un menu ou un dialogue se referme pendant cette image, la touche qui l'a refermé
+            // ne doit pas agir en plus dans le jeu (reparler au PNJ, rouvrir le menu).
+            bool wasModal = modal;
             hud.Tick();
-            if (!started) return;
+            FadeMusic();
+            if (!started) { PlayMusic("titre"); return; }
+
+            // Le temps de jeu ne compte pas les longues pauses (onglet en arrière-plan).
+            playTime += Mathf.Min(Time.unscaledDeltaTime, 0.25f);
             UpdateMusic();
-            if (modal) return;
+            if (Time.time >= nextSlowTick)
+            {
+                // Calculs qui n'ont pas besoin d'être refaits à chaque image.
+                nextSlowTick = Time.time + 0.25f;
+                UpdateObjective();
+                if (!modal) CheckTips();
+            }
+            if (modal || wasModal) return;
 
             var L = Leader;
             if (L == null) return;
@@ -175,16 +340,41 @@ namespace Brumeval
             if (InputBridge.Down(GKey.Skill2)) L.UseSkill(1);
             if (InputBridge.Down(GKey.Skill3)) L.UseSkill(2);
             if (InputBridge.Down(GKey.Potion)) UsePotion();
+            if (InputBridge.Down(GKey.Dodge)) DoDodge();
             if (InputBridge.Down(GKey.Interact)) TryTalk();
             if (InputBridge.Down(GKey.Menu)) hud.OpenMenu();
 
             ExitDef ex;
-            if (!L.dead && Time.time > exitLock && World.map != null && World.map.exits.TryGetValue(World.CellAt(L.Pos), out ex))
+            if (!L.dead && !wiping && Time.time > exitLock && World.map != null && World.map.exits.TryGetValue(World.CellAt(L.Pos), out ex))
             {
-                exitLock = Time.time + 1f;
-                World.Load(ex.map, ex.spawn);
-                hud.Toast(World.map.name);
+                exitLock = Time.time + 1.5f;
+                StartCoroutine(ChangeMap(ex.map, ex.spawn));
             }
+        }
+
+        /// Changement de carte avec fondu au noir.
+        IEnumerator ChangeMap(string map, char spawn)
+        {
+            busy = true;
+            yield return hud.Fade(1f);
+            World.Load(map, spawn);
+            UpdateObjective();
+            hud.Toast(World.map.name);
+            busy = false;
+            yield return hud.Fade(0f);
+        }
+
+        /// Esquive du héros contrôlé, dans la direction de la manette (ou droit devant).
+        public void DoDodge()
+        {
+            var L = Leader;
+            if (L != null) L.Dodge(hud.joy + InputBridge.KeyboardMove());
+        }
+
+        public void Shake(float amount)
+        {
+            if (!Settings.shake) return;
+            shake = Mathf.Max(shake, amount);
         }
 
         void LateUpdate()
@@ -202,6 +392,12 @@ namespace Brumeval
             var dest = new Vector3(x, y, -10f);
             cam.transform.position = snapCam ? dest : Vector3.Lerp(cam.transform.position, dest, 1f - Mathf.Exp(-10f * Time.deltaTime));
             snapCam = false;
+            if (shake > 0.001f)
+            {
+                Vector2 o = Random.insideUnitCircle * shake;
+                cam.transform.position += new Vector3(o.x, o.y, 0f);
+                shake = Mathf.MoveTowards(shake, 0f, Time.deltaTime * 0.9f);
+            }
         }
 
         public void PlaceParty(Vector2 pos)
@@ -214,8 +410,10 @@ namespace Brumeval
                 if (!World.Walkable(p, 0.28f)) p = pos;
                 party[i].transform.position = p;
                 party[i].target = null;
+                party[i].knock = Vector2.zero;
             }
             snapCam = true;
+            shake = 0f;
         }
 
         // ------------------------------------------------------------------ groupe
@@ -242,20 +440,22 @@ namespace Brumeval
                 if (!party[i].dead) { leaderIdx = i; return; }
         }
 
+        /// Camp adverse de « a ». Attention : la liste contient aussi les K.O. (tester « dead »).
+        /// On renvoie la liste elle-même pour ne rien allouer à chaque image.
         public List<Actor> Foes(Actor a)
         {
-            var src = a.team == Team.Party ? mobs : party;
-            var r = new List<Actor>();
-            foreach (var x in src) if (x != null && !x.dead) r.Add(x);
-            return r;
+            return a.team == Team.Party ? mobs : party;
         }
 
         public Actor Nearest(Actor a, float range)
         {
             Actor best = null;
             float bd = range;
-            foreach (var f in Foes(a))
+            var src = Foes(a);
+            for (int i = 0; i < src.Count; i++)
             {
+                var f = src[i];
+                if (f == null || f.dead) continue;
                 float d = (f.Pos - a.Pos).magnitude;
                 if (d <= bd) { bd = d; best = f; }
             }
@@ -289,6 +489,9 @@ namespace Brumeval
             return best;
         }
 
+        /// PNJ à portée de voix du héros contrôlé (bouton « Parler »).
+        public Npc TalkTarget() { return NearestNpc(TalkRange); }
+
         // ------------------------------------------------------------------ combat
 
         public void Damage(Actor src, Actor tgt, float mult)
@@ -307,7 +510,22 @@ namespace Brumeval
             if (crit) a *= 1.8f;
             if (Time.time < tgt.vulnUntil) a *= 1.3f;
             float d = Mathf.Max(1f, a * Random.Range(0.9f, 1.1f) - tgt.def * 0.6f);
-            tgt.TakeDamage(d, src, crit);
+            if (!tgt.TakeDamage(d, src, crit)) return;          // esquivé : aucun effet d'impact
+
+            Sfx(crit ? "critique" : "coup");
+
+            // Sensation d'impact : arrêt sur image et secousse pour les coups du héros contrôlé, recul des monstres.
+            if (src.team == Team.Party)
+            {
+                if (src == Leader)
+                {
+                    freezeUntil = Time.time + (crit ? HitStopCrit : HitStop);
+                    if (crit || mult >= 1.5f) Shake(crit ? 0.16f : 0.09f);
+                }
+                if (!tgt.dead && tgt.mob != null && !tgt.mob.boss)
+                    tgt.knock = (tgt.Pos - src.Pos).normalized * (crit ? 7f : 4f);
+            }
+            else if (tgt == Leader) Shake(0.1f);
         }
 
         public static int XpNeed(int level)
@@ -319,6 +537,7 @@ namespace Brumeval
         {
             if (p.dead) return;
             p.xp += amount;
+            bool leveled = false;
             while (p.xp >= XpNeed(p.level))
             {
                 p.xp -= XpNeed(p.level);
@@ -327,17 +546,30 @@ namespace Brumeval
                 p.Recompute(false);
                 p.hp = p.maxHp;
                 p.mp = p.maxMp;
+                leveled = true;
                 Fx.Text(p.Pos, "Niveau " + p.level + " !", new Color(1f, 0.9f, 0.4f), 0.45f);
                 hud.Toast(p.displayName + " passe niveau " + p.level);
+            }
+            if (leveled)
+            {
+                Fx.Ring(p.Pos, 1.4f, new Color(1f, 0.9f, 0.4f, 0.5f), 0.5f);
+                Sfx("niveau");
+                Tip(Database.TipSkill);
             }
         }
 
         public void OnKill(Actor m)
         {
             var md = m.mob;
+            kills++;
+            Sfx("mort_monstre");
             int g = Random.Range(md.goldMin, md.goldMax + 1);
             gold += g;
-            Fx.Text(m.Pos + Vector2.up * 0.3f, "+" + g + " or", new Color(1f, 0.85f, 0.3f), 0.3f);
+            if (g > 0)
+            {
+                Fx.Text(m.Pos + Vector2.up * 0.3f, "+" + g + " or", new Color(1f, 0.85f, 0.3f), 0.3f);
+                Fx.Coins(m.Pos, Mathf.Clamp(2 + g / 2, 3, md.boss ? 14 : 7));
+            }
             foreach (var p in party) GainXp(p, md.xp);
 
             foreach (var q in Database.Quests)
@@ -362,9 +594,11 @@ namespace Brumeval
             {
                 bosses.Add(md.id);
                 PlayJingle();
+                Shake(0.25f);
                 hud.Toast("Victoire : " + md.name + " est vaincu !");
             }
             RefreshMarkers();
+            UpdateObjective();
         }
 
         public void OnPartyDeath()
@@ -376,16 +610,27 @@ namespace Brumeval
             if (Leader.dead) SwitchToNextAlive();
         }
 
+        /// Défaite du groupe : message, fondu, retour au village. Les quêtes gardent leur progression.
         IEnumerator Wipe()
         {
             wiping = true;
-            hud.Toast("Le groupe est tombé...");
-            yield return new WaitForSeconds(2.2f);
+            int mySession = session;
+            hud.Toast("Le groupe est tombé…");
+            yield return new WaitForSeconds(WipeDelay);
+            while (busy) yield return null;          // un autre fondu est en cours : on attend son tour
+            // Le joueur est revenu au titre entre-temps : cette défaite ne concerne plus la partie en cours.
+            if (mySession != session || !started) yield break;
+            busy = true;
+            yield return hud.Fade(1f);
             gold = gold * 9 / 10;
             foreach (var p in party) p.Revive(0.5f);
             World.Load("brumeval", '@');
+            UpdateObjective();
+            hud.EnterPlay();
             hud.Say("Corentin, aubergiste", new[] { "On vous a ramenés de la lisière, à moitié gelés. La brume vous a pris un peu d'or au passage." }, null);
+            busy = false;
             wiping = false;
+            yield return hud.Fade(0f);
         }
 
         // ------------------------------------------------------------------ objets
@@ -442,6 +687,7 @@ namespace Brumeval
                 RemoveItem(id, 1);
                 if (d.healHp > 0) { hero.hp = Mathf.Min(hero.maxHp, hero.hp + d.healHp); Fx.Text(hero.Pos, "+" + d.healHp, new Color(0.5f, 1f, 0.6f)); }
                 if (d.healMp > 0) { hero.mp = Mathf.Min(hero.maxMp, hero.mp + d.healMp); Fx.Text(hero.Pos, "+" + d.healMp + " PM", new Color(0.5f, 0.7f, 1f)); }
+                Sfx("soin");
                 return true;
             }
             if (d.kind == ItemKind.Weapon || d.kind == ItemKind.Armor)
@@ -532,14 +778,42 @@ namespace Brumeval
             switch (q.type)
             {
                 case QuestType.Talk: return "";
-                case QuestType.Kill: return " (" + Prog(q.id) + "/" + q.count + ")";
+                case QuestType.Kill: return " (" + Mathf.Min(q.count, Complete(q) ? q.count : Prog(q.id)) + "/" + q.count + ")";
                 default: return " (" + Mathf.Min(Count(q.target), q.count) + "/" + q.count + ")";
             }
         }
 
+        /// Nombre de quêtes terminées (écran de fin de chapitre, onglet Quêtes).
+        public int QuestsDone()
+        {
+            int n = 0;
+            foreach (var q in Database.Quests) if (St(q.id) == 2) n++;
+            return n;
+        }
+
+        /// Quête à afficher dans le suivi : la principale en cours, sinon la dernière acceptée, sinon une autre en cours.
+        public QuestDef TrackedQuest()
+        {
+            QuestDef other = null;
+            foreach (var q in Database.Quests)
+            {
+                if (St(q.id) != 1) continue;
+                if (q.main) return q;
+                if (other == null || q.id == lastQuestId) other = q;
+            }
+            return other;
+        }
+
+        /// Prochaine quête principale que l'on peut aller chercher (null s'il n'y en a pas).
+        public QuestDef NextMainOffer()
+        {
+            foreach (var q in Database.Quests) if (q.main && Offerable(q)) return q;
+            return null;
+        }
+
         public void TryTalk()
         {
-            var n = NearestNpc(1.7f);
+            var n = TalkTarget();
             if (n != null) Talk(n);
         }
 
@@ -573,8 +847,11 @@ namespace Brumeval
                     if (k != 0) return;
                     qState[qq.id] = 1;
                     qProg[qq.id] = 0;
+                    lastQuestId = qq.id;
                     hud.Toast("Nouvelle quête : " + qq.title);
+                    Sfx("quete");
                     RefreshMarkers();
+                    UpdateObjective();
                 }));
                 return;
             }
@@ -599,7 +876,11 @@ namespace Brumeval
                 msg += " — Reçu : " + Database.Item(q.rewardItem).name;
             }
             hud.Toast(msg);
+            Sfx("quete");
             RefreshMarkers();
+            UpdateObjective();
+            // Fin du chapitre : on sauvegarde d'abord, puis l'écran de fin.
+            if (q.id == Database.ChapterEndQuest) { Save(); hud.ShowChapterEnd(); }
         }
 
         void RoleAction(Npc n)
@@ -607,6 +888,7 @@ namespace Brumeval
             switch (n.def.role)
             {
                 case "inn":
+                    inInn = true;           // musique de l'auberge tant que le choix est ouvert
                     var opts = new List<string> { "Se reposer et sauvegarder" };
                     bool canHire = party.Count < 3;
                     if (canHire) opts.Add("Recruter un mercenaire (" + MercenaryPrice + " or)");
@@ -632,6 +914,7 @@ namespace Brumeval
                 p.mp = p.maxMp;
             }
             Save();
+            Sfx("soin");
             hud.Toast("Groupe reposé. Partie sauvegardée.");
         }
 
@@ -678,11 +961,83 @@ namespace Brumeval
             }
         }
 
+        // ------------------------------------------------------------------ objectif et astuces
+
+        /// Cherche où se trouve le prochain objectif de la quête principale : PNJ à qui parler,
+        /// monstre à vaincre, ou sortie qui mène à la bonne carte.
+        void UpdateObjective()
+        {
+            objValid = false;
+            if (!started || World.map == null || Leader == null) return;
+
+            QuestDef q = null;
+            foreach (var x in Database.Quests)
+                if (x.main && St(x.id) == 1) { q = x; break; }
+            if (q == null)
+            {
+                q = NextMainOffer();
+                if (q != null) PointNpc(q.giver);
+                return;
+            }
+            if (q.type == QuestType.Talk || Complete(q)) PointNpc(q.turnIn);
+            else if (q.type == QuestType.Kill) PointMob(q.target);
+        }
+
+        void PointNpc(string id)
+        {
+            foreach (var n in npcs)
+                if (n.def.id == id) { objPos = n.Pos; objValid = true; return; }
+            foreach (var kv in Database.Maps)
+                if (kv.Value.npcs.ContainsValue(id)) { PointExit(kv.Key); return; }
+        }
+
+        void PointMob(string id)
+        {
+            // Le plus proche encore debout ; à défaut, l'endroit où le prochain va réapparaître.
+            Vector2 from = Leader.Pos;
+            Actor best = null;
+            float bd = float.MaxValue;
+            for (int i = 0; i < mobs.Count; i++)
+            {
+                var m = mobs[i];
+                if (m.mob.id != id) continue;
+                float d = ((m.dead ? m.home : m.Pos) - from).sqrMagnitude + (m.dead ? 100000f : 0f);
+                if (d < bd) { bd = d; best = m; }
+            }
+            if (best != null) { objPos = best.dead ? best.home : best.Pos; objValid = true; return; }
+            foreach (var kv in Database.Maps)
+                if (kv.Value.mobs.ContainsValue(id)) { PointExit(kv.Key); return; }
+        }
+
+        void PointExit(string toMap)
+        {
+            Vector2 p;
+            if (toMap != mapId && World.ExitTo(toMap, out p)) { objPos = p; objValid = true; }
+        }
+
+        void CheckTips()
+        {
+            var L = Leader;
+            if (L == null || L.dead) return;
+            if (!tipSeen[Database.TipAttack] && Nearest(L, 5f) != null) Tip(Database.TipAttack);
+            if (!tipSeen[Database.TipTalk] && TalkTarget() != null) Tip(Database.TipTalk);
+        }
+
+        /// Astuce de première fois : affichée une seule fois, puis retenue dans les réglages.
+        void Tip(int i)
+        {
+            if (i < 0 || i >= tipSeen.Length || tipSeen[i]) return;
+            tipSeen[i] = true;
+            Settings.SetTipSeen(Database.TipIds[i], true);
+            PlayerPrefs.Save();
+            hud.Tip(Application.isMobilePlatform ? Database.TipsTouch[i] : Database.TipsKeys[i]);
+        }
+
         // ------------------------------------------------------------------ sauvegarde
 
         public void Save()
         {
-            var s = new SaveData { gold = gold };
+            var s = new SaveData { gold = gold, playTime = playTime, kills = kills };
             foreach (var p in party)
             {
                 s.heroes.Add(new HeroSave
@@ -706,6 +1061,7 @@ namespace Brumeval
             catch (System.Exception e) { Debug.LogWarning("Chargement impossible : " + e.Message); return false; }
             if (s == null || s.heroes == null || s.heroes.Count == 0) return false;
 
+            session++;
             ClearParty();
             foreach (var h in s.heroes)
             {
@@ -722,48 +1078,103 @@ namespace Brumeval
             }
             gold = s.gold;
             inv.Clear();
-            for (int i = 0; i < s.invIds.Count && i < s.invCounts.Count; i++) inv[s.invIds[i]] = s.invCounts[i];
+            if (s.invIds != null && s.invCounts != null)
+                for (int i = 0; i < s.invIds.Count && i < s.invCounts.Count; i++) inv[s.invIds[i]] = s.invCounts[i];
             qState.Clear();
             qProg.Clear();
-            for (int i = 0; i < s.qIds.Count; i++)
+            if (s.qIds != null)
             {
-                qState[s.qIds[i]] = i < s.qStates.Count ? s.qStates[i] : 0;
-                qProg[s.qIds[i]] = i < s.qProg.Count ? s.qProg[i] : 0;
+                for (int i = 0; i < s.qIds.Count; i++)
+                {
+                    qState[s.qIds[i]] = s.qStates != null && i < s.qStates.Count ? s.qStates[i] : 0;
+                    qProg[s.qIds[i]] = s.qProg != null && i < s.qProg.Count ? s.qProg[i] : 0;
+                }
             }
             bosses.Clear();
-            foreach (var b in s.bosses) bosses.Add(b);
+            if (s.bosses != null) foreach (var b in s.bosses) bosses.Add(b);
             talkIdx.Clear();
+            playTime = Mathf.Max(0f, s.playTime);
+            kills = Mathf.Max(0, s.kills);
+            lastQuestId = "";
+            inInn = false;
+            wiping = false;
 
             started = true;
             World.Load("brumeval", '@');
+            UpdateObjective();
             return true;
         }
 
-        // ------------------------------------------------------------------ musique
+        // ------------------------------------------------------------------ musique et bruitages
 
-        /// Les musiques se rangent dans Assets/Resources/Music/ (titre, village, lisiere, boss, mystere, victoire...).
+        /// Les musiques se rangent dans Assets/Resources/Music/ (titre, village, auberge, lisiere, boss, mystere, victoire...).
+        /// Le nouveau morceau monte pendant que l'ancien s'éteint (fondu enchaîné, voir FadeMusic).
         public void PlayMusic(string id)
         {
             if (id == curMusic) return;
             curMusic = id;
             var clip = Resources.Load<AudioClip>("Music/" + id);
-            if (clip == null) { music.Stop(); return; }
-            music.clip = clip;
-            music.Play();
+
+            // La piste en cours devient celle qui s'éteint ; l'autre repart de zéro avec le nouveau morceau.
+            var t = musicOld;
+            musicOld = musicCur;
+            musicCur = t;
+            musicOldK = musicCurK;
+            musicCurK = 0f;
+            musicCur.Stop();
+            musicCur.clip = clip;
+            musicCur.volume = 0f;
+            if (clip != null) musicCur.Play();
+        }
+
+        void FadeMusic()
+        {
+            float step = Mathf.Min(Time.unscaledDeltaTime, 0.1f) / MusicFade;
+            float vol = MusicBase * Settings.music;
+            musicCurK = Mathf.MoveTowards(musicCurK, 1f, step);
+            musicCur.volume = musicCurK * vol;
+            if (musicOldK > 0f)
+            {
+                musicOldK = Mathf.MoveTowards(musicOldK, 0f, step);
+                musicOld.volume = musicOldK * vol;
+                if (musicOldK <= 0f) musicOld.Stop();
+            }
         }
 
         void PlayJingle()
         {
             var clip = Resources.Load<AudioClip>("Music/victoire");
-            if (clip != null) sfx.PlayOneShot(clip);
+            if (clip != null) sfx.PlayOneShot(clip, MusicBase * Settings.music);
+        }
+
+        /// Bruitage : joue Assets/Resources/Sfx/<id> s'il existe, ne fait rien sinon. Il suffira donc d'ajouter
+        /// les fichiers plus tard. Identifiants utilisés : coup, critique, esquive, mort_monstre, soin, niveau,
+        /// quete, ui, pietinement, charge, boss_phase.
+        public void Sfx(string id)
+        {
+            if (Settings.sfx <= 0.001f || sfx == null) return;
+            AudioClip clip;
+            if (!sfxCache.TryGetValue(id, out clip))
+            {
+                clip = Resources.Load<AudioClip>("Sfx/" + id);
+                sfxCache[id] = clip;            // on retient aussi les absents, pour ne pas chercher à chaque coup
+            }
+            if (clip != null) sfx.PlayOneShot(clip, Settings.sfx);
         }
 
         void UpdateMusic()
         {
-            bool bossFight = false;
-            foreach (var m in mobs) if (m.mob.boss && !m.dead && m.target != null) bossFight = true;
-            if (bossFight) PlayMusic("boss");
-            else if (hud.IntroPlaying) PlayMusic("mystere");
+            bossActive = null;
+            for (int i = 0; i < mobs.Count; i++)
+            {
+                var m = mobs[i];
+                if (m.mob.boss && !m.dead && m.target != null) bossActive = m;
+            }
+            if (inInn && !hud.InDialogue) inInn = false;      // le choix de l'auberge est refermé
+
+            if (bossActive != null) PlayMusic("boss");
+            else if (hud.IntroPlaying || hud.CardShowing) PlayMusic("mystere");
+            else if (inInn) PlayMusic("auberge");
             else PlayMusic(mapId == "brumeval" ? "village" : mapId);
         }
     }

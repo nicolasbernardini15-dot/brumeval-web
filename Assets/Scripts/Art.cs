@@ -112,6 +112,8 @@ namespace Brumeval
         static readonly Dictionary<string, Sprite[]> sheets = new Dictionary<string, Sprite[]>();
         static readonly Dictionary<string, Texture2D> textures = new Dictionary<string, Texture2D>();
 
+        public static Texture2D Texture(string id) { return Tex(id); }
+
         static Texture2D Tex(string id)
         {
             Texture2D t;
@@ -166,6 +168,117 @@ namespace Brumeval
             if (t != null) sp = Sprite.Create(t, new Rect(0, 0, t.width, t.height), new Vector2(0.5f, 0.5f), t.width / (float)widthInCells);
             cache[key] = sp;
             return sp;
+        }
+
+        // ------------------------------------------------------------------ formes d'interface
+        // Formes simples générées une seule fois (disque, anneau, flèche, cadre arrondi). Ce ne sont pas des
+        // illustrations : elles sont blanches et teintées au moment du dessin, sauf les cadres (couleurs fixes).
+
+        static readonly Dictionary<string, Texture2D> ui = new Dictionary<string, Texture2D>();
+
+        static Texture2D UiTex(string key, int n, System.Func<float, float, Color> pixel)
+        {
+            Texture2D t;
+            if (ui.TryGetValue(key, out t) && t != null) return t;
+            var px = new Color32[n * n];
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                    px[y * n + x] = pixel(x + 0.5f, y + 0.5f);
+            t = new Texture2D(n, n, TextureFormat.RGBA32, false);
+            t.filterMode = FilterMode.Bilinear;
+            t.wrapMode = TextureWrapMode.Clamp;
+            t.SetPixels32(px);
+            t.Apply();
+            t.name = key;
+            ui[key] = t;
+            return t;
+        }
+
+        /// Disque plein blanc aux bords adoucis (fond des boutons ronds, manette).
+        public static Texture2D UiDisc
+        {
+            get
+            {
+                return UiTex("ui_disque", 128, (x, y) =>
+                {
+                    float d = Mathf.Sqrt((x - 64f) * (x - 64f) + (y - 64f) * (y - 64f));
+                    return new Color(1f, 1f, 1f, Mathf.Clamp01((62f - d) / 1.5f));
+                });
+            }
+        }
+
+        /// Contour de disque blanc (bord des boutons ronds).
+        public static Texture2D UiRing
+        {
+            get
+            {
+                return UiTex("ui_anneau", 128, (x, y) =>
+                {
+                    float d = Mathf.Sqrt((x - 64f) * (x - 64f) + (y - 64f) * (y - 64f));
+                    return new Color(1f, 1f, 1f, Mathf.Clamp01((3.2f - Mathf.Abs(d - 59f)) / 1.5f));
+                });
+            }
+        }
+
+        /// Triangle blanc qui pointe vers la droite (flèche d'objectif, flèche de dialogue).
+        public static Texture2D UiArrow
+        {
+            get
+            {
+                return UiTex("ui_fleche", 64, (x, y) =>
+                {
+                    float left = x - 10f;
+                    float side = (56f - x) * 0.55f - Mathf.Abs(y - 32f);
+                    return new Color(1f, 1f, 1f, Mathf.Clamp01(Mathf.Min(left, side) / 1.5f));
+                });
+            }
+        }
+
+        /// Petit losange blanc (repère de quête principale).
+        public static Texture2D UiDiamond
+        {
+            get
+            {
+                return UiTex("ui_losange", 32, (x, y) =>
+                {
+                    float d = Mathf.Abs(x - 16f) + Mathf.Abs(y - 16f);
+                    return new Color(1f, 1f, 1f, Mathf.Clamp01((14f - d) / 1.5f));
+                });
+            }
+        }
+
+        /// Cadre aux coins arrondis (48 px, coins de 12 px : à étirer avec une bordure de 14).
+        public static Texture2D UiBox(string key, Color fill, Color border)
+        {
+            return UiTex("ui_cadre_" + key, 48, (x, y) =>
+            {
+                // Distance signée au bord d'un rectangle arrondi (négative à l'intérieur).
+                float qx = Mathf.Abs(x - 24f) - 12f, qy = Mathf.Abs(y - 24f) - 12f;
+                float ox = Mathf.Max(qx, 0f), oy = Mathf.Max(qy, 0f);
+                float d = Mathf.Sqrt(ox * ox + oy * oy) + Mathf.Min(Mathf.Max(qx, qy), 0f) - 12f;
+                Color c = Color.Lerp(fill, border, Mathf.Clamp01(d + 3.5f));
+                c.a *= Mathf.Clamp01(0.5f - d);
+                return c;
+            });
+        }
+
+        static Material flashMat;
+        static bool flashTried;
+
+        /// Matériau « silhouette unie » pour le flash blanc des monstres touchés : on réutilise le shader des
+        /// textes (il ne garde que la transparence de l'image), donc rien à ajouter au projet. Null si indisponible.
+        public static Material FlashMaterial
+        {
+            get
+            {
+                if (!flashTried)
+                {
+                    flashTried = true;
+                    var fm = Font != null ? Font.material : null;
+                    if (fm != null && fm.shader != null) flashMat = new Material(fm.shader);
+                }
+                return flashMat;
+            }
         }
 
         /// Texte dans le monde (noms, dégâts, marqueurs de quête). « size » = hauteur approximative en unités.
