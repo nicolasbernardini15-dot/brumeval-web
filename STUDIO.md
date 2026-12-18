@@ -31,7 +31,8 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Version web en ligne, testée au démarrage sur ordinateur.
 
 ## Problèmes connus
-- **La bêta 0.4 n'a jamais été compilée** : le code a été écrit sans Unity sous la main. Première étape : ouvrir le projet sur le Mac, lire `Logs/Editor.log` (chercher `error CS`), corriger, puis jouer le chapitre en entier.
+- Bêta 0.4 : compile sur le Mac (0 erreur) et premier test dans l'éditeur fait. Corrections du 1er retour écrites mais pas encore revues à l'écran : texte des dialogues au survol, place des notifications, caméra qui dépasse le bord de carte, carte peinte recalée sur la grille, flèche d'objectif hors des commandes.
+- Les cartes peintes (2048 x 1152) semblent ramenées à 2048 x 1024 par l'import Unity : le code les étire maintenant sur la grille, mais le mieux serait de régler l'import (« Non-Power of 2 : None ») pour garder toute la finesse.
 - Jamais testé au doigt sur un vrai iPhone (manette, boutons, zone sûre, mémoire, son).
 - Combats et boss jamais joués de bout en bout : les réglages du Cerf (charge, 2e anneau, rythme en phase 2) et des loups sont des premières valeurs, à équilibrer (`MonsterDef` dans `Database.cs`).
 - Flash blanc des monstres : il réutilise le shader des textes. À vérifier à l'écran ; si un rectangle blanc apparaît autour du monstre, le remplacer.

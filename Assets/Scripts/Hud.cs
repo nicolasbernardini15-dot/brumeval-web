@@ -103,6 +103,7 @@ namespace Brumeval
         readonly Rect[] rSkill = new Rect[3];
         readonly Rect[] rPortrait = new Rect[3];
         float topY = 86f;               // hauteur du bandeau de cible / barre de boss
+        float bandBottom = 86f;         // bas de ce bandeau quand il est affiché (les notifications se rangent dessous)
         bool pAttack, pDodge, pPotion, pMana, pTalk, pMenu, pSwitch;
         readonly bool[] pSkill = new bool[3];
         bool npcNear;
@@ -643,10 +644,29 @@ namespace Brumeval
 
         // ------------------------------------------------------------------ styles et petits outils de dessin
 
+        /// Donne à tous les états d'un style (survol, appui, sélection…) le fond et la couleur de l'état normal.
+        /// Sans cela, un texte ou un cadre change d'aspect dès que le pointeur passe dessus ; or sur iPhone,
+        /// chaque toucher déplace ce pointeur.
+        static void SameStates(GUIStyle st)
+        {
+            var bg = st.normal.background;
+            var c = st.normal.textColor;
+            st.hover.background = bg; st.hover.textColor = c;
+            st.active.background = bg; st.active.textColor = c;
+            st.focused.background = bg; st.focused.textColor = c;
+            st.onNormal.background = bg; st.onNormal.textColor = c;
+            st.onHover.background = bg; st.onHover.textColor = c;
+            st.onActive.background = bg; st.onActive.textColor = c;
+            st.onFocused.background = bg; st.onFocused.textColor = c;
+        }
+
         static GUIStyle TextStyle(int size, TextAnchor anchor, Color color, bool wrap)
         {
-            var st = new GUIStyle(GUI.skin.label) { fontSize = size, alignment = anchor, wordWrap = wrap, richText = false };
+            // Style neuf (et non une copie du style par défaut d'Unity, qui a ses propres couleurs de survol).
+            var st = new GUIStyle { fontSize = size, alignment = anchor, wordWrap = wrap, richText = false };
+            st.padding = new RectOffset(3, 3, 2, 2);
             st.normal.textColor = color;
+            SameStates(st);
             return st;
         }
 
@@ -655,6 +675,7 @@ namespace Brumeval
             var st = new GUIStyle();
             st.normal.background = tex;
             st.border = new RectOffset(14, 14, 14, 14);
+            SameStates(st);
             return st;
         }
 
@@ -662,20 +683,19 @@ namespace Brumeval
         {
             var st = new GUIStyle();
             st.normal.background = up;
-            st.hover.background = up;
-            st.focused.background = up;
-            st.active.background = down;
             st.border = new RectOffset(14, 14, 14, 14);
             st.padding = new RectOffset(10, 10, 6, 6);
             st.alignment = TextAnchor.MiddleCenter;
             st.fontSize = size;
             st.wordWrap = true;
             st.clipping = TextClipping.Clip;
-            var c = new Color(0.95f, 0.93f, 0.86f);
-            st.normal.textColor = c;
-            st.hover.textColor = c;
-            st.focused.textColor = c;
+            st.normal.textColor = new Color(0.95f, 0.93f, 0.86f);
+            SameStates(st);
+            // Seul l'état enfoncé diffère ; c'est Btn qui décide quand l'afficher.
+            st.active.background = down;
             st.active.textColor = Color.white;
+            st.onActive.background = down;
+            st.onActive.textColor = Color.white;
             return st;
         }
 
@@ -755,7 +775,8 @@ namespace Brumeval
 
         static void Box(Rect r, GUIStyle st)
         {
-            GUI.Label(r, GUIContent.none, st);
+            // Dessin direct, toujours dans l'état normal : la position du pointeur n'y change rien.
+            if (Event.current.type == EventType.Repaint) st.Draw(r, GUIContent.none, false, false, false, false);
         }
 
         static void Bar(Rect r, float ratio, Color c)
@@ -824,7 +845,7 @@ namespace Brumeval
             if (tex != null)
             {
                 float zoom = 1.07f + 0.05f * Mathf.Sin(Time.unscaledTime * 0.11f);
-                float ta = (float)tex.width / Mathf.Max(1, tex.height);
+                const float ta = 16f / 9f;         // cartes peintes en 16:9, même si Unity en a changé la taille à l'import
                 float w = full.width, h = w / ta;
                 if (h < full.height) { h = full.height; w = h * ta; }
                 w *= zoom;
@@ -974,6 +995,7 @@ namespace Brumeval
             DrawSmallButton(rMenu, "Menu", pMenu);
             DrawSmallButton(rSwitch, "Héros", pSwitch);
             DrawMiniMap(L);
+            bandBottom = topY;
             DrawTargetBar(L);
 
             // Manette
@@ -1135,6 +1157,7 @@ namespace Brumeval
                 if (boss.phase2) c = Color.Lerp(new Color(1f, 0.45f, 0.1f), new Color(1f, 0.75f, 0.2f), 0.5f + 0.5f * Mathf.Sin(Time.time * 6f));
                 Bar(br, boss.hp / Mathf.Max(1f, boss.maxHp), c);
                 Shadow(br, tBossHp.Pair(Mathf.CeilToInt(Mathf.Max(0f, boss.hp)), Mathf.RoundToInt(boss.maxHp)), sBarNum);
+                bandBottom = r.yMax + 8f;
                 return;
             }
             if (L == null || L.target == null || L.target.dead || L.target.mob == null) return;
@@ -1145,6 +1168,7 @@ namespace Brumeval
             GUI.Label(new Rect(b.x, b.y + 4, b.width, 24), tTarget.Of(t.mob, t.mob.level, t.mob.name, "  Nv ", ""), sTiny);
             sTiny.alignment = TextAnchor.MiddleLeft;
             Bar(new Rect(b.x + 14, b.y + 31, b.width - 28, 12), t.hp / Mathf.Max(1f, t.maxHp), HpColor);
+            bandBottom = b.yMax + 8f;
         }
 
         /// Flèche d'objectif : au bord de l'écran, elle pointe vers la suite de la quête principale.
@@ -1156,11 +1180,15 @@ namespace Brumeval
             Vector2 q = ToGui(new Vector2(sp.x, sp.y));
             if (q.x > 30f && q.x < vw - 30f && q.y > 40f && q.y < VH - 40f) return;
 
-            var c = new Vector2(vw * 0.5f, VH * 0.5f);
+            // La flèche reste dans la zone de jeu libre : à droite de la manette, à gauche des boutons ronds,
+            // sous les bandeaux du haut et la mini-carte, au-dessus des potions.
+            float x0 = joyHome.x + JoyR + 30f, x1 = rSkill[0].x - 40f;
+            float y0 = rMini.yMax + 50f, y1 = rTalk.y - 30f;
+            if (x1 - x0 < 60f || y1 - y0 < 60f) return;
+            var c = new Vector2((x0 + x1) * 0.5f, (y0 + y1) * 0.5f);
             Vector2 d = q - c;
             if (d.sqrMagnitude < 1f) return;
-            // On pose la flèche sur un cadre en retrait, pour qu'elle ne se cache pas sous les pouces.
-            float hx = vw * 0.5f - 150f, hy = VH * 0.5f - 150f;
+            float hx = (x1 - x0) * 0.5f, hy = (y1 - y0) * 0.5f;
             float k = Mathf.Min(hx / Mathf.Max(Mathf.Abs(d.x), 0.01f), hy / Mathf.Max(Mathf.Abs(d.y), 0.01f));
             Vector2 p = c + d * k;
             float ang = Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg;
@@ -1172,16 +1200,31 @@ namespace Brumeval
         void DrawNotes()
         {
             if (noteCount == 0) return;
-            float w = Mathf.Min(640f, vw - 40f);
-            // En jeu : sous le bandeau du haut. Dans les menus : en bas, pour ne pas couvrir les onglets.
-            float y = mode == Mode.Play ? topY + 78f : VH - 30f - noteCount * 66f;
+            float w, x, y;
+            if (mode == Mode.Play)
+            {
+                // En jeu : tout en haut, juste sous le bandeau de cible ou de boss, dans la bande libre entre
+                // le suivi de quête (à gauche) et la mini-carte (à droite).
+                float left = topY > 100f ? 20f : rQuest.xMax + 10f;
+                float right = rMini.x - 12f;
+                w = Mathf.Min(520f, right - left);
+                x = Mathf.Clamp(vw * 0.5f - w * 0.5f, left, Mathf.Max(left, right - w));
+                y = bandBottom;
+            }
+            else
+            {
+                // Dans les menus : en bas, pour ne pas couvrir les onglets.
+                w = Mathf.Min(520f, vw - 40f);
+                x = vw * 0.5f - w * 0.5f;
+                y = VH - 30f - noteCount * 66f;
+            }
             var old = GUI.color;
             for (int i = 0; i < noteCount; i++)
             {
                 float a = Mathf.Clamp01((notes[i].until - Time.unscaledTime) / NoteFade);
                 // Message long (récompense de quête) : deux lignes.
                 float nh = notes[i].text.Length * 10.5f > w - 30f ? 62f : 40f;
-                var r = new Rect(vw * 0.5f - w * 0.5f, y, w, nh);
+                var r = new Rect(x, y, w, nh);
                 GUI.color = new Color(1f, 1f, 1f, a);
                 Box(r, bxDark);
                 if (notes[i].tip)

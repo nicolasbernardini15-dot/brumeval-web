@@ -90,6 +90,10 @@ namespace Brumeval
                 bg.transform.position = new Vector3((W - 1) * 0.5f, (H - 1) * 0.5f, 0f);
                 var bsr = bg.AddComponent<SpriteRenderer>();
                 bsr.sprite = background;
+                // On étire l'image exactement sur la grille (W x H cases). Sans cela, si Unity a changé ses
+                // proportions à l'import (hauteur ramenée à une puissance de 2), il reste une bande vide en haut et en bas.
+                Vector2 size = background.bounds.size;
+                if (size.x > 0.001f && size.y > 0.001f) bg.transform.localScale = new Vector3(W / size.x, H / size.y, 1f);
                 bsr.sortingOrder = -10;
             }
             Vector2 spawnPos = new Vector2(W / 2, H / 2);

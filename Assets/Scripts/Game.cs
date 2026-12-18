@@ -118,6 +118,7 @@ namespace Brumeval
         const float MusicFade = 1f;         // fondu enchaîné entre deux morceaux
         const float TalkRange = 1.7f;
         const float HitStop = 0.045f, HitStopCrit = 0.09f;
+        const float CamOverLeft = 1.5f, CamOverRight = 3f, CamOverBottom = 2f;   // dépassement de la caméra, en cases
         const float WipeDelay = 1.4f;       // temps laissé au message de défaite avant le fondu
 
         public Camera Cam { get { return cam; } }
@@ -385,10 +386,12 @@ namespace Brumeval
             if (!started || L == null || World.map == null) return;
 
             Vector2 t = L.transform.position;
-            float minX = w - 0.5f, maxX = World.W - 0.5f - w;
-            float minY = h - 0.5f, maxY = World.H - 0.5f - h;
-            float x = minX > maxX ? (World.W - 1) * 0.5f : Mathf.Clamp(t.x, minX, maxX);
-            float y = minY > maxY ? (World.H - 1) * 0.5f : Mathf.Clamp(t.y, minY, maxY);
+            // La caméra peut dépasser un peu le bord de la carte (fond sombre) : ainsi le héros et les PNJ
+            // du bord droit ou du bas ne se retrouvent pas sous les boutons ni sous la manette.
+            float minX = w - 0.5f - CamOverLeft, maxX = World.W - 0.5f - w + CamOverRight;
+            float minY = h - 0.5f - CamOverBottom, maxY = World.H - 0.5f - h;
+            float x = minX > maxX ? (minX + maxX) * 0.5f : Mathf.Clamp(t.x, minX, maxX);
+            float y = minY > maxY ? (minY + maxY) * 0.5f : Mathf.Clamp(t.y, minY, maxY);
             var dest = new Vector3(x, y, -10f);
             cam.transform.position = snapCam ? dest : Vector3.Lerp(cam.transform.position, dest, 1f - Mathf.Exp(-10f * Time.deltaTime));
             snapCam = false;
