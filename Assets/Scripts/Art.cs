@@ -1,0 +1,191 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Brumeval
+{
+    public enum Shape { Tile, Block, Disc, Diamond, Glow, Vignette, Ring }
+
+    /// Fournit les sprites. Si une image existe dans Assets/Resources/Sprites/<id>.png, elle est utilisée ;
+    /// sinon une forme provisoire est générée, en attendant les vraies illustrations.
+    public static class Art
+    {
+        static readonly Dictionary<string, Sprite> cache = new Dictionary<string, Sprite>();
+        static Font font;
+
+        public static Font Font
+        {
+            get
+            {
+                if (font == null) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                return font;
+            }
+        }
+
+        public static Sprite White
+        {
+            get { return Get("_white", Shape.Tile, Color.white, false); }
+        }
+
+        public static Sprite Get(string id, Shape shape, Color color, bool noise = true)
+        {
+            Sprite s;
+            if (cache.TryGetValue(id, out s) && s != null) return s;
+            var real = Tex(id);
+            if (real != null)
+            {
+                s = Sprite.Create(real, new Rect(0, 0, real.width, real.height), new Vector2(0.5f, 0.5f), real.height);
+                cache[id] = s;
+                return s;
+            }
+            s = Generate(id, shape, color, noise);
+            cache[id] = s;
+            return s;
+        }
+
+        static float Hash(int x, int y, int seed)
+        {
+            unchecked
+            {
+                int h = x * 374761393 + y * 668265263 + seed * 1442695041;
+                h = (h ^ (h >> 13)) * 1274126177;
+                return ((h ^ (h >> 16)) & 0xffff) / 65535f;
+            }
+        }
+
+        static Sprite Generate(string id, Shape shape, Color color, bool noise)
+        {
+            int n = (shape == Shape.Glow || shape == Shape.Vignette || shape == Shape.Ring) ? 64 : 32;
+            var px = new Color32[n * n];
+            float c = (n - 1) * 0.5f;
+            int seed = id.GetHashCode();
+            for (int y = 0; y < n; y++)
+            {
+                for (int x = 0; x < n; x++)
+                {
+                    float dx = (x - c) / c, dy = (y - c) / c;
+                    float d = Mathf.Sqrt(dx * dx + dy * dy);
+                    float a = color.a;
+                    float k = noise ? 1f + (Hash(x, y, seed) - 0.5f) * 0.14f : 1f;
+                    switch (shape)
+                    {
+                        case Shape.Block:
+                            if (x < 2 || y < 2 || x >= n - 2 || y >= n - 2) k *= 0.6f;
+                            else if (y > n - 7) k *= 1.25f;
+                            break;
+                        case Shape.Disc:
+                            if (d > 0.92f) a = 0f;
+                            else if (d > 0.76f) k *= 0.55f;
+                            else if (dx < -0.1f && dy > 0.15f && d < 0.6f) k *= 1.25f;
+                            break;
+                        case Shape.Diamond:
+                            float md = Mathf.Abs(dx) + Mathf.Abs(dy);
+                            if (md > 0.95f) a = 0f;
+                            else if (md > 0.75f) k *= 0.55f;
+                            break;
+                        case Shape.Glow:
+                            a = color.a * Mathf.Clamp01(1f - d) * Mathf.Clamp01(1f - d);
+                            k = 1f;
+                            break;
+                        case Shape.Vignette:
+                            a = color.a * Mathf.Clamp01((d - 0.55f) / 0.85f);
+                            k = 1f;
+                            break;
+                        case Shape.Ring:
+                            // Anneau au sol (sélection du héros, cible) : bord net, centre vide.
+                            a = color.a * Mathf.Clamp01(1f - Mathf.Abs(d - 0.8f) / 0.12f);
+                            k = 1f;
+                            break;
+                    }
+                    px[y * n + x] = new Color(color.r * k, color.g * k, color.b * k, a);
+                }
+            }
+            var tex = new Texture2D(n, n, TextureFormat.RGBA32, false);
+            tex.filterMode = (shape == Shape.Glow || shape == Shape.Vignette || shape == Shape.Ring) ? FilterMode.Bilinear : FilterMode.Point;
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.SetPixels32(px);
+            tex.Apply();
+            var sp = Sprite.Create(tex, new Rect(0, 0, n, n), new Vector2(0.5f, 0.5f), n);
+            sp.name = id;
+            return sp;
+        }
+
+        static readonly Dictionary<string, Sprite[]> sheets = new Dictionary<string, Sprite[]>();
+        static readonly Dictionary<string, Texture2D> textures = new Dictionary<string, Texture2D>();
+
+        static Texture2D Tex(string id)
+        {
+            Texture2D t;
+            if (textures.TryGetValue(id, out t)) return t;
+            t = Resources.Load<Texture2D>("Sprites/" + id);
+            textures[id] = t;
+            return t;
+        }
+
+        /// Feuille de personnage 2x2 (haut-gauche : face, haut-droite : dos, bas-gauche : gauche, bas-droite : droite).
+        /// Renvoie [bas, haut, gauche, droite] ou null si l'image n'existe pas. « units » = taille d'une case de la feuille.
+        public static Sprite[] Sheet(string id, float units)
+        {
+            Sprite[] s;
+            if (sheets.TryGetValue(id, out s)) return s;
+            var t = Tex(id);
+            if (t != null)
+            {
+                float w = t.width * 0.5f, h = t.height * 0.5f, ppu = h / units;
+                var piv = new Vector2(0.5f, 0.42f);
+                s = new[]
+                {
+                    Sprite.Create(t, new Rect(0, h, w, h), piv, ppu),
+                    Sprite.Create(t, new Rect(w, h, w, h), piv, ppu),
+                    Sprite.Create(t, new Rect(0, 0, w, h), piv, ppu),
+                    Sprite.Create(t, new Rect(w, 0, w, h), piv, ppu)
+                };
+            }
+            sheets[id] = s;
+            return s;
+        }
+
+        /// Image unique (PNJ, monstre) ramenée à « units » unités de haut. Null si absente.
+        public static Sprite Single(string id, float units)
+        {
+            string key = id + "@" + units;
+            Sprite sp;
+            if (cache.TryGetValue(key, out sp)) return sp;
+            var t = Tex(id);
+            if (t != null) sp = Sprite.Create(t, new Rect(0, 0, t.width, t.height), new Vector2(0.5f, 0.42f), t.height / units);
+            cache[key] = sp;
+            return sp;
+        }
+
+        /// Carte peinte étirée sur la grille de la zone (largeur = W cases). Null si absente.
+        public static Sprite MapBackground(string id, int widthInCells)
+        {
+            string key = id + "@map";
+            Sprite sp;
+            if (cache.TryGetValue(key, out sp)) return sp;
+            var t = Tex(id);
+            if (t != null) sp = Sprite.Create(t, new Rect(0, 0, t.width, t.height), new Vector2(0.5f, 0.5f), t.width / (float)widthInCells);
+            cache[key] = sp;
+            return sp;
+        }
+
+        /// Texte dans le monde (noms, dégâts, marqueurs de quête). « size » = hauteur approximative en unités.
+        public static TextMesh WorldText(Transform parent, string s, Color color, float size, Vector3 localPos)
+        {
+            var go = new GameObject("txt");
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            var tm = go.AddComponent<TextMesh>();
+            tm.font = Font;
+            tm.fontSize = 64;
+            tm.characterSize = size * 10f / 64f;
+            tm.anchor = TextAnchor.MiddleCenter;
+            tm.alignment = TextAlignment.Center;
+            tm.color = color;
+            tm.text = s;
+            var mr = go.GetComponent<MeshRenderer>();
+            mr.sharedMaterial = Font.material;
+            mr.sortingOrder = 6000;
+            return tm;
+        }
+    }
+}

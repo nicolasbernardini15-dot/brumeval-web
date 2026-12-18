@@ -1,0 +1,297 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Brumeval
+{
+    public enum SkillKind { MeleeSingle, MeleeArea, Projectile, AreaAtTarget, Heal, BuffAtk, BuffCrit, Taunt, Dash, Debuff, Trap, Shield, Passive }
+    public enum ItemKind { Potion, Weapon, Armor, Quest, Key }
+    public enum QuestType { Talk, Kill, Collect }
+
+    public class SkillDef
+    {
+        public string id, name, desc;
+        public SkillKind kind;
+        public float mp, cooldown, power = 1f, range, radius, duration, stun, slow;
+    }
+
+    public class ClassDef
+    {
+        public string id, name, role;
+        public Color color;
+        public float hp, mp, atk, def, hpLv, mpLv, atkLv, defLv, range, interval, speed = 3.6f, crit;
+        public bool ranged;
+        public SkillDef[] skills;
+    }
+
+    public class MonsterDef
+    {
+        public string id, name;
+        public Color color;
+        public float hp, atk, def, speed, range = 1f, interval = 1.2f, aggro = 4f, scale = 0.9f;
+        public int level = 1, xp, goldMin, goldMax;
+        public bool boss;
+    }
+
+    public class ItemDef
+    {
+        public string id, name, desc;
+        public ItemKind kind;
+        public int price;
+        public float atk, def, healHp, healMp;
+    }
+
+    public class QuestDef
+    {
+        public string id, title, giver, turnIn, prereq, target, summary, rewardItem;
+        public bool main;
+        public QuestType type;
+        public int count, xp, gold, rewardCount;
+        public string[] offer, progress, done;
+    }
+
+    public class NpcDef
+    {
+        public string id, name, role = "";
+        public Color color;
+        public string[] lines;
+    }
+
+    public class ExitDef
+    {
+        public string map;
+        public char spawn;
+    }
+
+    public class MapDef
+    {
+        public string id, name;
+        public string[] rows;
+        public char floor = '.';
+        public Dictionary<char, ExitDef> exits = new Dictionary<char, ExitDef>();
+        public Dictionary<char, string> npcs = new Dictionary<char, string>();
+        public Dictionary<char, string> mobs = new Dictionary<char, string>();
+    }
+
+    /// Tout le contenu du jeu (classes, monstres, objets, quêtes, PNJ, cartes).
+    /// Univers original : « Les Veilleurs de Brumeval ».
+    public static partial class Database
+    {
+        public static readonly List<ClassDef> Classes = new List<ClassDef>();
+        public static readonly Dictionary<string, MonsterDef> Monsters = new Dictionary<string, MonsterDef>();
+        public static readonly Dictionary<string, ItemDef> Items = new Dictionary<string, ItemDef>();
+        public static readonly List<QuestDef> Quests = new List<QuestDef>();
+        public static readonly Dictionary<string, NpcDef> Npcs = new Dictionary<string, NpcDef>();
+        public static readonly Dictionary<string, MapDef> Maps = new Dictionary<string, MapDef>();
+        public static readonly string[] Shop = { "potion_soin", "potion_mana", "arme_fer", "armure_cuir" };
+
+        public static ClassDef Class(string id)
+        {
+            foreach (var c in Classes) if (c.id == id) return c;
+            return Classes[0];
+        }
+
+        public static ItemDef Item(string id)
+        {
+            ItemDef d;
+            if (string.IsNullOrEmpty(id)) return null;
+            return Items.TryGetValue(id, out d) ? d : null;
+        }
+
+        public static QuestDef Quest(string id)
+        {
+            foreach (var q in Quests) if (q.id == id) return q;
+            return null;
+        }
+
+        static SkillDef S(string id, string name, SkillKind kind, float mp, float cd, float power, string desc)
+        {
+            return new SkillDef { id = id, name = name, kind = kind, mp = mp, cooldown = cd, power = power, desc = desc };
+        }
+
+        static Database()
+        {
+            BuildClasses();
+            BuildMonsters();
+            BuildItems();
+            BuildNpcs();
+            BuildQuests();
+            BuildMaps();
+        }
+
+        static void BuildClasses()
+        {
+            // --- Barbare
+            var tourbillon = S("tourbillon", "Tourbillon", SkillKind.MeleeArea, 8, 5, 1.4f, "Frappe tous les ennemis autour de soi.");
+            tourbillon.radius = 1.7f;
+            var cri = S("cri_guerre", "Cri de guerre", SkillKind.BuffAtk, 10, 18, 1f, "+25 % d'attaque pour le groupe pendant 10 s.");
+            cri.duration = 10f;
+            var rage = S("rage", "Rage", SkillKind.Passive, 0, 0, 1f, "Passif : frappe plus fort sous 50 % de PV.");
+            Classes.Add(new ClassDef
+            {
+                id = "barbare", name = "Barbare", role = "Dégâts de zone, résistant", color = new Color(0.78f, 0.36f, 0.24f),
+                hp = 130, mp = 30, atk = 13, def = 5, hpLv = 16, mpLv = 3, atkLv = 2.6f, defLv = 1.0f,
+                range = 1.2f, interval = 1.0f, crit = 0.08f, skills = new[] { tourbillon, cri, rage }
+            });
+
+            // --- Templier
+            var justice = S("coup_justice", "Coup de justice", SkillKind.MeleeSingle, 8, 6, 1.8f, "Coup puissant qui étourdit la cible.");
+            justice.range = 1.5f; justice.stun = 1.5f;
+            var provoc = S("provocation", "Provocation", SkillKind.Taunt, 8, 12, 1f, "Force les ennemis proches à vous attaquer pendant 5 s.");
+            provoc.radius = 4f; provoc.duration = 5f;
+            var priere = S("priere_lumiere", "Prière de lumière", SkillKind.Heal, 12, 9, 1.2f, "Soigne l'allié le plus blessé.");
+            Classes.Add(new ClassDef
+            {
+                id = "templier", name = "Templier", role = "Tank, protège le groupe", color = new Color(0.86f, 0.78f, 0.45f),
+                hp = 150, mp = 40, atk = 10, def = 8, hpLv = 18, mpLv = 4, atkLv = 2.0f, defLv = 1.5f,
+                range = 1.1f, interval = 1.1f, crit = 0.05f, skills = new[] { justice, provoc, priere }
+            });
+
+            // --- Voleur
+            var doubleFrappe = S("double_frappe", "Double frappe", SkillKind.MeleeSingle, 7, 4, 2.2f, "Deux coups de dague en un instant.");
+            doubleFrappe.range = 1.4f;
+            var pasOmbre = S("pas_ombre", "Pas de l'ombre", SkillKind.Dash, 9, 8, 1.5f, "Surgit dans le dos de la cible ; le coup suivant est critique.");
+            pasOmbre.range = 6f;
+            var critiques = S("coups_critiques", "Coups critiques", SkillKind.Passive, 0, 0, 1f, "Passif : augmente les chances de critique.");
+            Classes.Add(new ClassDef
+            {
+                id = "voleur", name = "Voleur", role = "Gros dégâts sur une cible", color = new Color(0.55f, 0.42f, 0.72f),
+                hp = 95, mp = 35, atk = 14, def = 4, hpLv = 11, mpLv = 3, atkLv = 3.0f, defLv = 0.8f,
+                range = 1.0f, interval = 0.7f, crit = 0.15f, skills = new[] { doubleFrappe, pasOmbre, critiques }
+            });
+
+            // --- Chasseur de l'ombre
+            var tir = S("tir_perforant", "Tir perforant", SkillKind.Projectile, 7, 4, 1.6f, "Carreau qui blesse la cible et ses voisins.");
+            tir.range = 6f; tir.radius = 1.0f;
+            var faiblesse = S("faiblesse", "Faiblesse exposée", SkillKind.Debuff, 9, 12, 1f, "La cible subit +30 % de dégâts pendant 8 s.");
+            faiblesse.range = 6f; faiblesse.duration = 8f;
+            var piege = S("piege", "Piège", SkillKind.Trap, 10, 10, 1.6f, "Pose un piège qui explose et étourdit.");
+            piege.radius = 1.8f; piege.stun = 1.5f;
+            Classes.Add(new ClassDef
+            {
+                id = "chasseur", name = "Chasseur de l'ombre", role = "Distance, affaiblit l'ennemi", color = new Color(0.30f, 0.62f, 0.50f),
+                hp = 100, mp = 40, atk = 12, def = 4, hpLv = 12, mpLv = 4, atkLv = 2.6f, defLv = 0.8f,
+                range = 5f, interval = 1.1f, crit = 0.10f, ranged = true, skills = new[] { tir, faiblesse, piege }
+            });
+
+            // --- Prêtre
+            var soin = S("soin", "Soin", SkillKind.Heal, 10, 5, 1.6f, "Soigne l'allié le plus blessé.");
+            var benediction = S("benediction", "Bénédiction", SkillKind.BuffCrit, 12, 20, 1f, "+20 % de critique pour le groupe pendant 15 s.");
+            benediction.duration = 15f;
+            var lumiere = S("lumiere_sacree", "Lumière sacrée", SkillKind.Projectile, 8, 5, 1.6f, "Trait de lumière sur la cible.");
+            lumiere.range = 6f;
+            Classes.Add(new ClassDef
+            {
+                id = "pretre", name = "Prêtre", role = "Soins et bénédictions", color = new Color(0.85f, 0.85f, 0.95f),
+                hp = 90, mp = 70, atk = 9, def = 3, hpLv = 10, mpLv = 7, atkLv = 1.8f, defLv = 0.7f,
+                range = 4.5f, interval = 1.3f, crit = 0.05f, ranged = true, skills = new[] { soin, benediction, lumiere }
+            });
+
+            // --- Archimage
+            var feu = S("boule_feu", "Boule de feu", SkillKind.Projectile, 9, 4, 1.8f, "Explose à l'impact.");
+            feu.range = 6f; feu.radius = 1.5f;
+            var givre = S("pluie_givre", "Pluie de givre", SkillKind.AreaAtTarget, 14, 9, 1.2f, "Zone de givre qui blesse et ralentit.");
+            givre.range = 6f; givre.radius = 2.2f; givre.slow = 3f;
+            var bouclier = S("bouclier_mana", "Bouclier de mana", SkillKind.Shield, 12, 14, 1.5f, "Absorbe les prochains dégâts.");
+            Classes.Add(new ClassDef
+            {
+                id = "archimage", name = "Archimage", role = "Magie de zone", color = new Color(0.30f, 0.50f, 0.90f),
+                hp = 80, mp = 80, atk = 13, def = 2, hpLv = 9, mpLv = 8, atkLv = 2.8f, defLv = 0.6f,
+                range = 5f, interval = 1.3f, crit = 0.06f, ranged = true, skills = new[] { feu, givre, bouclier }
+            });
+        }
+
+        static void BuildMonsters()
+        {
+            Monsters["loup"] = new MonsterDef { id = "loup", level = 2, name = "Loup gris", color = new Color(0.50f, 0.52f, 0.58f), hp = 42, atk = 9, def = 2, speed = 3.0f, aggro = 4.5f, xp = 12, goldMin = 2, goldMax = 5 };
+            Monsters["champignon"] = new MonsterDef { id = "champignon", level = 1, name = "Champignon rôdeur", color = new Color(0.72f, 0.30f, 0.42f), hp = 30, atk = 7, def = 1, speed = 1.8f, aggro = 3.5f, xp = 9, goldMin = 1, goldMax = 4, scale = 0.8f };
+            Monsters["slime"] = new MonsterDef { id = "slime", level = 3, name = "Slime de mousse", color = new Color(0.36f, 0.66f, 0.30f), hp = 55, atk = 8, def = 4, speed = 1.6f, aggro = 3.5f, xp = 14, goldMin = 2, goldMax = 6 };
+            Monsters["cerf"] = new MonsterDef { id = "cerf", level = 6, name = "Grand Cerf blanc", color = new Color(0.92f, 0.93f, 0.98f), hp = 520, atk = 20, def = 6, speed = 3.2f, range = 1.5f, interval = 1.4f, aggro = 6f, xp = 220, goldMin = 60, goldMax = 90, boss = true, scale = 1.6f };
+        }
+
+        static void BuildItems()
+        {
+            Items["potion_soin"] = new ItemDef { id = "potion_soin", name = "Potion de soin", desc = "Rend 60 PV.", kind = ItemKind.Potion, price = 15, healHp = 60 };
+            Items["potion_mana"] = new ItemDef { id = "potion_mana", name = "Potion de mana", desc = "Rend 40 PM.", kind = ItemKind.Potion, price = 20, healMp = 40 };
+            Items["arme_fer"] = new ItemDef { id = "arme_fer", name = "Arme de fer", desc = "+5 ATQ.", kind = ItemKind.Weapon, price = 90, atk = 5 };
+            Items["arme_veilleur"] = new ItemDef { id = "arme_veilleur", name = "Arme de Veilleur", desc = "+9 ATQ. Gravée d'une lanterne.", kind = ItemKind.Weapon, price = 0, atk = 9 };
+            Items["armure_cuir"] = new ItemDef { id = "armure_cuir", name = "Armure de cuir", desc = "+4 DEF.", kind = ItemKind.Armor, price = 70, def = 4 };
+            Items["armure_ecailles"] = new ItemDef { id = "armure_ecailles", name = "Cotte d'écailles", desc = "+7 DEF.", kind = ItemKind.Armor, price = 0, def = 7 };
+            Items["chapeau"] = new ItemDef { id = "chapeau", name = "Chapeau de champignon", desc = "Ingrédient pour Ysolde.", kind = ItemKind.Quest };
+            Items["embleme"] = new ItemDef { id = "embleme", name = "Emblème d'éveil", desc = "Éveillera une compétence cachée (prochaine version).", kind = ItemKind.Key };
+        }
+
+        static void BuildNpcs()
+        {
+            Npcs["maelle"] = new NpcDef { id = "maelle", name = "Maëlle l'Ancienne", color = new Color(0.75f, 0.70f, 0.85f), lines = new[] { "La brume a une mémoire, petit. Elle rend toujours ce qu'on lui confie.", "Ne traverse pas la lisière après la tombée du jour." } };
+            Npcs["aubergiste"] = new NpcDef { id = "aubergiste", name = "Corentin, aubergiste", role = "inn", color = new Color(0.80f, 0.55f, 0.35f), lines = new[] { "Un lit, une soupe, et on ne pose pas de questions. Reposez-vous." } };
+            Npcs["marchande"] = new NpcDef { id = "marchande", name = "Ysolde, marchande", role = "shop", color = new Color(0.45f, 0.70f, 0.60f), lines = new[] { "Tout ce que la brume n'a pas encore pris est à vendre." } };
+            Npcs["forgeron"] = new NpcDef { id = "forgeron", name = "Bram, forgeron", color = new Color(0.60f, 0.45f, 0.40f), lines = new[] { "Le fer rouille plus vite depuis que la lanterne faiblit. Ce n'est pas normal.", "Mon père forgeait pour les Veilleurs. Il n'a jamais voulu me dire contre quoi." } };
+            Npcs["portails"] = new NpcDef { id = "portails", name = "Sibre, Maître des portails", role = "portal", color = new Color(0.50f, 0.40f, 0.80f), lines = new[] { "Les portails dorment. Quelque chose, de l'autre côté, retient son souffle.", "Reviens quand tu auras vu la crypte. Alors nous parlerons." } };
+            Npcs["orso"] = new NpcDef { id = "orso", name = "Orso, gardien du phare", color = new Color(0.85f, 0.65f, 0.30f), lines = new[] { "La porte de l'est donne sur la Lisière des Saules. Garde ta lame à portée de main.", "Vingt ans que je monte la garde. La flamme ne s'était jamais éteinte." } };
+            Npcs["enfant"] = new NpcDef { id = "enfant", name = "Lison", color = new Color(0.90f, 0.75f, 0.70f), lines = new[] { "Cette nuit, j'ai vu quelqu'un dans le marais. Il n'avait pas de visage.", "Maman dit que j'ai rêvé. Mais les rêves, ça ne laisse pas de traces dans la boue." } };
+            Npcs["pecheur"] = new NpcDef { id = "pecheur", name = "Vieux Gaël", color = new Color(0.45f, 0.55f, 0.70f), lines = new[] { "Les poissons ne mordent plus. Ils restent au fond, tournés vers le nord.", "Il y a vingt ans, un Veilleur est descendu dans la crypte. Personne n'en parle." } };
+        }
+
+        static void BuildQuests()
+        {
+            Quests.Add(new QuestDef
+            {
+                id = "q_veille", title = "La nuit de la Veille", main = true, type = QuestType.Talk,
+                giver = "maelle", turnIn = "orso", xp = 20, gold = 10, rewardItem = "potion_soin", rewardCount = 2,
+                summary = "Parler à Orso, près de la porte de l'est.",
+                offer = new[] { "Te voilà. Ce soir, c'est ta Veille : une nuit de garde au phare, comme tous ceux du village avant toi.", "Mais la lanterne s'est éteinte à l'aube. Seule. Sans un souffle de vent.", "Va voir Orso à la porte de l'est. Il te dira ce qu'il a vu... s'il l'ose." },
+                done = new[] { "C'est Maëlle qui t'envoie ? Alors elle a peur, elle aussi.", "J'ai vu une silhouette traverser la brume. Elle marchait sans bruit, et elle n'avait pas de visage.", "Tiens, prends ça. Si tu veux être Veilleur, il va falloir tenir debout." }
+            });
+            Quests.Add(new QuestDef
+            {
+                id = "q_loups", title = "Des hurlements à la lisière", main = true, type = QuestType.Kill, target = "loup", count = 5,
+                giver = "orso", turnIn = "orso", prereq = "q_veille", xp = 60, gold = 25, rewardItem = "arme_veilleur", rewardCount = 1,
+                summary = "Chasser 5 loups gris à la Lisière des Saules.",
+                offer = new[] { "Depuis que la flamme est morte, les loups sortent de la forêt. Ils fuient quelque chose.", "Chasse-en cinq à la Lisière, avant qu'ils n'atteignent les maisons." },
+                progress = new[] { "Les loups rôdent toujours. Cinq, pas un de moins." },
+                done = new[] { "Bien. Tu as vu leurs yeux ? Ils n'avaient pas faim. Ils avaient peur.", "Cette arme appartenait à un Veilleur. Elle est à toi, maintenant. Retourne voir Maëlle." }
+            });
+            Quests.Add(new QuestDef
+            {
+                id = "q_remedes", title = "Remèdes de brume", type = QuestType.Collect, target = "chapeau", count = 4,
+                giver = "marchande", turnIn = "marchande", xp = 40, gold = 20, rewardItem = "potion_mana", rewardCount = 2,
+                summary = "Rapporter 4 chapeaux de champignon rôdeur à Ysolde.",
+                offer = new[] { "Les champignons rôdeurs de la Lisière ont des chapeaux qui calment la fièvre de brume.", "Rapporte-m'en quatre. Je te paierai, et je te garderai mes meilleures fioles." },
+                progress = new[] { "Quatre chapeaux. Ils se promènent près des hautes herbes." },
+                done = new[] { "Parfaits. Ils sentent la pluie d'avant... tu ne trouves pas ? Tiens, voilà pour toi." }
+            });
+            Quests.Add(new QuestDef
+            {
+                id = "q_mousse", title = "La mousse qui rampe", type = QuestType.Kill, target = "slime", count = 6,
+                giver = "forgeron", turnIn = "forgeron", xp = 55, gold = 20, rewardItem = "armure_ecailles", rewardCount = 1,
+                summary = "Éliminer 6 slimes de mousse à l'est de la Lisière.",
+                offer = new[] { "Des slimes de mousse rongent mes réserves de charbon, à l'est de la Lisière.", "Écrases-en six et je te donne une cotte que je gardais pour quelqu'un qui ne reviendra pas." },
+                progress = new[] { "Six slimes. Vise bien, ça glisse." },
+                done = new[] { "Du bon travail. Cette cotte attendait depuis vingt ans. Porte-la mieux que lui." }
+            });
+            Quests.Add(new QuestDef
+            {
+                id = "q_cerf", title = "Le Cerf blanc", main = true, type = QuestType.Kill, target = "cerf", count = 1,
+                giver = "maelle", turnIn = "maelle", prereq = "q_loups", xp = 150, gold = 60, rewardItem = "embleme", rewardCount = 1,
+                summary = "Vaincre le Grand Cerf blanc, au sud-est de la Lisière.",
+                offer = new[] { "Les loups fuyaient le Grand Cerf blanc. Autrefois il gardait la forêt. Quelque chose l'a rendu fou.", "Il se tient au bout du sentier, au sud-est. Quand il se cabre, écarte-toi.", "Libère-le. Et regarde bien ce qu'il porte autour du cou." },
+                progress = new[] { "Le Cerf t'attend au bout du sentier. Écarte-toi quand le sol rougit." },
+                done = new[] { "Une lanterne brisée, pendue à ses bois... Celle du Veilleur disparu.", "Alors c'est vrai. Ce qui est descendu dans la crypte il y a vingt ans est en train d'en remonter.", "Prends cet emblème. Le chemin du marais s'ouvrira bientôt. Repose-toi : la suite sera plus sombre." }
+            });
+        }
+
+        static void BuildMaps()
+        {
+            var v = new MapDef { id = "brumeval", name = "Brumeval", rows = MapBrumeval };
+            v.exits['1'] = new ExitDef { map = "lisiere", spawn = '<' };
+            v.npcs['a'] = "maelle"; v.npcs['i'] = "aubergiste"; v.npcs['m'] = "marchande"; v.npcs['b'] = "forgeron";
+            v.npcs['p'] = "portails"; v.npcs['o'] = "orso"; v.npcs['e'] = "enfant"; v.npcs['f'] = "pecheur";
+            Maps[v.id] = v;
+
+            var l = new MapDef { id = "lisiere", name = "Lisière des Saules", rows = MapLisiere };
+            l.exits['1'] = new ExitDef { map = "brumeval", spawn = '>' };
+            l.mobs['w'] = "loup"; l.mobs['c'] = "champignon"; l.mobs['s'] = "slime"; l.mobs['x'] = "cerf";
+            Maps[l.id] = l;
+        }
+    }
+}
