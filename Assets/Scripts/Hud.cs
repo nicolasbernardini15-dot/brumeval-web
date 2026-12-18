@@ -20,6 +20,7 @@ namespace Brumeval
         string[] choiceOpts;
         System.Action<int> onChoice;
         bool introPlaying;
+        int dialogueFrame;
 
         string toast;
         float toastUntil;
@@ -64,6 +65,7 @@ namespace Brumeval
         public void Say(string who, string[] ls, System.Action done)
         {
             speaker = who;
+            dialogueFrame = Time.frameCount;
             lines.Clear();
             foreach (var l in ls) lines.Enqueue(l);
             onDialogueDone = done;
@@ -159,6 +161,8 @@ namespace Brumeval
             if (lines.Count > 0)
             {
                 joyId = int.MinValue;
+                // Le toucher qui a ouvert le dialogue ne doit pas faire passer la première phrase.
+                if (Time.frameCount <= dialogueFrame + 1) return;
                 bool tap = false;
                 foreach (var p in InputBridge.Pointers) if (p.began) tap = true;
                 if (tap || InputBridge.Down(GKey.Interact) || InputBridge.Down(GKey.Attack)) Advance();

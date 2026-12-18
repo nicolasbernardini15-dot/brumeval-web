@@ -1,8 +1,11 @@
-name: Version web (iPhone)
+name: Publier la bêta web (iPhone)
 
+# La version web est compilée avec Unity sur le Mac, puis déposée dans docs/.
+# Ce workflow ne fait que la publier sur GitHub Pages.
 on:
   push:
     branches: [main]
+    paths: ['docs/**', '.github/workflows/**']
   workflow_dispatch: {}
 
 permissions:
@@ -15,43 +18,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Libérer de la place sur la machine
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
-
-      - uses: actions/checkout@v4
-
-      - uses: actions/cache@v4
-        with:
-          path: Library
-          key: Library-WebGL-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
-          restore-keys: Library-WebGL-
-
-      - name: Construire avec Unity
-        uses: game-ci/unity-builder@v4
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-        with:
-          targetPlatform: WebGL
-          buildMethod: BuildScript.BuildWebGL
-          buildName: brumeval
-
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: build/WebGL/brumeval
-
   deploy:
-    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
       - id: deployment
         uses: actions/deploy-pages@v4
