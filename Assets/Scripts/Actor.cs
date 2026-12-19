@@ -34,11 +34,18 @@ namespace Brumeval
         const float FollowTeleport = 12f;           // au-delà : il réapparaît près du héros
         // --- Meutes et encerclement
         const float PackAlertRange = 5f;            // un monstre qui repère ou subit un coup alerte sa meute dans ce rayon
-        const float SeparationDist = 0.6f, SeparationPush = 0.5f;   // les monstres ne s'empilent pas
+        const float SeparationDist = 0.8f, SeparationPush = 0.5f;   // les monstres ne s'empilent pas
         const float RingRadius = 0.85f;             // place d'attaque autour de la cible, en part de la portée
-        const float RingSlack = 0.25f;              // à cette distance de sa place, le monstre ne bouge plus
+        const float RingSlack = 0.15f;              // à cette distance de sa place, le monstre ne bouge plus
         const float RingShuffle = 0.6f;             // vitesse de replacement entre deux coups
-        const float RingPhase = 1.3f;               // décalage d'angle d'une meute à l'autre (radians)
+        const float OrbitStep = 0.6f;               // en attendant son tour, il vise un point plus loin sur l'anneau (radians)
+        // --- Jetons d'attaque : une cible ne reçoit pas plus de « AttackTokens » attaques de monstres ordinaires
+        // par tranche de « TokenTime » secondes. Les autres monstres tournent autour en attendant leur tour.
+        const int AttackTokens = 2;
+        const float TokenTime = 1.5f;
+        // --- Choix de la cible des monstres ordinaires
+        const float LeaderPull = 2f;                // le héros contrôlé attire les monstres jusqu'à repérage + 2 cases
+        const int LeaderFocusLevel = 3;             // jusqu'à ce niveau, ils le visent toujours en priorité
         // --- Marche des héros. Feuilles optionnelles heros_<classe>_marche1.png et _marche2.png (même format que la
         // feuille de repos). Cycle : repos, marche1, repos, marche2.
         const float HeroUnits = 1.7f;               // taille d'une case de feuille de héros, en unités du monde
@@ -108,6 +115,8 @@ namespace Brumeval
         // Compagnon en train de rattraper le héros contrôlé
         bool catchUp;
         float catchUpSince;
+        // Jetons d'attaque de cette cible : heure à laquelle chacun redevient libre
+        readonly float[] tokenFreeAt = new float[AttackTokens];
 
         /// Position au sol. Pendant un bond, ce n'est pas celle de l'image (qui est en l'air).
         public Vector2 Pos
@@ -394,27 +403,41 @@ namespace Brumeval
             float dist = s.range;
             Vector2 origin = Pos;
 
-            // Visée assistée : l'ennemi le plus proche dans le cône autour de la direction demandée.
+            // Visée assistée. On ignore les ennemis collés au héros (sinon le bond resterait sur place) ; parmi ceux
+            // du cône, on retient l'atterrissage dont l'onde de choc touche le plus d'ennemis (à égalité, le plus proche).
             var foes = g.Foes(this);
-            float minDot = Mathf.Cos(s.aimCone * Mathf.Deg2Rad), best = s.aimRange;
-            Actor aim = null;
+            float minDot = Mathf.Cos(s.aimCone * Mathf.Deg2Rad), hitR2 = s.radius * s.radius;
+            int bestHits = 0;
+            float bestFd = float.MaxValue;
+            Vector2 aimDir = dir;
             for (int i = 0; i < foes.Count; i++)
             {
                 var f = foes[i];
                 if (f == null || f.dead) continue;
                 Vector2 to = f.Pos - origin;
                 float fd = to.magnitude;
-                if (fd > best || fd < 0.01f) continue;
-                if (Vector2.Dot(to / fd, dir) < minDot) continue;
-                best = fd;
-                aim = f;
+                if (fd < s.aimMin || fd > s.aimRange || fd < 0.01f) continue;
+                Vector2 toDir = to / fd;
+                if (Vector2.Dot(toDir, dir) < minDot) continue;
+                float landDist = Mathf.Clamp(fd - s.landGap, s.minRange, s.range);
+                Vector2 spot = origin + toDir * landDist;
+                int hits = 0;
+                for (int k = 0; k < foes.Count; k++)
+                {
+                    var e = foes[k];
+                    if (e != null && !e.dead && (e.Pos - spot).sqrMagnitude <= hitR2) hits++;
+                }
+                if (hits > bestHits || (hits == bestHits && hits > 0 && fd < bestFd))
+                {
+                    bestHits = hits;
+                    bestFd = fd;
+                    aimDir = toDir;
+                    dist = landDist;
+                }
             }
-            if (aim != null)
-            {
-                Vector2 to = aim.Pos - origin;
-                dir = to.normalized;
-                dist = Mathf.Clamp(to.magnitude - s.landGap, 0f, s.range);
-            }
+            dir = aimDir;
+            // Jamais moins que la distance minimale : le bond sert d'abord à se déplacer.
+            dist = Mathf.Clamp(dist, Mathf.Min(s.minRange, s.range), s.range);
 
             // Trajet suivi pas à pas : on retient le dernier point praticable, et on s'arrête au premier mur.
             Vector2 land = origin;
@@ -801,15 +824,42 @@ namespace Brumeval
 
         // ------------------------------------------------------------------ monstres
 
+        bool Taunted { get { return Time.time < tauntUntil && tauntBy != null && !tauntBy.dead; } }
+
+        /// Cible qu'un monstre ordinaire préfère à « candidate » : le héros contrôlé, s'il est à sa portée, quand le
+        /// groupe est de bas niveau (1 à 3) ou quand « candidate » est le soigneur. Sinon « candidate ».
+        Actor Preferred(Actor candidate)
+        {
+            var lead = Game.I.Leader;
+            if (candidate == null || lead == null || lead.dead || lead == candidate) return candidate;
+            if ((lead.Pos - Pos).magnitude > mob.aggro + LeaderPull) return candidate;
+            bool healer = candidate.cls != null && candidate.cls.support;
+            return (lead.level <= LeaderFocusLevel || healer) ? lead : candidate;
+        }
+
+        /// Un monstre demande à attaquer cette cible : vrai s'il reste un jeton (il est alors pris pour 1,5 s).
+        public bool TakeAttackToken()
+        {
+            for (int i = 0; i < tokenFreeAt.Length; i++)
+            {
+                if (Time.time < tokenFreeAt[i]) continue;
+                tokenFreeAt[i] = Time.time + TokenTime;
+                return true;
+            }
+            return false;
+        }
+
         void EnemyThink()
         {
             var g = Game.I;
-            if (Time.time < tauntUntil && tauntBy != null && !tauntBy.dead) target = tauntBy;
+            if (Taunted) target = tauntBy;
+            else if (!mob.boss && target != null && !target.dead) target = Preferred(target);
             if (target != null && (target.dead || (target.Pos - Pos).magnitude > 11f)) target = null;
             if ((Pos - home).magnitude > 13f) target = null;
             if (target == null)
             {
                 target = g.Nearest(this, mob.aggro);
+                if (!mob.boss) target = Preferred(target);
                 // Le boss laisse le temps d'engager le combat avant sa première attaque spéciale.
                 if (target != null && mob.boss) nextSpecial = Mathf.Max(nextSpecial, Time.time + 2.5f);
                 if (target != null) AlertPack(target);      // un membre a repéré quelqu'un : toute la meute attaque
@@ -835,10 +885,12 @@ namespace Brumeval
             }
 
             // On évite que les monstres s'empilent (petite force de séparation), et on compte au passage ceux qui
-            // visent la même cible : « rank » = le rang de celui-ci parmi eux, « around » = leur nombre.
+            // visent la même cible : « rank » = le rang de celui-ci parmi eux, « around » = leur nombre,
+            // « anchor » = le premier d'entre eux (c'est lui qui donne l'angle de départ de l'anneau).
             var others = g.mobs;
             int rank = 0, around = 1;
             bool before = true;
+            Actor anchor = null;
             for (int i = 0; i < others.Count; i++)
             {
                 var o = others[i];
@@ -847,11 +899,19 @@ namespace Brumeval
                 if (o.target == target)
                 {
                     around++;
-                    if (before) rank++;
+                    if (before)
+                    {
+                        rank++;
+                        if (anchor == null) anchor = o;
+                    }
                 }
                 Vector2 away = Pos - o.Pos;
-                if (away.sqrMagnitude < SeparationDist * SeparationDist && away.sqrMagnitude > 0.0001f) Move(away.normalized, SeparationPush);
+                if (away.sqrMagnitude >= SeparationDist * SeparationDist) continue;
+                // Exactement au même point : on part chacun de son côté.
+                if (away.sqrMagnitude < 0.0001f) away = new Vector2(Mathf.Cos(i * 2.4f), Mathf.Sin(i * 2.4f));
+                Move(away.normalized, SeparationPush);
             }
+            if (anchor == null) anchor = this;
 
             float d = (target.Pos - Pos).magnitude;
             if (mob.boss)
@@ -860,14 +920,20 @@ namespace Brumeval
                 if (Time.time > nextSpecial && BossSpecial(d)) return;
             }
 
-            // Encerclement : à plusieurs sur la même cible, chacun vise sa place sur un anneau autour d'elle
-            // (angle selon son rang) au lieu de tous foncer au même point. Le boss, lui, va droit sur sa cible.
+            // Encerclement : à plusieurs sur la même cible, chacun vise sa place sur un anneau autour d'elle.
+            // L'angle de départ est celui du premier monstre (il arrive donc tout droit) ; les suivants se placent
+            // tour à tour à sa gauche et à sa droite, à 360° / nombre les uns des autres, jusqu'à fermer l'anneau.
+            // Le boss, lui, va droit sur sa cible.
+            float ringR = range * RingRadius;
             Vector2 dest = target.Pos;
             bool placed = true;
             if (!mob.boss && around > 1)
             {
-                float ang = rank * 2f * Mathf.PI / around + pack * RingPhase;
-                Vector2 slot = target.Pos + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * (range * RingRadius);
+                Vector2 ad = anchor.Pos - target.Pos;
+                float ang = ad.sqrMagnitude > 0.0001f ? Mathf.Atan2(ad.y, ad.x) : 0f;
+                int steps = (rank + 1) / 2;                 // rang 0, 1, 2, 3, 4 : 0, 1, 1, 2, 2 pas
+                ang += (rank % 2 == 1 ? steps : -steps) * (2f * Mathf.PI / around);
+                Vector2 slot = target.Pos + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * ringR;
                 if (World.Walkable(slot, BodyRadius))
                 {
                     dest = slot;
@@ -880,6 +946,14 @@ namespace Brumeval
             {
                 // Entre deux coups, il rejoint sa place dans l'anneau.
                 if (!placed) MoveToward(dest, RingShuffle);
+            }
+            else if (!mob.boss && !target.TakeAttackToken())
+            {
+                // Prêt, mais la cible a déjà ses deux attaquants : il tourne autour d'elle en attendant son tour.
+                Vector2 rel = Pos - target.Pos;
+                float oa = (rel.sqrMagnitude > 0.0001f ? Mathf.Atan2(rel.y, rel.x) : 0f) + (rank % 2 == 0 ? OrbitStep : -OrbitStep);
+                Vector2 orbit = target.Pos + new Vector2(Mathf.Cos(oa), Mathf.Sin(oa)) * ringR;
+                if (World.Walkable(orbit, BodyRadius)) MoveToward(orbit, RingShuffle);
             }
             else if (mob.windup > 0f) StartCoroutine(Bite(target));
             else BasicAttack(target);
@@ -1244,8 +1318,18 @@ namespace Brumeval
             Fx.Text(Pos, Mathf.RoundToInt(dmg) + (isCrit ? " !" : ""), c, isCrit ? 0.46f : 0.34f);
             if (team == Team.Enemy && src != null && !src.dead)
             {
-                if (target == null) target = src;
-                AlertPack(src);                             // un membre est frappé : toute la meute attaque
+                if (mob.boss || Taunted)
+                {
+                    if (target == null) target = src;
+                }
+                else
+                {
+                    // Il se retourne contre le héros contrôlé qui le frappe, et lâche le soigneur pour quiconque
+                    // le frappe ; sinon il garde sa cible.
+                    Actor want = Preferred(src);
+                    if (target == null || want == Game.I.Leader || (target.cls != null && target.cls.support)) target = want;
+                }
+                AlertPack(target != null ? target : src);   // un membre est frappé : toute la meute attaque
             }
             if (hp <= 0f) Die();
             return true;

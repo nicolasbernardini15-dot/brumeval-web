@@ -20,10 +20,11 @@ namespace Brumeval
         // --- Bond (Leap) : « charges » bonds en réserve, une charge revient toutes les « cooldown » secondes.
         // « range » = distance maximale, « duration » = temps en l'air, « radius » = onde de choc à l'atterrissage,
         // « slow » = durée du ralentissement, « knockback » = recul des ennemis (en cases).
-        // Visée assistée : un ennemi à moins de « aimRange » cases, dans un cône de « aimCone » degrés autour de la
-        // direction demandée, attire le bond ; on atterrit à « landGap » case de lui.
+        // Visée assistée : parmi les ennemis entre « aimMin » et « aimRange » cases, dans un cône de « aimCone »
+        // degrés autour de la direction demandée, on vise celui dont l'atterrissage (à « landGap » case de lui)
+        // touche le plus d'ennemis. Le bond fait toujours au moins « minRange » cases.
         public int charges;
-        public float aimRange, aimCone, landGap, knockback;
+        public float aimMin, aimRange, aimCone, landGap, minRange, knockback;
         // Nom mis en forme pour le bouton rond (coupé aux espaces) et taille de police : calculés par l'interface.
         public string hudLabel;
         public int hudSize;
@@ -39,6 +40,7 @@ namespace Brumeval
         public Color color;
         public float hp, mp, atk, def, hpLv, mpLv, atkLv, defLv, range, interval, speed = 3.6f, crit;
         public bool ranged;
+        public bool support;                   // soigneur du groupe : les monstres lui préfèrent une autre cible
         public SkillDef[] skills;
         // Compétence de mobilité : elle prend la place du bouton Esquive (null = la classe garde l'esquive).
         // Elle reste hors de « skills » : pas de niveau ni de réglage d'IA, donc rien à ajouter aux sauvegardes.
@@ -208,7 +210,7 @@ namespace Brumeval
             // de 1,6 case : 0,8 x l'attaque, ralentissement de 2 s, recul de 0,6 case.
             var bond = S("bond", "Bond", SkillKind.Leap, 0, 2.5f, 0.8f, "Bondit au cœur de la mêlée, 3 fois d'affilée. L'atterrissage blesse et ralentit les ennemis autour.");
             bond.charges = 3; bond.range = 3.5f; bond.duration = 0.3f; bond.radius = 1.6f; bond.slow = 2f; bond.knockback = 0.6f;
-            bond.aimRange = 4f; bond.aimCone = 35f; bond.landGap = 0.7f;
+            bond.aimMin = 1.5f; bond.aimRange = 4f; bond.aimCone = 50f; bond.landGap = 0.7f; bond.minRange = 2f;
             Classes.Add(new ClassDef
             {
                 id = "barbare", name = "Barbare", role = "Dégâts de zone, résistant", pitch = "Fonce dans la mêlée et frappe tout ce qui l'entoure. Simple et solide.", color = new Color(0.78f, 0.36f, 0.24f),
@@ -266,7 +268,7 @@ namespace Brumeval
             {
                 id = "pretre", name = "Prêtre", role = "Soins et bénédictions", pitch = "Garde le groupe debout : soins, bénédictions et traits de lumière.", color = new Color(0.85f, 0.85f, 0.95f),
                 hp = 90, mp = 70, atk = 9, def = 3, hpLv = 10, mpLv = 7, atkLv = 1.8f, defLv = 0.7f,
-                range = 4.5f, interval = 1.3f, crit = 0.05f, ranged = true, skills = new[] { soin, benediction, lumiere }
+                range = 4.5f, interval = 1.3f, crit = 0.05f, ranged = true, support = true, skills = new[] { soin, benediction, lumiere }
             });
 
             // --- Archimage
@@ -294,9 +296,9 @@ namespace Brumeval
         {
             // Bêta 0.6 : les monstres ordinaires vivent en meutes (voir BuildMaps). Pour compenser le nombre :
             // PV -30 %, attaque -20 % (avant : loup 42 / 9, champignon 30 / 7, slime 55 / 8), et XP et or par tête
-            // réduits pour garder le même total sur la zone (avant : XP 12 / 9 / 14, 18 monstres ; maintenant 24).
+            // réduits pour garder le même total sur la zone (avant : XP 12 / 9 / 14, 18 monstres ; maintenant 23).
             Monsters["loup"] = new MonsterDef { id = "loup", level = 2, name = "Loup gris", color = new Color(0.50f, 0.52f, 0.58f), hp = 29, atk = 7.2f, def = 2, speed = 3.0f, aggro = 4.5f, xp = 9, goldMin = 1, goldMax = 4, windup = 0.25f };
-            Monsters["champignon"] = new MonsterDef { id = "champignon", level = 1, name = "Champignon rôdeur", color = new Color(0.72f, 0.30f, 0.42f), hp = 21, atk = 5.6f, def = 1, speed = 1.8f, aggro = 3.5f, xp = 7, goldMin = 1, goldMax = 3, scale = 0.8f };
+            Monsters["champignon"] = new MonsterDef { id = "champignon", level = 1, name = "Champignon rôdeur", color = new Color(0.72f, 0.30f, 0.42f), hp = 21, atk = 5.6f, def = 1, speed = 1.8f, aggro = 3.5f, xp = 9, goldMin = 1, goldMax = 3, scale = 0.8f };
             Monsters["slime"] = new MonsterDef { id = "slime", level = 3, name = "Slime de mousse", color = new Color(0.36f, 0.66f, 0.30f), hp = 38, atk = 6.4f, def = 4, speed = 1.6f, aggro = 3.5f, xp = 10, goldMin = 1, goldMax = 5 };
             Monsters["cerf"] = new MonsterDef { id = "cerf", level = 6, name = "Grand Cerf blanc", color = new Color(0.92f, 0.93f, 0.98f), hp = 520, atk = 20, def = 6, speed = 3.2f, range = 1.5f, interval = 1.4f, aggro = 6f, xp = 220, goldMin = 60, goldMax = 90, boss = true, scale = 1.6f, phase2Msg = "Le Cerf se cabre !" };
         }
@@ -384,17 +386,18 @@ namespace Brumeval
             var l = new MapDef { id = "lisiere", name = "Lisière des Saules", rows = MapLisiere };
             l.exits['1'] = new ExitDef { map = "brumeval", spawn = '>' };
             l.mobs['w'] = "loup"; l.mobs['c'] = "champignon"; l.mobs['s'] = "slime"; l.mobs['x'] = "cerf";
-            // Meutes de 3 à 5 (24 monstres : 8 loups, 7 champignons, 9 slimes). Cases vérifiées praticables sur
-            // la grille, à plus d'une portée de repérage de l'entrée, et hors de portée du Cerf (6 cases) sauf la
-            // meute du sud, à 5 cases. Champignons à l'ouest, loups au nord-ouest et au centre, slimes à l'est.
+            // Meutes de 3 à 5 (23 monstres : 8 loups, 6 champignons, 9 slimes). Cases vérifiées praticables sur
+            // la grille. Aucune à moins de 7 cases de l'arrivée ; les deux premières du chemin (centre-ouest et
+            // sud-ouest) sont des trios de champignons, les loups et les meutes de 5 viennent plus loin.
+            // Le Cerf repère à 6 cases : seule la meute de slimes du sud (5 cases) est à sa portée.
             l.packs = new[]
             {
-                new PackDef { mob = "loup", cells = new[] { 6, 2, 7, 2, 6, 3, 7, 3 } },
-                new PackDef { mob = "loup", cells = new[] { 10, 7, 11, 7, 10, 8, 11, 8 } },
-                new PackDef { mob = "champignon", cells = new[] { 3, 8, 4, 8, 3, 9, 4, 9 } },
-                new PackDef { mob = "champignon", cells = new[] { 3, 13, 2, 14, 4, 14 } },
-                new PackDef { mob = "slime", cells = new[] { 17, 8, 18, 8, 19, 8, 18, 9, 19, 9 } },
-                new PackDef { mob = "slime", cells = new[] { 20, 13, 21, 13, 20, 14, 21, 14 } }
+                new PackDef { mob = "champignon", cells = new[] { 8, 7, 9, 7, 9, 8 } },
+                new PackDef { mob = "champignon", cells = new[] { 3, 12, 2, 13, 4, 13 } },
+                new PackDef { mob = "loup", cells = new[] { 13, 2, 14, 2, 13, 3, 14, 3 } },
+                new PackDef { mob = "loup", cells = new[] { 18, 8, 19, 8, 18, 9, 19, 9 } },
+                new PackDef { mob = "slime", cells = new[] { 13, 11, 13, 12, 14, 12, 13, 13, 14, 13 } },
+                new PackDef { mob = "slime", cells = new[] { 19, 14, 20, 14, 21, 14, 22, 14 } }
             };
             Maps[l.id] = l;
         }
