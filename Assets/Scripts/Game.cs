@@ -359,7 +359,8 @@ namespace Brumeval
             if (InputBridge.Down(GKey.Menu)) hud.OpenMenu();
 
             ExitDef ex;
-            if (!L.dead && !wiping && Time.time > exitLock && World.map != null && World.map.exits.TryGetValue(World.CellAt(L.Pos), out ex))
+            // Un héros en plein bond ne change pas de carte en survolant une sortie : il faut s'y poser.
+            if (!L.dead && !L.Leaping && !wiping && Time.time > exitLock && World.map != null && World.map.exits.TryGetValue(World.CellAt(L.Pos), out ex))
             {
                 exitLock = Time.time + 1.5f;
                 StartCoroutine(ChangeMap(ex.map, ex.spawn));
@@ -378,11 +379,15 @@ namespace Brumeval
             yield return hud.Fade(0f);
         }
 
-        /// Esquive du héros contrôlé, dans la direction de la manette (ou droit devant).
+        /// Bouton d'esquive du héros contrôlé, dans la direction de la manette (ou droit devant).
+        /// Une classe qui a une compétence de mobilité (le Bond du Barbare) la lance à la place de l'esquive.
         public void DoDodge()
         {
             var L = Leader;
-            if (L != null) L.Dodge(hud.joy + InputBridge.KeyboardMove());
+            if (L == null) return;
+            Vector2 dir = hud.joy + InputBridge.KeyboardMove();
+            if (L.cls != null && L.cls.mobility != null) L.Leap(dir);
+            else L.Dodge(dir);
         }
 
         public void Shake(float amount)
@@ -398,7 +403,7 @@ namespace Brumeval
             var L = Leader;
             if (!started || L == null || World.map == null) return;
 
-            Vector2 t = L.transform.position;
+            Vector2 t = L.Pos;                  // position au sol : la caméra ne suit pas la cloche d'un bond
             // La caméra peut dépasser un peu le bord de la carte (fond sombre) : ainsi le héros et les PNJ
             // du bord droit ou du bas ne se retrouvent pas sous les boutons ni sous la manette.
             float minX = w - 0.5f - CamOverLeft, maxX = World.W - 0.5f - w + CamOverRight;
@@ -424,6 +429,7 @@ namespace Brumeval
                 if (i == 1) p += new Vector2(-0.7f, -0.6f);
                 if (i == 2) p += new Vector2(0.7f, -0.6f);
                 if (!World.Walkable(p, 0.28f)) p = pos;
+                party[i].CancelMotion();            // un bond ou un tourbillon en cours ne continue pas sur la nouvelle carte
                 party[i].transform.position = p;
                 party[i].target = null;
                 party[i].knock = Vector2.zero;

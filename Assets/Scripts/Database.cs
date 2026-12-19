@@ -3,7 +3,8 @@ using UnityEngine;
 
 namespace Brumeval
 {
-    public enum SkillKind { MeleeSingle, MeleeArea, Projectile, AreaAtTarget, Heal, BuffAtk, BuffCrit, Taunt, Dash, Debuff, Trap, Shield, Passive }
+    // Whirl = toupie (plusieurs coups autour de soi en se déplaçant), Leap = bond de mobilité à charges.
+    public enum SkillKind { MeleeSingle, MeleeArea, Projectile, AreaAtTarget, Heal, BuffAtk, BuffCrit, Taunt, Dash, Debuff, Trap, Shield, Passive, Whirl, Leap }
     public enum ItemKind { Potion, Weapon, Armor, Quest, Key }
     public enum QuestType { Talk, Kill, Collect }
 
@@ -12,6 +13,17 @@ namespace Brumeval
         public string id, name, desc;
         public SkillKind kind;
         public float mp, cooldown, power = 1f, range, radius, duration, stun, slow;
+        // --- Toupie (Whirl) : « hits » coups espacés de « hitEvery » secondes pendant « duration », chacun à
+        // « hitMult » x la puissance ; le héros garde « moveMult » x sa vitesse pendant la rotation.
+        public int hits = 1;
+        public float hitEvery, hitMult = 1f, moveMult = 1f;
+        // --- Bond (Leap) : « charges » bonds en réserve, une charge revient toutes les « cooldown » secondes.
+        // « range » = distance maximale, « duration » = temps en l'air, « radius » = onde de choc à l'atterrissage,
+        // « slow » = durée du ralentissement, « knockback » = recul des ennemis (en cases).
+        // Visée assistée : un ennemi à moins de « aimRange » cases, dans un cône de « aimCone » degrés autour de la
+        // direction demandée, attire le bond ; on atterrit à « landGap » case de lui.
+        public int charges;
+        public float aimRange, aimCone, landGap, knockback;
         // Nom mis en forme pour le bouton rond (coupé aux espaces) et taille de police : calculés par l'interface.
         public string hudLabel;
         public int hudSize;
@@ -28,6 +40,9 @@ namespace Brumeval
         public float hp, mp, atk, def, hpLv, mpLv, atkLv, defLv, range, interval, speed = 3.6f, crit;
         public bool ranged;
         public SkillDef[] skills;
+        // Compétence de mobilité : elle prend la place du bouton Esquive (null = la classe garde l'esquive).
+        // Elle reste hors de « skills » : pas de niveau ni de réglage d'IA, donc rien à ajouter aux sauvegardes.
+        public SkillDef mobility;
         // Bruitages de l'attaque de base : « attaque_<id> » au départ du coup ou du tir,
         // « impact_<id> » quand un projectile touche. Remplis au démarrage (voir BuildClasses).
         public string sfxAttack, sfxImpact;
@@ -83,6 +98,13 @@ namespace Brumeval
         public char spawn;
     }
 
+    /// Meute : des monstres du même type placés tout près les uns des autres. Ils passent à l'attaque ensemble.
+    public class PackDef
+    {
+        public string mob;
+        public int[] cells;         // cases des membres, par paires : colonne, ligne (ligne 0 = haut de la grille)
+    }
+
     public class MapDef
     {
         public string id, name;
@@ -91,6 +113,9 @@ namespace Brumeval
         public Dictionary<char, ExitDef> exits = new Dictionary<char, ExitDef>();
         public Dictionary<char, string> npcs = new Dictionary<char, string>();
         public Dictionary<char, string> mobs = new Dictionary<char, string>();
+        // Meutes de la zone. Quand il y en a, ce sont elles qui placent les monstres ordinaires : les lettres de
+        // monstres de la grille ne servent plus qu'aux boss (la grille est générée, on n'y touche pas).
+        public PackDef[] packs;
     }
 
     /// Tout le contenu du jeu (classes, monstres, objets, quêtes, PNJ, cartes).
@@ -106,7 +131,7 @@ namespace Brumeval
         public static readonly string[] Shop = { "potion_soin", "potion_mana", "arme_fer", "armure_cuir" };
 
         // --- Chapitre en cours et textes d'habillage
-        public const string Version = "Bêta 0.5";
+        public const string Version = "Bêta 0.6";
         public const string GameTitle = "Les Veilleurs de Brumeval";
         public const string GameSubtitle = "Quand la lanterne s'éteint, quelque chose remonte de la crypte.";
         public const string ChapterLabel = "Chapitre 1";
@@ -172,16 +197,23 @@ namespace Brumeval
         static void BuildClasses()
         {
             // --- Barbare
-            var tourbillon = S("tourbillon", "Tourbillon", SkillKind.MeleeArea, 8, 5, 1.4f, "Frappe tous les ennemis autour de soi.");
-            tourbillon.radius = 1.7f;
+            // Toupie : 0,9 s de rotation, 3 coups (un toutes les 0,3 s) à 0,6 x la puissance, en se déplaçant à 80 %.
+            var tourbillon = S("tourbillon", "Tourbillon", SkillKind.Whirl, 8, 5, 1.4f, "Tourne sur lui-même en avançant : 3 coups sur tous les ennemis autour.");
+            tourbillon.radius = 1.4f; tourbillon.duration = 0.9f;
+            tourbillon.hits = 3; tourbillon.hitEvery = 0.3f; tourbillon.hitMult = 0.6f; tourbillon.moveMult = 0.8f;
             var cri = S("cri_guerre", "Cri de guerre", SkillKind.BuffAtk, 10, 18, 1f, "+25 % d'attaque pour le groupe pendant 10 s.");
             cri.duration = 10f;
             var rage = S("rage", "Rage", SkillKind.Passive, 0, 0, 1f, "Passif : frappe plus fort sous 50 % de PV.");
+            // Bond : 3 charges (une toutes les 2,5 s), sans PM. 3,5 cases au plus, 0,3 s en l'air, puis onde de choc
+            // de 1,6 case : 0,8 x l'attaque, ralentissement de 2 s, recul de 0,6 case.
+            var bond = S("bond", "Bond", SkillKind.Leap, 0, 2.5f, 0.8f, "Bondit au cœur de la mêlée, 3 fois d'affilée. L'atterrissage blesse et ralentit les ennemis autour.");
+            bond.charges = 3; bond.range = 3.5f; bond.duration = 0.3f; bond.radius = 1.6f; bond.slow = 2f; bond.knockback = 0.6f;
+            bond.aimRange = 4f; bond.aimCone = 35f; bond.landGap = 0.7f;
             Classes.Add(new ClassDef
             {
                 id = "barbare", name = "Barbare", role = "Dégâts de zone, résistant", pitch = "Fonce dans la mêlée et frappe tout ce qui l'entoure. Simple et solide.", color = new Color(0.78f, 0.36f, 0.24f),
                 hp = 130, mp = 30, atk = 13, def = 5, hpLv = 16, mpLv = 3, atkLv = 2.6f, defLv = 1.0f,
-                range = 1.2f, interval = 1.0f, crit = 0.08f, skills = new[] { tourbillon, cri, rage }
+                range = 1.2f, interval = 1.0f, crit = 0.08f, skills = new[] { tourbillon, cri, rage }, mobility = bond
             });
 
             // --- Templier
@@ -260,9 +292,12 @@ namespace Brumeval
 
         static void BuildMonsters()
         {
-            Monsters["loup"] = new MonsterDef { id = "loup", level = 2, name = "Loup gris", color = new Color(0.50f, 0.52f, 0.58f), hp = 42, atk = 9, def = 2, speed = 3.0f, aggro = 4.5f, xp = 12, goldMin = 2, goldMax = 5, windup = 0.25f };
-            Monsters["champignon"] = new MonsterDef { id = "champignon", level = 1, name = "Champignon rôdeur", color = new Color(0.72f, 0.30f, 0.42f), hp = 30, atk = 7, def = 1, speed = 1.8f, aggro = 3.5f, xp = 9, goldMin = 1, goldMax = 4, scale = 0.8f };
-            Monsters["slime"] = new MonsterDef { id = "slime", level = 3, name = "Slime de mousse", color = new Color(0.36f, 0.66f, 0.30f), hp = 55, atk = 8, def = 4, speed = 1.6f, aggro = 3.5f, xp = 14, goldMin = 2, goldMax = 6 };
+            // Bêta 0.6 : les monstres ordinaires vivent en meutes (voir BuildMaps). Pour compenser le nombre :
+            // PV -30 %, attaque -20 % (avant : loup 42 / 9, champignon 30 / 7, slime 55 / 8), et XP et or par tête
+            // réduits pour garder le même total sur la zone (avant : XP 12 / 9 / 14, 18 monstres ; maintenant 24).
+            Monsters["loup"] = new MonsterDef { id = "loup", level = 2, name = "Loup gris", color = new Color(0.50f, 0.52f, 0.58f), hp = 29, atk = 7.2f, def = 2, speed = 3.0f, aggro = 4.5f, xp = 9, goldMin = 1, goldMax = 4, windup = 0.25f };
+            Monsters["champignon"] = new MonsterDef { id = "champignon", level = 1, name = "Champignon rôdeur", color = new Color(0.72f, 0.30f, 0.42f), hp = 21, atk = 5.6f, def = 1, speed = 1.8f, aggro = 3.5f, xp = 7, goldMin = 1, goldMax = 3, scale = 0.8f };
+            Monsters["slime"] = new MonsterDef { id = "slime", level = 3, name = "Slime de mousse", color = new Color(0.36f, 0.66f, 0.30f), hp = 38, atk = 6.4f, def = 4, speed = 1.6f, aggro = 3.5f, xp = 10, goldMin = 1, goldMax = 5 };
             Monsters["cerf"] = new MonsterDef { id = "cerf", level = 6, name = "Grand Cerf blanc", color = new Color(0.92f, 0.93f, 0.98f), hp = 520, atk = 20, def = 6, speed = 3.2f, range = 1.5f, interval = 1.4f, aggro = 6f, xp = 220, goldMin = 60, goldMax = 90, boss = true, scale = 1.6f, phase2Msg = "Le Cerf se cabre !" };
         }
 
@@ -349,6 +384,18 @@ namespace Brumeval
             var l = new MapDef { id = "lisiere", name = "Lisière des Saules", rows = MapLisiere };
             l.exits['1'] = new ExitDef { map = "brumeval", spawn = '>' };
             l.mobs['w'] = "loup"; l.mobs['c'] = "champignon"; l.mobs['s'] = "slime"; l.mobs['x'] = "cerf";
+            // Meutes de 3 à 5 (24 monstres : 8 loups, 7 champignons, 9 slimes). Cases vérifiées praticables sur
+            // la grille, à plus d'une portée de repérage de l'entrée, et hors de portée du Cerf (6 cases) sauf la
+            // meute du sud, à 5 cases. Champignons à l'ouest, loups au nord-ouest et au centre, slimes à l'est.
+            l.packs = new[]
+            {
+                new PackDef { mob = "loup", cells = new[] { 6, 2, 7, 2, 6, 3, 7, 3 } },
+                new PackDef { mob = "loup", cells = new[] { 10, 7, 11, 7, 10, 8, 11, 8 } },
+                new PackDef { mob = "champignon", cells = new[] { 3, 8, 4, 8, 3, 9, 4, 9 } },
+                new PackDef { mob = "champignon", cells = new[] { 3, 13, 2, 14, 4, 14 } },
+                new PackDef { mob = "slime", cells = new[] { 17, 8, 18, 8, 19, 8, 18, 9, 19, 9 } },
+                new PackDef { mob = "slime", cells = new[] { 20, 13, 21, 13, 20, 14, 21, 14 } }
+            };
             Maps[l.id] = l;
         }
     }

@@ -17,6 +17,7 @@ namespace Brumeval
         static readonly Dictionary<string, Vector3> exitAcc = new Dictionary<string, Vector3>();
 
         const string Blocking = "#~THDFLS";
+        const char Water = '~';
 
         public static Vector2 CellPos(int x, int row)
         {
@@ -41,6 +42,21 @@ namespace Brumeval
         {
             return !BlockedAt(p.x - r, p.y - r) && !BlockedAt(p.x + r, p.y - r)
                 && !BlockedAt(p.x - r, p.y + r) && !BlockedAt(p.x + r, p.y + r);
+        }
+
+        static bool SolidAt(float px, float py)
+        {
+            int x = Mathf.RoundToInt(px), row = H - 1 - Mathf.RoundToInt(py);
+            if (blocked == null || x < 0 || x >= W || row < 0 || row >= H) return true;
+            return blocked[x, row] && cells[x, row] != Water;
+        }
+
+        /// Vrai si un mur (tout obstacle sauf l'eau, ou le bord de la carte) touche le carré de demi-côté « r »
+        /// autour de « p ». Un bond s'arrête devant un mur, alors qu'il peut survoler un coin d'étang.
+        public static bool Solid(Vector2 p, float r)
+        {
+            return SolidAt(p.x - r, p.y - r) || SolidAt(p.x + r, p.y - r)
+                || SolidAt(p.x - r, p.y + r) || SolidAt(p.x + r, p.y + r);
         }
 
         /// Position (centre des cases) de la sortie qui mène à la carte « toMap ». Sert à la flèche d'objectif.
@@ -161,9 +177,35 @@ namespace Brumeval
                         n.transform.SetParent(root.transform, true);
                         g.npcs.Add(n);
                     }
-                    else if (map.mobs.TryGetValue(c, out eid) && !g.bosses.Contains(eid))
+                    else if (map.mobs.TryGetValue(c, out eid) && !g.bosses.Contains(eid)
+                             && (map.packs == null || Database.Monsters[eid].boss))
                     {
+                        // Carte à meutes : la grille ne place plus que les boss (voir plus bas).
                         var m = Actor.CreateMob(Database.Monsters[eid], p);
+                        m.transform.SetParent(root.transform, true);
+                        g.mobs.Add(m);
+                    }
+                }
+            }
+
+            // Meutes : chaque membre retient le numéro de sa meute (à partir de 1) pour donner l'alerte aux autres.
+            if (map.packs != null)
+            {
+                for (int k = 0; k < map.packs.Length; k++)
+                {
+                    var pack = map.packs[k];
+                    MonsterDef md;
+                    if (pack == null || pack.cells == null || !Database.Monsters.TryGetValue(pack.mob, out md)) continue;
+                    for (int j = 0; j + 1 < pack.cells.Length; j += 2)
+                    {
+                        int x = pack.cells[j], row = pack.cells[j + 1];
+                        if (x < 0 || x >= W || row < 0 || row >= H || blocked[x, row])
+                        {
+                            Debug.LogWarning("Meute " + pack.mob + " : case " + x + "," + row + " impraticable sur " + map.id);
+                            continue;
+                        }
+                        var m = Actor.CreateMob(md, CellPos(x, row));
+                        m.pack = k + 1;
                         m.transform.SetParent(root.transform, true);
                         g.mobs.Add(m);
                     }

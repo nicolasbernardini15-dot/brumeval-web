@@ -74,6 +74,9 @@ namespace Brumeval
         const float PickMedPitch = 104f;       // écart entre deux médaillons (réduit sur un écran étroit)
         const float PickMedTime = 0.18f;       // temps que met un médaillon à grandir ou à rétrécir
         const int PickStats = 4, PickMotes = 12;
+        // --- Bouton du Bond : pastilles de charges et anneau de recharge
+        const float LeapDot = 14f, LeapDotGap = 5f;     // taille et écart des pastilles
+        const float LeapRingScale = 1.14f;              // l'anneau de recharge entoure le bouton
         static readonly string[] PickStatNames = { "Vie", "Attaque", "Défense", "Magie" };
         // Cases de la feuille du héros dans l'ordre du pivot : face, gauche, dos, droite. Légèrement rentrées,
         // pour ne pas laisser déborder un liseré de la case voisine.
@@ -1024,7 +1027,7 @@ namespace Brumeval
 
             // L'aide clavier n'a de sens que sur ordinateur.
             if (!Application.isMobilePlatform)
-                GUI.Label(new Rect(20, VH - 64, vw - 40, 28), "Clavier : ZQSD ou flèches · Espace attaque · Maj esquive · 1-2-3 compétences · R potion · E parler · Tab héros · Échap menu", sCenterSmall);
+                GUI.Label(new Rect(20, VH - 64, vw - 40, 28), "Clavier : ZQSD ou flèches · Espace attaque · Maj esquive ou bond · 1-2-3 compétences · R potion · E parler · Tab héros · Échap menu", sCenterSmall);
             GUI.Label(new Rect(20, VH - 36, vw - 40, 28), Database.Version, sCenterSmall);
         }
 
@@ -1270,6 +1273,15 @@ namespace Brumeval
             return Tap(hit);
         }
 
+        /// Compétence montrée à la ligne « i » du panneau. Il n'y a que 3 lignes : pour une classe qui a une
+        /// compétence de mobilité (le Bond du Barbare), celle-ci prend la place du passif.
+        static SkillDef PickSkill(ClassDef c, int i)
+        {
+            var sk = c.skills[i];
+            if (c.mobility != null && sk.kind == SkillKind.Passive) return c.mobility;
+            return sk;
+        }
+
         /// Panneau de droite : nom, rôle, phrase d'accroche, 4 barres, 3 compétences, bouton de départ.
         /// « a » et « shift » : fondu et léger glissement du contenu quand on change de héros.
         void DrawPickPanel(Rect panel, ClassDef c, float a, float shift)
@@ -1319,7 +1331,7 @@ namespace Brumeval
             // Compétences : nom et une courte description.
             for (int i = 0; i < 3 && i < c.skills.Length; i++)
             {
-                var sk = c.skills[i];
+                var sk = PickSkill(c, i);
                 Tint(texDisc, new Rect(x, y + 4f, 16f, 16f), new Color(c.color.r, c.color.g, c.color.b, a));
                 GUI.color = white;
                 GUI.Label(new Rect(x + 26f, y, w - 26f, 24f), sk.name, sPickSkill);
@@ -1412,9 +1424,13 @@ namespace Brumeval
                     }
                 }
 
-                float dl = L.dodgeReady - Time.time;
-                Disc(rDodge, new Color(0.55f, 0.8f, 0.95f), pDodge, L.dead, Mathf.Clamp01(dl / Actor.DodgeCooldown));
-                Shadow(rDodge, "Esquive", sDisc);
+                if (L.cls.mobility != null) DrawLeapButton(L, L.cls.mobility);
+                else
+                {
+                    float dl = L.dodgeReady - Time.time;
+                    Disc(rDodge, new Color(0.55f, 0.8f, 0.95f), pDodge, L.dead, Mathf.Clamp01(dl / Actor.DodgeCooldown));
+                    Shadow(rDodge, "Esquive", sDisc);
+                }
             }
             Disc(rAttack, new Color(0.95f, 0.4f, 0.3f), pAttack, false, 0f);
             Shadow(rAttack, "Attaque", sDiscBig);
@@ -1434,6 +1450,39 @@ namespace Brumeval
                 Box(r, bxDark);
                 Box(r, bxGold);
                 Shadow(r, "Parler", sCenter);
+            }
+        }
+
+        /// Bouton du Bond (à la place de l'Esquive) : une pastille par charge, et un anneau doré qui monte autour
+        /// du bouton pendant qu'une charge revient. Sans aucune charge, le bouton est grisé et se vide comme une recharge.
+        void DrawLeapButton(Actor L, SkillDef sk)
+        {
+            int n = L.LeapCharges;
+            float prog = L.LeapProgress;
+            bool empty = n <= 0;
+            Disc(rDodge, L.cls.color, pDodge && !empty && !L.dead, L.dead || empty, empty ? 1f - prog : 0f);
+
+            if (n < sk.charges && !L.dead)
+            {
+                // L'anneau se dessine de bas en haut : on ne montre que la part déjà revenue.
+                var rr = Scaled(rDodge, LeapRingScale);
+                float h = rr.height * Mathf.Clamp01(prog);
+                GUI.BeginGroup(new Rect(rr.x, rr.yMax - h, rr.width, h));
+                Tint(texRing, new Rect(0f, h - rr.height, rr.width, rr.height), Gold);
+                GUI.EndGroup();
+            }
+
+            Shadow(new Rect(rDodge.x, rDodge.y + 12f, rDodge.width, 34f), sk.name, sDisc);
+
+            float total = sk.charges * LeapDot + (sk.charges - 1) * LeapDotGap;
+            float x0 = rDodge.center.x - total * 0.5f, y = rDodge.yMax - 16f - LeapDot;
+            for (int i = 0; i < sk.charges; i++)
+            {
+                var dot = new Rect(x0 + i * (LeapDot + LeapDotGap), y, LeapDot, LeapDot);
+                Tint(texDisc, dot, new Color(0f, 0f, 0f, 0.65f));
+                if (i < n) Tint(texDisc, Scaled(dot, 0.78f), Gold);
+                // La charge qui revient grossit dans sa pastille.
+                else if (i == n && !L.dead) Tint(texDisc, Scaled(dot, 0.78f * Mathf.Clamp01(prog)), new Color(Gold.r, Gold.g, Gold.b, 0.6f));
             }
         }
 
@@ -1811,6 +1860,17 @@ namespace Brumeval
                     if (Btn(new Rect(r.xMax - 206, r.y + 24, 190, 68), "IA : " + AiNames[h.aiMode[i]]))
                         h.aiMode[i] = (h.aiMode[i] + 1) % 3;
                 }
+                y += 126f;
+            }
+            // Compétence de mobilité (le Bond du Barbare) : toujours disponible, sans niveau ni réglage d'IA.
+            var mb = h.cls.mobility;
+            if (mb != null)
+            {
+                var r = new Rect(0, y, lw, 116);
+                Box(r, bxDark);
+                GUI.Label(new Rect(r.x + 16, r.y + 8, r.width - 32, 32), mb.name + "  —  mobilité (bouton à la place de l'Esquive)", sText);
+                string info = mb.desc + "  (" + mb.charges + " charges, une toutes les " + mb.cooldown + " s, sans PM)";
+                GUI.Label(new Rect(r.x + 16, r.y + 44, r.width - 32, 66), info, sSmall);
                 y += 126f;
             }
             EndList(y);

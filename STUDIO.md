@@ -14,6 +14,16 @@
 | ux-mobile | Commandes tactiles, interface, lisibilité iPhone |
 | testeur-qa | Tests avant publication, rapports de bugs |
 
+## Fait — bêta 0.6 « Bond et meutes » (19 déc. 2026) — code écrit, à compiler et tester sur le Mac
+Demande de Nicolas : des combats plus dynamiques, façon hack'n'slash, au lieu du 1 contre 1. Réglages chiffrés : `specs/bond-et-meutes.md`. Uniquement du code et des données ; aucune image ni son généré ici.
+- **Bond du Barbare** : à la place du bouton Esquive (même endroit, touche Maj), pour le Barbare seulement. 3 charges qui reviennent une à une en 2,5 s, sans PM. Saut de 3,5 cases au plus, 0,3 s en l'air (image qui monte, ombre au sol), intouchable pendant le saut. Direction de la manette, ou droit devant ; un ennemi proche dans cette direction attire le bond. À l'atterrissage : onde de choc (dégâts, ralentissement, recul), secousse, poussière. Le bond s'arrête devant un mur et peut survoler un coin d'étang. Bouton avec 3 pastilles et un anneau de recharge. Son attendu : `comp_bond.ogg` (repli sur `coup`).
+- **Tourbillon** : vraie toupie de 0,9 s, 3 coups sur tout ce qui entoure le Barbare, qui peut se déplacer pendant la rotation. Image qui tourne sur ses 4 directions et lame qui tourne autour de lui. Son attendu : `comp_tourbillon.ogg`.
+- **Meutes** : la Lisière passe de 18 monstres isolés à 24 monstres en 6 meutes de 3 à 5. Monstres ordinaires moins solides (PV -30 %, attaque -20 %), XP et or par tête réduits pour garder le même total sur la zone. Les meutes sont décrites dans `Database.cs` (`MapDef.packs`) ; la grille générée ne place plus que le boss.
+- **Aggro de meute** : un monstre qui repère un héros ou prend un coup entraîne toute sa meute (5 cases).
+- **Encerclement** : plusieurs monstres sur la même cible se répartissent en anneau autour d'elle au lieu de s'empiler.
+- **Compagnons** : distancés de plus de 6 cases, ils courent deux fois plus vite jusqu'à revenir à 3 cases ; au-delà de 12 cases (ou coincés plus de 2,5 s), ils réapparaissent près du héros.
+- Le Grand Cerf blanc n'a pas changé (il n'est ni ralenti ni repoussé par le Bond).
+
 ## Fait — bêta 0.5 « Héros, marche, sons par classe » (19 déc. 2026) — code écrit, à compiler et tester sur le Mac
 Retours de Nicolas sur la 0.4. Uniquement du code : aucune image ni son généré, le jeu marche avec ou sans les nouveaux fichiers.
 - **Choix du héros** : vrai écran de jeu à la place de la grille de cartes. Carte peinte floutée et assombrie, héros en grand (60 % de la hauteur) qui respire et pivote tout seul toutes les 2 s, halo à la couleur de la classe, socle, rangée de 6 médaillons (le choisi plus grand et doré), flèches de chaque côté, glissement du doigt, clavier (flèches, Entrée, Échap). Panneau à droite : nom, rôle, accroche, 4 barres animées (Vie, Attaque, Défense, Magie, comparées entre les 6 classes), 3 compétences, bouton « Commencer l'aventure ». Passage d'un héros à l'autre en 0,25 s.
@@ -46,6 +56,12 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Bêta 0.5 : écrite sans compilateur, pas encore compilée ni vue à l'écran. À regarder en premier : l'écran de choix du héros en 16:9, 19,5:9 et 4:3 (visages dans les médaillons, texte du panneau, fond flouté), et le volume des combats à trois.
 - Sons par classe : les 26 fichiers manquent (le code est prêt, repli sur les 11 sons génériques).
 - Animation de marche : jamais vue à l'écran (rythme, saut d'image entre repos et marche). Chaque feuille de 1024 px pèse environ 4 Mo en mémoire sur l'iPhone ; seules celles des héros du groupe sont chargées (6 feuilles de plus pour un groupe de 3). Si Safari recharge la page, les réduire à 512 px.
+- Bêta 0.6 : écrite sans compilateur, pas encore compilée ni jouée. À regarder en premier : la cloche du Bond et son ombre, le bouton Bond (pastilles, anneau), la toupie (lame, rythme des 3 coups), l'encerclement (monstres qui tournent autour de la cible sans trembler).
+- Équilibrage des meutes jamais joué : 4 loups à la fois sur un héros fragile (Archimage, Prêtre) peuvent faire très mal au niveau 1 ; le Tourbillon (2,5 x l'attaque en tout) peut au contraire vider une meute d'un coup. Valeurs dans `Database.cs`.
+- Deux meutes voisines peuvent s'enchaîner (loups du nord-ouest et du centre à 5 cases ; les deux meutes de slimes à 4 cases) : la carte est petite.
+- La meute de slimes du sud est à 5 cases du Cerf (repérage à 6) : s'y battre côté est peut attirer le boss.
+- Sons `comp_bond` et `comp_tourbillon` : fichiers absents à l'écriture du code (repli : `coup` pour le Bond, rien pour le départ du Tourbillon).
+- Le Bond n'a pas de niveau, et un Barbare compagnon (non contrôlé) ne bondit pas : il suit en courant.
 - Interface dessinée par code (formes simples) : pas encore de cadres illustrés.
 - Le boss peut être attiré loin de son coin : il abandonne alors le combat et se soigne (comportement de la 0.3, non revu).
 - Une sauvegarde faite hors de l'auberge reprend toujours au centre du village.
@@ -54,15 +70,16 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Emblème d'éveil sans effet.
 - Pas de message « Tourne ton téléphone » pendant le chargement de la page (à faire dans le modèle de page web, car le build écrase `docs/`).
 
-## Prochaine étape proposée — valider la 0.5
-1. Compiler sur le Mac, corriger les erreurs éventuelles, test rapide puis test complet (testeur-qa). 26 sons par classe (sound-designer), après chiffrage et accord.
-2. Première partie de Nicolas sur iPhone : retours sur la manette, la taille des boutons, la lisibilité (ux-mobile).
-3. Équilibrage chiffré de la Lisière et du Cerf (game-designer, combat-designer).
-4. Bruitages de base, après chiffrage (sound-designer).
-5. Alléger la version web (programmeur-unity).
+## Prochaine étape proposée — valider la 0.6
+1. Compiler sur le Mac, corriger les erreurs éventuelles, puis jouer la Lisière avec le Barbare (testeur-qa) : Bond, Tourbillon, meutes.
+2. Déposer `comp_bond.ogg` et `comp_tourbillon.ogg` dans `Assets/Resources/Sfx` (sound-designer, après accord).
+3. Équilibrage chiffré des meutes, classe par classe, puis du Cerf (game-designer, combat-designer).
+4. Première partie de Nicolas sur iPhone : manette, bouton Bond, lisibilité des mêlées (ux-mobile).
+5. Une compétence de mobilité pour les cinq autres classes, si le Bond plaît (combat-designer).
+6. Alléger la version web (programmeur-unity).
 
 ## Plus tard
-- Suite de la refonte hack'n'slash : combos, annonces pour tous les monstres, rôles variés (combat-designer).
+- Suite de la refonte hack'n'slash : combos, annonces pour tous les monstres, rôles variés, meutes mixtes et chefs de meute (combat-designer).
 - Marais des Lanternes, Crypte du Guetteur (3 étages), boss final, prologue.
 - Animations d'attaque.
 - Emblèmes d'éveil, fusion à la forge, portails.

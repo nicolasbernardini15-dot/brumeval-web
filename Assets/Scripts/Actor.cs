@@ -17,6 +17,28 @@ namespace Brumeval
         const float LungeTime = 0.12f, LungeSpeed = 7.5f, WindupBackSpeed = 1.6f;   // morsure annoncée (loups)
         const float SlamRecover = 0.35f, ChargeRecover = 0.6f;                      // récupération du boss après une attaque
         const float BodyRadius = 0.28f;
+        const float KnockDecay = 12f;               // amortissement du recul : une vitesse v fait reculer de v / 12 case
+        // --- Bond (les réglages chiffrés du sort sont dans Database : SkillDef du « bond »)
+        const float LeapHeight = 1.1f;              // hauteur du saut au sommet, en cases (l'image monte, l'ombre reste au sol)
+        const float LeapGrow = 0.15f;               // agrandissement de l'image au sommet
+        const float LeapProbe = 0.25f;              // pas de vérification du trajet
+        const float ShadowW = 0.95f, ShadowH = 0.42f, ShadowShrink = 0.35f;   // ombre au sol, plus petite au sommet
+        // --- Tourbillon : l'image alterne ses 4 directions et une lame tourne autour du héros
+        const float SpinTurn = 0.3f;                // durée d'un tour complet (un tour par coup)
+        const float BladeWidth = 0.1f;
+        static readonly int[] SpinOrder = { 0, 2, 1, 3 };     // bas, gauche, haut, droite
+        // --- Compagnons : ils doivent suivre un héros qui bondit
+        const float FollowRush = 6f, FollowRushStop = 3f;     // au-delà de 6 cases ils accélèrent, jusqu'à revenir à 3
+        const float FollowRushMult = 2f;
+        const float FollowRushMax = 2.5f;           // coincé derrière un obstacle plus longtemps que cela : il rejoint d'un coup
+        const float FollowTeleport = 12f;           // au-delà : il réapparaît près du héros
+        // --- Meutes et encerclement
+        const float PackAlertRange = 5f;            // un monstre qui repère ou subit un coup alerte sa meute dans ce rayon
+        const float SeparationDist = 0.6f, SeparationPush = 0.5f;   // les monstres ne s'empilent pas
+        const float RingRadius = 0.85f;             // place d'attaque autour de la cible, en part de la portée
+        const float RingSlack = 0.25f;              // à cette distance de sa place, le monstre ne bouge plus
+        const float RingShuffle = 0.6f;             // vitesse de replacement entre deux coups
+        const float RingPhase = 1.3f;               // décalage d'angle d'une meute à l'autre (radians)
         // --- Marche des héros. Feuilles optionnelles heros_<classe>_marche1.png et _marche2.png (même format que la
         // feuille de repos). Cycle : repos, marche1, repos, marche2.
         const float HeroUnits = 1.7f;               // taille d'une case de feuille de héros, en unités du monde
@@ -30,6 +52,8 @@ namespace Brumeval
         static readonly Color WindupTint = new Color(1f, 0.85f, 0.55f);
         static readonly Color BossCastTint = new Color(1f, 0.6f, 0.3f);
         static readonly Color Phase2Tint = new Color(1f, 0.8f, 0.8f);
+        static readonly Color DustColor = new Color(0.85f, 0.76f, 0.6f, 0.55f);
+        static readonly Color BladeColor = new Color(1f, 0.88f, 0.6f, 0.75f);
 
         public string displayName;
         public Team team;
@@ -47,6 +71,7 @@ namespace Brumeval
         public Actor tauntBy, target;
         public Vector2 home;
         public Texture2D face;                   // feuille du héros (portraits de l'interface), null pour un monstre
+        public int pack;                         // numéro de meute d'un monstre (0 = solitaire)
 
         SpriteRenderer sr, ring, flash;
         Sprite[] dirSprites;          // bas, haut, gauche, droite
@@ -69,7 +94,46 @@ namespace Brumeval
         Color tint = Color.white, castTint = Color.white;
         bool[] chargeHit;             // héros déjà touchés par la charge en cours
 
-        public Vector2 Pos { get { return transform.position; } }
+        // Bond : pendant le saut, « ground » est la vraie position (au sol) ; l'image, elle, monte et redescend.
+        bool leaping;
+        Vector2 ground, leapFrom, leapTo;
+        float leapK;                  // avancement du saut (0 à 1)
+        int leapCharges;
+        float leapNextAt;             // heure du retour de la prochaine charge
+        SpriteRenderer shadow;
+        // Tourbillon
+        bool spinning;
+        float spinT, spinMove = 1f;
+        SpriteRenderer blade;
+        // Compagnon en train de rattraper le héros contrôlé
+        bool catchUp;
+        float catchUpSince;
+
+        /// Position au sol. Pendant un bond, ce n'est pas celle de l'image (qui est en l'air).
+        public Vector2 Pos
+        {
+            get
+            {
+                if (leaping) return ground;
+                return transform.position;
+            }
+        }
+
+        public bool Leaping { get { return leaping; } }
+
+        /// Charges de bond disponibles (0 pour une classe sans bond).
+        public int LeapCharges { get { return leapCharges; } }
+
+        /// Avancement du retour de la prochaine charge, de 0 à 1 (1 quand toutes les charges sont là).
+        public float LeapProgress
+        {
+            get
+            {
+                var s = cls != null ? cls.mobility : null;
+                if (s == null || leapCharges >= s.charges || s.cooldown <= 0f) return 1f;
+                return Mathf.Clamp01(1f - (leapNextAt - Time.time) / s.cooldown);
+            }
+        }
 
         // ------------------------------------------------------------------ création
 
@@ -143,6 +207,7 @@ namespace Brumeval
             a.aiMode = new int[n];
             a.cdReady = new float[n];
             for (int i = 0; i < n; i++) a.skillLv[i] = 1;
+            if (c.mobility != null) a.leapCharges = c.mobility.charges;
             a.Recompute(true);
             return a;
         }
@@ -239,6 +304,7 @@ namespace Brumeval
         void Update()
         {
             var g = Game.I;
+            RefillLeap();
             if (g == null || g.modal || !g.started) return;
 
             if (dead)
@@ -257,11 +323,11 @@ namespace Brumeval
             if (knock.sqrMagnitude > 0.02f)
             {
                 Push(knock * Time.deltaTime);
-                knock = Vector2.Lerp(knock, Vector2.zero, 12f * Time.deltaTime);
+                knock = Vector2.Lerp(knock, Vector2.zero, KnockDecay * Time.deltaTime);
             }
             if (Time.time < g.freezeUntil) return;          // arrêt sur image à l'impact
             if (Time.time < dodgeUntil) { Push(dodgeDir * DodgeSpeed * Time.deltaTime); return; }
-            if (Time.time < stunUntil || casting) return;
+            if (Time.time < stunUntil || casting || leaping) return;    // en l'air : aucune autre action
 
             if (team == Team.Enemy) EnemyThink();
             else if (g.Leader == this) LeaderThink();
@@ -282,7 +348,7 @@ namespace Brumeval
         /// Esquive : court élan pendant lequel on ne prend aucun coup.
         public bool Dodge(Vector2 dir)
         {
-            if (dead || Time.time < dodgeReady || Time.time < stunUntil) return false;
+            if (dead || leaping || Time.time < dodgeReady || Time.time < stunUntil) return false;
             if (dir.sqrMagnitude < 0.05f) dir = facing;
             dodgeDir = dir.normalized;
             facing = dodgeDir;
@@ -291,6 +357,168 @@ namespace Brumeval
             Fx.Ring(Pos, 0.8f, new Color(1f, 1f, 1f, 0.45f), 0.25f);
             Game.I.Sfx("esquive");
             return true;
+        }
+
+        // ------------------------------------------------------------------ bond (mobilité du Barbare)
+
+        /// Rend les charges de bond revenues depuis le dernier passage (une à la fois).
+        void RefillLeap()
+        {
+            var s = cls != null ? cls.mobility : null;
+            if (s == null || s.cooldown <= 0f) return;
+            while (leapCharges < s.charges && Time.time >= leapNextAt)
+            {
+                leapCharges++;
+                leapNextAt += s.cooldown;
+            }
+        }
+
+        /// Bond dans la direction « dir » (droit devant si elle est nulle). Si un ennemi se trouve à peu près dans
+        /// cette direction, on vise sa position et on atterrit à côté de lui. Le saut s'arrête devant un mur et ne
+        /// se pose jamais dans l'eau. Renvoie faux si le bond n'a pas pu partir.
+        public bool Leap(Vector2 dir)
+        {
+            var s = cls != null ? cls.mobility : null;
+            var g = Game.I;
+            if (s == null || g == null || dead || leaping || Time.time < stunUntil) return false;
+            RefillLeap();
+            if (leapCharges <= 0)
+            {
+                if (g.Leader == this) g.hud.Toast("Pas encore prêt");
+                return false;
+            }
+
+            if (dir.sqrMagnitude < 0.05f) dir = facing;
+            if (dir.sqrMagnitude < 0.0001f) dir = Vector2.down;
+            dir.Normalize();
+            float dist = s.range;
+            Vector2 origin = Pos;
+
+            // Visée assistée : l'ennemi le plus proche dans le cône autour de la direction demandée.
+            var foes = g.Foes(this);
+            float minDot = Mathf.Cos(s.aimCone * Mathf.Deg2Rad), best = s.aimRange;
+            Actor aim = null;
+            for (int i = 0; i < foes.Count; i++)
+            {
+                var f = foes[i];
+                if (f == null || f.dead) continue;
+                Vector2 to = f.Pos - origin;
+                float fd = to.magnitude;
+                if (fd > best || fd < 0.01f) continue;
+                if (Vector2.Dot(to / fd, dir) < minDot) continue;
+                best = fd;
+                aim = f;
+            }
+            if (aim != null)
+            {
+                Vector2 to = aim.Pos - origin;
+                dir = to.normalized;
+                dist = Mathf.Clamp(to.magnitude - s.landGap, 0f, s.range);
+            }
+
+            // Trajet suivi pas à pas : on retient le dernier point praticable, et on s'arrête au premier mur.
+            Vector2 land = origin;
+            bool open = true;
+            for (float d = LeapProbe; d < dist; d += LeapProbe)
+            {
+                Vector2 p = origin + dir * d;
+                if (World.Solid(p, BodyRadius)) { open = false; break; }
+                if (World.Walkable(p, BodyRadius)) land = p;
+            }
+            if (open)
+            {
+                Vector2 end = origin + dir * dist;
+                if (World.Walkable(end, BodyRadius)) land = end;
+            }
+
+            // Une charge part ; si la réserve était pleine, le retour de la première commence maintenant.
+            if (leapCharges >= s.charges) leapNextAt = Time.time + s.cooldown;
+            leapCharges--;
+
+            if (shadow == null)
+            {
+                var sh = new GameObject("ombre");
+                sh.transform.SetParent(transform, false);
+                shadow = sh.AddComponent<SpriteRenderer>();
+                shadow.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
+                shadow.color = new Color(0f, 0f, 0f, 0.55f);
+                shadow.sortingOrder = 4;
+            }
+            shadow.enabled = true;
+
+            facing = dir;
+            knock = Vector2.zero;
+            leapFrom = origin;
+            leapTo = land;
+            ground = origin;
+            leapK = 0f;
+            leaping = true;
+            Fx.Ring(origin, 0.7f, DustColor, 0.2f);
+            StartCoroutine(LeapRoutine(s));
+            return true;
+        }
+
+        IEnumerator LeapRoutine(SkillDef s)
+        {
+            float t = 0f, air = Mathf.Max(0.05f, s.duration);
+            while (t < air)
+            {
+                if (!Halted)
+                {
+                    t += Time.deltaTime;
+                    leapK = Mathf.Clamp01(t / air);
+                    ground = Vector2.Lerp(leapFrom, leapTo, leapK);
+                }
+                yield return null;
+            }
+            EndLeap();
+            LeapLand(s);
+        }
+
+        /// Repose le héros au sol (fin du saut, ou saut coupé par un changement de carte).
+        void EndLeap()
+        {
+            if (!leaping) return;
+            leaping = false;
+            transform.position = ground;
+            if (shadow != null) shadow.enabled = false;
+        }
+
+        /// Atterrissage : onde de choc qui blesse, ralentit et repousse les ennemis autour. Le boss prend les
+        /// dégâts mais n'est ni ralenti ni repoussé (son combat reste celui d'avant).
+        void LeapLand(SkillDef s)
+        {
+            var g = Game.I;
+            Vector2 c = Pos;
+            // Le son d'abord : si « comp_bond » manque, c'est le coup générique qui tombe, une seule fois.
+            g.CombatSfx(s.sfx, Database.SfxHit, this);
+            var foes = g.Foes(this);
+            for (int i = 0; i < foes.Count; i++)
+            {
+                var f = foes[i];
+                if (f == null || f.dead) continue;
+                Vector2 away = f.Pos - c;
+                if (away.magnitude > s.radius) continue;
+                g.Damage(this, f, s.power);
+                if (f.dead || f.mob == null || f.mob.boss) continue;
+                if (s.slow > 0f) f.slowUntil = Time.time + s.slow;
+                if (away.sqrMagnitude < 0.0001f) away = facing;
+                // Vitesse de départ qui donne le recul voulu une fois amortie (les murs l'arrêtent, voir Push).
+                f.knock = away.normalized * (s.knockback * KnockDecay);
+            }
+            punch = 0.14f;
+            Fx.Ring(c, s.radius, DustColor, 0.35f);
+            Fx.Ring(c, s.radius * 0.6f, new Color(1f, 1f, 1f, 0.6f), 0.15f);
+            g.Shake(0.12f);
+        }
+
+        /// Coupe net un bond ou un tourbillon en cours (changement de carte). Réservé aux héros.
+        public void CancelMotion()
+        {
+            if (!leaping && !spinning) return;
+            StopAllCoroutines();
+            EndLeap();
+            spinning = false;
         }
 
         void LateUpdate()
@@ -309,23 +537,55 @@ namespace Brumeval
             {
                 // Petite vie dans les sprites : rebond de marche et à-coup d'attaque.
                 float moved = (Pos - lastPos).magnitude;
-                bool moving = moved > 0.002f;
+                bool moving = moved > 0.002f && !leaping;       // en l'air, on ne marche pas
                 if (moving) walkT += Time.deltaTime * 13f;
                 float bob = moving ? Mathf.Abs(Mathf.Sin(walkT)) * (walk1 != null ? BobAnimated : BobPlain) : 0f;
                 if (walk1 != null) StepWalk(moving, moved);
                 punch = Mathf.MoveTowards(punch, 0f, Time.deltaTime * 1.2f);
-                transform.localScale = new Vector3(baseScale * (1f + punch * 0.5f), baseScale * (1f + bob + punch), 1f);
+                float sx = baseScale * (1f + punch * 0.5f), sy = baseScale * (1f + bob + punch);
+                if (leaping)
+                {
+                    // Trajectoire en cloche : l'image monte puis redescend, un peu agrandie au sommet.
+                    float arc = Mathf.Sin(leapK * Mathf.PI);
+                    transform.position = new Vector3(ground.x, ground.y + arc * LeapHeight, 0f);
+                    sx *= 1f + LeapGrow * arc;
+                    sy *= 1f + LeapGrow * arc;
+                    if (shadow != null)
+                    {
+                        // L'ombre reste au sol, sous les pieds, et rétrécit quand le héros est haut. Elle est rangée
+                        // sous le héros : on annule donc son agrandissement.
+                        float k = 1f - ShadowShrink * arc;
+                        shadow.transform.position = new Vector3(ground.x, ground.y - halfH * 0.75f, 0f);
+                        shadow.transform.localScale = new Vector3(ShadowW * k / sx, ShadowH * k / sy, 1f);
+                    }
+                }
+                transform.localScale = new Vector3(sx, sy, 1f);
             }
             lastPos = Pos;
 
-            sr.sortingOrder = 2000 - Mathf.RoundToInt(transform.position.y * 10f);
-            if (!casting && target != null && !target.dead && (target.Pos - Pos).sqrMagnitude < range * range * 1.6f) facing = (target.Pos - Pos).normalized;
+            sr.sortingOrder = 2000 - Mathf.RoundToInt(Pos.y * 10f);
+            // En plein bond, le héros garde la direction de son saut.
+            if (!casting && !leaping && target != null && !target.dead && (target.Pos - Pos).sqrMagnitude < range * range * 1.6f) facing = (target.Pos - Pos).normalized;
             if (dirSprites != null)
             {
                 int d = Mathf.Abs(facing.x) > Mathf.Abs(facing.y) ? (facing.x < 0 ? 2 : 3) : (facing.y > 0 ? 1 : 0);
+                // Tourbillon : l'image passe par ses 4 directions, un tour par coup.
+                if (spinning) d = SpinOrder[Mathf.FloorToInt(spinT / SpinTurn * 4f) % 4];
                 sr.sprite = WalkSheet()[d];
             }
             else if (flipWhenRight) sr.flipX = facing.x > 0.05f;
+
+            if (blade != null)
+            {
+                // Lame du tourbillon : une barre claire qui tourne autour du héros, juste derrière son image.
+                bool spin = spinning && !dead;
+                if (blade.enabled != spin) blade.enabled = spin;
+                if (spin)
+                {
+                    blade.transform.localRotation = Quaternion.Euler(0f, 0f, -spinT / SpinTurn * 360f);
+                    blade.sortingOrder = sr.sortingOrder - 1;
+                }
+            }
 
             bool hit = !dead && Time.time < flashUntil;
             if (!dead)
@@ -356,7 +616,7 @@ namespace Brumeval
             var L = Game.I != null ? Game.I.Leader : null;
             bool isLeader = L == this;
             bool isTarget = L != null && L.target == this;
-            ring.enabled = !dead && (isLeader || isTarget);
+            ring.enabled = !dead && !leaping && (isLeader || isTarget);
             ring.color = isLeader ? new Color(0.4f, 1f, 0.5f, 0.9f) : new Color(1f, 0.35f, 0.3f, 0.9f);
         }
 
@@ -418,26 +678,44 @@ namespace Brumeval
         {
             var g = Game.I;
             Vector2 m = g.hud.joy + InputBridge.KeyboardMove();
-            Move(m);
+            float mv = MoveMult;                            // ralenti pendant un tourbillon
+            Move(m, mv);
             target = g.Nearest(this, 7f);
             if ((g.hud.attackHeld || InputBridge.Held(GKey.Attack)) && target != null)
             {
                 // Attaque maintenue : le héros va de lui-même au contact de sa cible.
                 float d = (target.Pos - Pos).magnitude;
-                if (d > range + 0.2f && m.sqrMagnitude < 0.01f) MoveToward(target.Pos);
+                if (d > range + 0.2f && m.sqrMagnitude < 0.01f) MoveToward(target.Pos, mv);
                 else BasicAttack(target);
             }
         }
+
+        /// Vitesse de déplacement du moment : réduite pendant un tourbillon.
+        float MoveMult { get { return spinning ? spinMove : 1f; } }
 
         void FollowerThink()
         {
             var g = Game.I;
             var leader = g.Leader;
             float dl = (leader.Pos - Pos).magnitude;
-            if (dl > 9f)
+            // Le héros contrôlé peut bondir loin : trop distancé, le compagnon lâche tout et court le rejoindre ;
+            // vraiment trop loin (ou coincé derrière un obstacle), il réapparaît à côté de lui.
+            if (dl > FollowTeleport) { JoinLeader(leader); return; }
+            if (!catchUp && dl > FollowRush)
             {
-                transform.position = leader.Pos + new Vector2(0.5f, -0.5f);
-                return;
+                catchUp = true;
+                catchUpSince = Time.time;
+            }
+            if (catchUp)
+            {
+                if (dl <= FollowRushStop) catchUp = false;
+                else if (Time.time - catchUpSince > FollowRushMax) { JoinLeader(leader); return; }
+                else
+                {
+                    target = null;
+                    MoveToward(leader.Pos, FollowRushMult);
+                    return;
+                }
             }
 
             Actor foe = g.Nearest(this, 6f);
@@ -448,7 +726,7 @@ namespace Brumeval
             {
                 target = foe;
                 float d = (foe.Pos - Pos).magnitude;
-                if (d > range * 0.9f) MoveToward(foe.Pos);
+                if (d > range * 0.9f) MoveToward(foe.Pos, MoveMult);
                 else BasicAttack(foe);
             }
             else
@@ -456,8 +734,22 @@ namespace Brumeval
                 target = null;
                 int idx = g.party.IndexOf(this);
                 Vector2 slot = leader.Pos + new Vector2(idx % 2 == 0 ? -0.9f : 0.9f, -0.8f);
-                if ((slot - Pos).magnitude > 0.5f && dl > 1.3f) MoveToward(slot);
+                if ((slot - Pos).magnitude > 0.5f && dl > 1.3f) MoveToward(slot, MoveMult);
             }
+        }
+
+        /// Le compagnon réapparaît à côté du héros contrôlé, avec un petit effet à l'arrivée.
+        void JoinLeader(Actor leader)
+        {
+            int idx = Game.I.party.IndexOf(this);
+            Vector2 p = leader.Pos + new Vector2(idx % 2 == 0 ? -0.7f : 0.7f, -0.6f);
+            if (!World.Walkable(p, BodyRadius)) p = leader.Pos;
+            CancelMotion();
+            transform.position = p;
+            knock = Vector2.zero;
+            target = null;
+            catchUp = false;
+            Fx.Ring(p, 0.9f, new Color(cls.color.r, cls.color.g, cls.color.b, 0.55f), 0.35f);
         }
 
         void AiSkills(Actor foe)
@@ -493,6 +785,7 @@ namespace Brumeval
                         }
                         break;
                     case SkillKind.MeleeArea:
+                    case SkillKind.Whirl:
                         use = foe != null && (foe.Pos - Pos).magnitude <= s.radius && (high || Random.value < 0.4f);
                         break;
                     case SkillKind.Trap:
@@ -519,6 +812,7 @@ namespace Brumeval
                 target = g.Nearest(this, mob.aggro);
                 // Le boss laisse le temps d'engager le combat avant sa première attaque spéciale.
                 if (target != null && mob.boss) nextSpecial = Mathf.Max(nextSpecial, Time.time + 2.5f);
+                if (target != null) AlertPack(target);      // un membre a repéré quelqu'un : toute la meute attaque
             }
 
             if (target == null)
@@ -540,14 +834,23 @@ namespace Brumeval
                 return;
             }
 
-            // On évite que les monstres s'empilent.
+            // On évite que les monstres s'empilent (petite force de séparation), et on compte au passage ceux qui
+            // visent la même cible : « rank » = le rang de celui-ci parmi eux, « around » = leur nombre.
             var others = g.mobs;
+            int rank = 0, around = 1;
+            bool before = true;
             for (int i = 0; i < others.Count; i++)
             {
                 var o = others[i];
-                if (o == this || o.dead) continue;
+                if (o == this) { before = false; continue; }
+                if (o.dead) continue;
+                if (o.target == target)
+                {
+                    around++;
+                    if (before) rank++;
+                }
                 Vector2 away = Pos - o.Pos;
-                if (away.sqrMagnitude < 0.36f && away.sqrMagnitude > 0.0001f) Move(away.normalized, 0.5f);
+                if (away.sqrMagnitude < SeparationDist * SeparationDist && away.sqrMagnitude > 0.0001f) Move(away.normalized, SeparationPush);
             }
 
             float d = (target.Pos - Pos).magnitude;
@@ -556,12 +859,43 @@ namespace Brumeval
                 if (!phase2 && hp < maxHp * mob.phase2At) EnterPhase2();
                 if (Time.time > nextSpecial && BossSpecial(d)) return;
             }
-            if (d > range) MoveToward(target.Pos);
-            else if (mob.windup > 0f)
+
+            // Encerclement : à plusieurs sur la même cible, chacun vise sa place sur un anneau autour d'elle
+            // (angle selon son rang) au lieu de tous foncer au même point. Le boss, lui, va droit sur sa cible.
+            Vector2 dest = target.Pos;
+            bool placed = true;
+            if (!mob.boss && around > 1)
             {
-                if (Time.time >= nextAttack) StartCoroutine(Bite(target));
+                float ang = rank * 2f * Mathf.PI / around + pack * RingPhase;
+                Vector2 slot = target.Pos + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * (range * RingRadius);
+                if (World.Walkable(slot, BodyRadius))
+                {
+                    dest = slot;
+                    placed = (slot - Pos).sqrMagnitude < RingSlack * RingSlack;
+                }
             }
+
+            if (d > range) MoveToward(dest);
+            else if (Time.time < nextAttack)
+            {
+                // Entre deux coups, il rejoint sa place dans l'anneau.
+                if (!placed) MoveToward(dest, RingShuffle);
+            }
+            else if (mob.windup > 0f) StartCoroutine(Bite(target));
             else BasicAttack(target);
+        }
+
+        /// Aggro de meute : les membres de la même meute encore sans cible, à moins de 5 cases, attaquent « who ».
+        void AlertPack(Actor who)
+        {
+            if (pack == 0 || who == null || who.dead) return;
+            var all = Game.I.mobs;
+            for (int i = 0; i < all.Count; i++)
+            {
+                var o = all[i];
+                if (o == this || o.dead || o.pack != pack || o.target != null) continue;
+                if ((o.Pos - Pos).sqrMagnitude <= PackAlertRange * PackAlertRange) o.target = who;
+            }
         }
 
         /// Morsure annoncée (loups) : petit recul, puis bond. Le coup ne porte que si la cible est encore
@@ -720,7 +1054,7 @@ namespace Brumeval
 
         public void BasicAttack(Actor t)
         {
-            if (t == null || t.dead || Time.time < nextAttack) return;
+            if (t == null || t.dead || spinning || Time.time < nextAttack) return;     // la toupie remplace les coups
             if ((t.Pos - Pos).magnitude > range + 0.25f) return;
             nextAttack = Time.time + interval;
             punch = 0.12f;
@@ -739,7 +1073,7 @@ namespace Brumeval
             var s = cls.skills[i];
             if (s.kind == SkillKind.Passive) return false;
             bool isLeader = g.Leader == this;
-            if (Time.time < stunUntil) return false;
+            if (Time.time < stunUntil || leaping || spinning) return false;
             if (Time.time < cdReady[i]) { if (isLeader) g.hud.Toast("Pas encore prêt"); return false; }
             if (mp < s.mp) { if (isLeader) g.hud.Toast("Pas assez de PM"); return false; }
 
@@ -769,6 +1103,9 @@ namespace Brumeval
                     for (int k = 0; k < foes.Count; k++)
                         if (!foes[k].dead && (foes[k].Pos - Pos).magnitude <= s.radius) g.Damage(this, foes[k], power);
                     Fx.Ring(Pos, s.radius, new Color(1f, 0.8f, 0.5f, 0.5f), 0.3f);
+                    break;
+                case SkillKind.Whirl:
+                    StartCoroutine(WhirlRoutine(s, power * s.hitMult));
                     break;
                 case SkillKind.Projectile:
                     Projectile.Spawn(this, t, power, Color.Lerp(cls.color, Color.white, 0.4f), s.radius, s.slow, cls.sfxImpact);
@@ -839,11 +1176,62 @@ namespace Brumeval
             return true;
         }
 
+        /// Tourbillon : le héros tourne pendant « duration » secondes et frappe « hits » fois tout ce qui l'entoure.
+        /// Il peut se déplacer pendant ce temps (plus lentement) ; ses coups de base attendent la fin.
+        IEnumerator WhirlRoutine(SkillDef s, float hitPower)
+        {
+            if (blade == null)
+            {
+                var b = new GameObject("lame");
+                b.transform.SetParent(transform, false);
+                blade = b.AddComponent<SpriteRenderer>();
+                blade.sprite = Art.White;
+                blade.color = BladeColor;
+                blade.enabled = false;
+            }
+            blade.transform.localScale = new Vector3(s.radius * 2f, BladeWidth, 1f);
+            spinMove = s.moveMult;
+            spinT = 0f;
+            spinning = true;
+
+            int done = 0;
+            while (spinT < s.duration)
+            {
+                if (!Halted)
+                {
+                    // Premier coup tout de suite, puis un toutes les « hitEvery » secondes.
+                    if (done < s.hits && spinT >= done * s.hitEvery)
+                    {
+                        WhirlHit(s, hitPower);
+                        done++;
+                    }
+                    spinT += Time.deltaTime;
+                }
+                yield return null;
+            }
+            spinning = false;
+        }
+
+        void WhirlHit(SkillDef s, float hitPower)
+        {
+            var g = Game.I;
+            var foes = g.Foes(this);
+            Vector2 c = Pos;
+            for (int k = 0; k < foes.Count; k++)
+            {
+                var f = foes[k];
+                if (f != null && !f.dead && (f.Pos - c).magnitude <= s.radius) g.Damage(this, f, hitPower);
+            }
+            punch = 0.1f;
+            Fx.Ring(c, s.radius, new Color(1f, 0.8f, 0.5f, 0.45f), 0.22f);
+        }
+
         /// Renvoie faux si le coup a été esquivé (aucun effet d'impact à jouer).
         public bool TakeDamage(float dmg, Actor src, bool isCrit)
         {
             if (dead) return false;
-            if (Time.time < dodgeUntil) { Fx.Text(Pos, "Esquive", new Color(0.8f, 0.9f, 1f)); return false; }
+            // Intouchable pendant une esquive ou un bond.
+            if (leaping || Time.time < dodgeUntil) { Fx.Text(Pos, "Esquive", new Color(0.8f, 0.9f, 1f)); return false; }
             if (shield > 0f)
             {
                 float absorbed = Mathf.Min(shield, dmg);
@@ -854,7 +1242,11 @@ namespace Brumeval
             flashUntil = Time.time + FlashTime;
             Color c = team == Team.Party ? new Color(1f, 0.4f, 0.4f) : (isCrit ? new Color(1f, 0.9f, 0.3f) : new Color(1f, 0.65f, 0.2f));
             Fx.Text(Pos, Mathf.RoundToInt(dmg) + (isCrit ? " !" : ""), c, isCrit ? 0.46f : 0.34f);
-            if (team == Team.Enemy && target == null && src != null && !src.dead) target = src;
+            if (team == Team.Enemy && src != null && !src.dead)
+            {
+                if (target == null) target = src;
+                AlertPack(src);                             // un membre est frappé : toute la meute attaque
+            }
             if (hp <= 0f) Die();
             return true;
         }
@@ -867,6 +1259,10 @@ namespace Brumeval
             casting = false;
             knock = Vector2.zero;
             StopAllCoroutines();
+            // Un bond ou un tourbillon en cours s'arrête avec le héros.
+            EndLeap();
+            spinning = false;
+            catchUp = false;
             if (team == Team.Enemy)
             {
                 Fx.Ring(Pos, 1.1f, new Color(1f, 1f, 1f, 0.55f), 0.3f);
