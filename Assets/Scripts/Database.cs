@@ -651,16 +651,19 @@ namespace Brumeval
             var l = new MapDef { id = "lisiere", name = "Lisière des Saules", rows = MapLisiere };
             l.exits['1'] = new ExitDef { map = "brumeval", spawn = '>' };
             l.mobs['w'] = "loup"; l.mobs['c'] = "champignon"; l.mobs['s'] = "slime"; l.mobs['x'] = "cerf";
-            // Meutes de 3 à 5 (23 monstres : 8 loups, 6 champignons, 9 slimes). Cases vérifiées praticables sur
-            // la grille. Aucune à moins de 7 cases de l'arrivée ; les deux premières du chemin (centre-ouest et
-            // sud-ouest) sont des trios de champignons, les loups et les meutes de 5 viennent plus loin.
-            // Le Cerf repère à 6 cases : seule la meute de slimes du sud (5 cases) est à sa portée.
+            // Meutes de 3 à 5 (23 monstres : 8 loups, 6 champignons, 9 slimes). Cases vérifiées praticables et
+            // atteignables par tools/maps.py. Aucune à moins de 7 cases de l'arrivée ; les deux premières (coude
+            // ouest du sentier, puis devant le tronc couché au nord) sont des trios de champignons, puis les loups
+            // sur le sentier (sous la 2e lanterne, puis avant l'arène), les slimes à l'écart (pré de l'étang, sud
+            // de l'arène). Le Cerf repère à 6 cases : seule la meute de slimes du sud est presque à sa portée.
+            // Grilles recalées sur la peinture (19 déc.) : la 2e meute était dans les buissons du sud-ouest, la 3e
+            // sur le tronc couché et le sapin, la 4e dans la falaise ; elles ont été replacées sur le sol peint.
             l.packs = new[]
             {
                 new PackDef { mob = "champignon", cells = new[] { 8, 7, 9, 7, 9, 8 } },
-                new PackDef { mob = "champignon", cells = new[] { 3, 12, 2, 13, 4, 13 } },
-                new PackDef { mob = "loup", cells = new[] { 13, 2, 14, 2, 13, 3, 14, 3 } },
-                new PackDef { mob = "loup", cells = new[] { 18, 8, 19, 8, 18, 9, 19, 9 } },
+                new PackDef { mob = "champignon", cells = new[] { 12, 4, 13, 4, 13, 3 } },
+                new PackDef { mob = "loup", cells = new[] { 14, 7, 15, 7, 14, 8, 15, 8 } },
+                new PackDef { mob = "loup", cells = new[] { 19, 9, 20, 9, 21, 9, 20, 10 } },
                 new PackDef { mob = "slime", cells = new[] { 13, 11, 13, 12, 14, 12, 13, 13, 14, 13 } },
                 new PackDef { mob = "slime", cells = new[] { 19, 14, 20, 14, 21, 14, 22, 14 } }
             };
