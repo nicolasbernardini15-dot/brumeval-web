@@ -122,8 +122,12 @@ namespace Brumeval
 
         // Bêta 0.12 : le Sac réunit l'inventaire et l'équipement (l'ancien onglet Personnage a disparu) ; chaque
         // fenêtre s'ouvre par son icône ronde, en haut à droite de l'écran de jeu.
-        public const int TabBag = 0, TabSkills = 1, TabQuests = 2, TabOptions = 3;
-        static readonly string[] Tabs = { "Sac", "Compétences", "Quêtes", "Réglages" };
+        // Bêta 0.13 : l'Encyclopédie est le 4e onglet (touche L), entre Quêtes et Réglages. Pas de 5e icône à
+        // l'écran : la fenêtre se rouvre sur l'Encyclopédie quand c'est le dernier onglet consulté.
+        public const int TabBag = 0, TabSkills = 1, TabQuests = 2, TabEnc = 3, TabOptions = 4;
+        static readonly string[] Tabs = { "Sac", "Compétences", "Quêtes", "Encyclopédie", "Réglages" };
+        static readonly string[] TabsShort = { "Sac", "Compét.", "Quêtes", "Encyclo.", "Réglages" };   // écran étroit (4:3)
+        const float TabShortBelow = 124f;      // largeur d'onglet sous laquelle on passe aux noms courts
         const float MenuOpenTime = 0.15f;      // ouverture de la fenêtre : léger zoom et sortie du noir
         const float MenuOpenZoom = 0.04f;
         const float MenuDark = 0.8f;           // voile sombre sur le jeu, derrière la fenêtre
@@ -161,6 +165,8 @@ namespace Brumeval
         const float DollBonusMinW = 140f;      // colonne trop étroite (4:3) : le bonus d'équipement n'est pas affiché
         // Bulle de l'objet touché : une fiche sur toute la hauteur, posée à côté de lui.
         const float BubbleShare = 0.3f, BubbleMinW = 300f, BubbleMaxW = 360f, BubbleGap = 8f, BubbleBtnH = 46f;
+        const float FicheBtnW = 78f, FicheBtnH = 30f;      // petit bouton « Fiche » (encyclopédie) en haut d'une fiche d'objet
+        const float DollAspectH = 24f;         // ligne de l'aspect du légendaire porté, sous le héros
         static readonly string[] BagStatNames = { "Vie", "Attaque", "Défense", "Magie", "Critique" };
         static readonly int[] BagStatSrc = { 0, 2, 3, 1, 4 };      // rang du bonus d'équipement dans chBonus
         // Profils immobiles facultatifs (heros_<classe>_profil.png) : case gauche, case droite.
@@ -275,6 +281,14 @@ namespace Brumeval
         string bagSel = "";                 // écran Sac : objet du sac dont la bulle est ouverte ("" = aucun)
         int bagWorn = -1;                   // écran Sac : emplacement porté dont la bulle est ouverte (-1 = aucun)
         bool dropArmed;                     // « Jeter » demande une confirmation
+        int bagLegSlot = -1;                // écran Sac : emplacement du légendaire que l'objet choisi remplacerait (-1 = aucun)
+        float legArmedUntil;                // « Échanger » le légendaire attend un 2e toucher jusqu'à cette heure
+        // Barre de boss ou d'élite : sa zone, le monstre montré et l'appui long en cours (bêta 0.13)
+        Rect rBand;
+        Actor bandFor;
+        string bandKey = "", bandForKey = "";
+        int bandPressId = NoPointer;
+        float bandPressAt;
         readonly List<string> bagIds = new List<string>();
         // Bêta 0.9 : coffre, échoppe, choix de la partie, barre d'élite
         readonly List<string> stashIds = new List<string>();
@@ -459,6 +473,8 @@ namespace Brumeval
             dropArmed = false;
             ResetList();
             joyId = NoPointer;
+            encReturn = null;
+            if (menuTab == TabEnc) EncOnOpen();     // en plein combat : le bestiaire « Autour de toi »
         }
 
         /// Ouvre la fenêtre du coffre de l'auberge (coffre à gauche, sac à droite).
@@ -561,6 +577,7 @@ namespace Brumeval
             g.Sfx(Feel.SfxUiClose, null);
             menuClosedFrame = Time.frameCount;
             nextQuestRefresh = 0f;
+            EncAfterClose();                // encyclopédie ouverte depuis un marchand : on y retourne
         }
 
         void ResetList()
@@ -714,6 +731,7 @@ namespace Brumeval
             int want = -1;
             if (InputBridge.Down(GKey.Bag) || InputBridge.Down(GKey.Character)) want = TabBag;
             else if (InputBridge.Down(GKey.SkillMenu)) want = TabSkills;
+            else if (InputBridge.Down(GKey.Codex)) want = TabEnc;
             if (want < 0) return;
             if (want == menuTab) CloseOverlay();
             else SwitchTab(want);
@@ -727,6 +745,7 @@ namespace Brumeval
             bagWorn = -1;
             dropArmed = false;
             ResetList();
+            if (menuTab == TabEnc) EncOnOpen();
         }
 
         /// Charge une fois les images des menus et prépare celle qui en dérive. Fait hors du dessin de
@@ -751,6 +770,7 @@ namespace Brumeval
             uiCoin = Art.UiImage("piece");
             uiScroll = Art.UiImage("parchemin_portail");
             for (int i = 0; i < IconCount; i++) uiIcon[i] = Art.UiImage(IconImages[i]);
+            EncPrepareUi();                 // bêta 0.13 : étoile des légendaires, plaques de l'encyclopédie
             for (int i = 0; i < uiSil.Length; i++) uiSil[i] = Art.UiImage(Database.EquipSil[i]);
             // Cadre de portrait : son rond intérieur est plein ; on le troue pour voir le visage à travers.
             uiMedal = Art.Masked(Art.UiImage("cadre_portrait"), "ui_portrait_troue", MedalCx, MedalCy, MedalHole, MedalFeather, false);
@@ -811,7 +831,9 @@ namespace Brumeval
             if (mode == Mode.Menu || mode == Mode.Shop || mode == Mode.Options || mode == Mode.Slots || mode == Mode.Stash)
             {
                 joyId = NoPointer;
-                TickScroll();
+                // L'encyclopédie a deux listes qui défilent côte à côte (la grille et la fiche) : elle suit le doigt elle-même.
+                if (mode == Mode.Menu && menuTab == TabEnc) EncTickScroll();
+                else TickScroll();
                 if (mode == Mode.Menu) MenuKeys();
                 if (InputBridge.Down(GKey.Menu))
                 {
@@ -880,14 +902,34 @@ namespace Brumeval
                     else { joyPos = q; joyAlive = true; }
                     continue;
                 }
+                // Appui long (0,5 s) sur la barre de boss ou d'élite : sa fiche dans l'encyclopédie. Un toucher
+                // bref ne fait rien : un doigt maladroit en plein combat ne met pas le jeu en pause.
+                if (p.id == bandPressId && !p.began)
+                {
+                    if (p.ended || bandKey.Length == 0 || !rBand.Contains(q)) bandPressId = NoPointer;
+                    else if (Time.unscaledTime - bandPressAt >= Database.EncLongPress)
+                    {
+                        bandPressId = NoPointer;
+                        OpenEnc("m:" + bandKey);
+                        return;
+                    }
+                    continue;
+                }
                 if (p.began)
                 {
+                    if (bandKey.Length > 0 && rBand.Contains(q))
+                    {
+                        bandPressId = p.id;
+                        bandPressAt = Time.unscaledTime;
+                        continue;
+                    }
                     int hero = PortraitAt(q);
                     if (hero >= 0) { g.Sfx("ui"); TakeControl(hero); continue; }
-                    // Icônes du haut : chacune ouvre directement sa fenêtre.
+                    // Icônes du haut : chacune ouvre directement sa fenêtre. L'icône Sac rouvre l'Encyclopédie
+                    // (qui n'a pas d'icône) quand c'est le dernier onglet consulté.
                     int icon = -1;
                     for (int k = 0; k < IconCount; k++) if (InDisc(rIcon[k], q)) { icon = k; break; }
-                    if (icon >= 0) { OpenMenu(IconTabs[icon]); return; }
+                    if (icon >= 0) { OpenMenu(IconTabs[icon] == TabBag && menuTab == TabEnc ? TabEnc : IconTabs[icon]); return; }
                     if (questLine.Length > 0 && rQuest.Contains(q)) { OpenMenu(TabQuests); return; }
                     bool used = false;
                     for (int i = 0; i < 3; i++)
@@ -1425,7 +1467,7 @@ namespace Brumeval
 
             // L'aide clavier n'a de sens que sur ordinateur.
             if (!Application.isMobilePlatform)
-                GUI.Label(new Rect(20, VH - 88, vw - 40, 52), "Clavier : ZQSD ou flèches · Espace attaque · Maj mobilité · 1-2 compétences · 3 ultime · R potion · T portail · E parler · Tab héros · I ou C sac · K compétences · Échap réglages", sCenterSmall);
+                GUI.Label(new Rect(20, VH - 88, vw - 40, 52), "Clavier : ZQSD ou flèches · Espace attaque · Maj mobilité · 1-2 compétences · 3 ultime · R potion · T portail · E parler · Tab héros · I ou C sac · K compétences · L encyclopédie · Échap réglages", sCenterSmall);
             GUI.Label(new Rect(20, VH - 36, vw - 40, 28), Database.Version, sCenterSmall);
         }
 
@@ -2134,6 +2176,15 @@ namespace Brumeval
                 if (pr == null || !pr.shown) continue;
                 Panel(new Rect(mr.x + pr.Pos.x * sc - 2, mr.y + (World.H - 1 - pr.Pos.y) * sc - 2, 4, 4), pr.lit ? new Color(1f, 0.8f, 0.4f) : new Color(0.6f, 0.85f, 1f));
             }
+            // Bêta 0.13 : un objet légendaire resté au sol, point orange qui pulse (pour ne pas l'oublier).
+            var loot = g.ground;
+            for (int i = 0; i < loot.Count; i++)
+            {
+                var gl = loot[i];
+                if (gl == null || !gl.Legend) continue;
+                float ps = 5f + 3f * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 6f));
+                Panel(new Rect(mr.x + gl.Pos.x * sc - ps * 0.5f, mr.y + (World.H - 1 - gl.Pos.y) * sc - ps * 0.5f, ps, ps), Database.RarityFrame[Database.RarLegend]);
+            }
             if (g.objValid && Mathf.Repeat(Time.unscaledTime, 0.8f) < 0.5f)
                 Tint(texDiamond, new Rect(mr.x + g.objPos.x * sc - 6, mr.y + (World.H - 1 - g.objPos.y) * sc - 6, 12, 12), Gold);
             if (L != null) Panel(new Rect(mr.x + L.Pos.x * sc - 3, mr.y + (World.H - 1 - L.Pos.y) * sc - 3, 6, 6), Color.white);
@@ -2152,6 +2203,7 @@ namespace Brumeval
         {
             var boss = g.bossActive;
             if (boss != null && boss.dead) boss = null;
+            bandKey = "";                   // pas de barre : pas d'appui long possible
             // Bêta 0.9 : une élite ciblée a droit à la même grande barre qu'un boss, avec son trait.
             bool eliteBar = false;
             if (boss == null && L != null && L.target != null && !L.target.dead && L.target.elite)
@@ -2173,6 +2225,14 @@ namespace Brumeval
                 float w = Mathf.Clamp(x1 - x0, 100f, 420f);
                 float cx = Mathf.Clamp(vw * 0.5f, x0 + w * 0.5f, Mathf.Max(x0 + w * 0.5f, x1 - w * 0.5f));
                 var r = new Rect(cx - w * 0.5f, 8f, w, 44);
+                // Bêta 0.13 : appui long sur cette barre = la fiche du monstre (voir Tick).
+                rBand = r;
+                if (!ReferenceEquals(boss, bandFor))
+                {
+                    bandFor = boss;
+                    bandForKey = boss.mob != null ? Database.EncMobKey(boss.mob.id, boss.EliteName) : "";
+                }
+                bandKey = bandForKey;
                 var oldA = GUI.color;
                 GUI.color = new Color(1f, 1f, 1f, 0.85f);
                 Box(r, bxDark);
@@ -2516,11 +2576,17 @@ namespace Brumeval
         }
 
         /// Lueur derrière l'image d'un objet rare (jaune) ou unique (orange).
+        /// Bêta 0.13 : et le liseré de la case à la couleur de la rareté (bleu, jaune, orange), avec pour un
+        /// légendaire une lueur qui respire et une petite étoile (voir RarityFrame, HudEncyclopedie.cs).
         void RarityGlow(Rect r, ItemDef d)
         {
-            if (d == null || d.rarity < Database.RarRare) return;
-            var c = RarityColors[Database.Rar(d)];
-            Tint(texGlow, Scaled(r, 0.95f), new Color(c.r, c.g, c.b, 0.5f));
+            if (d == null) return;
+            if (d.rarity >= Database.RarRare)
+            {
+                var c = RarityColors[Database.Rar(d)];
+                Tint(texGlow, Scaled(r, 0.95f), new Color(c.r, c.g, c.b, 0.5f));
+            }
+            RarityFrame(r, Database.Rar(d), !d.unid);
         }
 
         /// Icône carrée d'une compétence (son cadre de fer fait partie de l'image), assombrie si elle est
@@ -2671,7 +2737,7 @@ namespace Brumeval
 
             // --- Héros du groupe : le même écran sert au héros et à ses compagnons.
             float right = a.xMax - 58f;
-            if (menuTab <= TabSkills)
+            if (menuTab <= TabSkills || menuTab == TabEnc)
             {
                 int n = Mathf.Min(3, g.party.Count);
                 right -= n * 54f;
@@ -2696,11 +2762,15 @@ namespace Brumeval
             // --- Onglets
             float tw = Mathf.Min(178f, (right - a.x) / Tabs.Length - 4f);
             sWTab.fontSize = tw < 132f ? 14 : 17;
+            var tabNames = tw < TabShortBelow ? TabsShort : Tabs;
+            // Point doré sur l'onglet Encyclopédie : une entrée est apparue et n'a pas encore été regardée.
+            bool encDot = blink && g.EncAnyNew("mianz");
             for (int i = 0; i < Tabs.Length; i++)
             {
                 var tr = new Rect(a.x + i * (tw + 4f), a.y + 2f, tw, TopRowH - 6f);
-                if (TabBtn(tr, Tabs[i], i == menuTab) && i != menuTab) SwitchTab(i);
+                if (TabBtn(tr, tabNames[i], i == menuTab) && i != menuTab) SwitchTab(i);
                 if (i == TabSkills && blink && AnyUnseen()) Tint(texDisc, new Rect(tr.xMax - 16f, tr.y + 2f, 12f, 12f), Gold);
+                if (i == TabEnc && encDot) Tint(texDisc, new Rect(tr.xMax - 16f, tr.y + 2f, 12f, 12f), Gold);
             }
             Rule(new Rect(a.x, a.y + TopRowH, a.width, 10f), false);
 
@@ -2713,6 +2783,7 @@ namespace Brumeval
                     case TabBag: DrawBagTab(h, body); break;
                     case TabSkills: DrawSkillsTab(h, body); break;
                     case TabQuests: DrawQuests(body); break;
+                    case TabEnc: DrawEncTab(h, body); break;
                     default: DrawOptions(body, true); break;
                 }
             }
@@ -2868,6 +2939,8 @@ namespace Brumeval
                 GUI.Label(new Rect(x, y, w, d.propCount * lineH + 4f), d.propText, sWSmall);
                 y += d.propCount * lineH + 2f;
             }
+            // Bêta 0.13 : l'aspect d'un légendaire, en orange (gris s'il ne sert pas à la classe du héros comparé).
+            if (d.aspectId.Length > 0) y = AspectLines(x, y, w, d, h);
             y += 2f;
             // Description : on réserve le nombre de lignes qu'elle occupe à peu près (15 points, 7,6 de large par
             // lettre). Un objet à propriétés n'a pas la place : il s'en passe.
@@ -2917,6 +2990,8 @@ namespace Brumeval
                         y += 2f;
                     }
                 }
+                // Bêta 0.13 : aspect de l'objet porté, et légendaire que celui-ci remplacerait ailleurs.
+                y = LegendCompare(x, y, w, r.yMax, d, h);
                 if (sell && itSell.Length > 0 && y + 22f <= r.yMax + 2f)
                 {
                     var coin = new Rect(x, y + 1f, 20f, 20f);
@@ -3037,6 +3112,8 @@ namespace Brumeval
 
             // --- Le héros et ses emplacements. L'emplacement allumé : celui de la bulle, ou celui où irait l'objet.
             int lit = isWorn ? bagWorn : (show != null ? Database.EquipSlot(show.kind) : -1);
+            // Un seul légendaire par héros : l'emplacement de celui que l'objet choisi remplacerait clignote en orange.
+            bagLegSlot = show != null && !isWorn && Database.IsLegend(show) && Database.CanWear(show, h.cls) ? Game.OtherLegendSlot(h, lit) : -1;
             int slotTap = DrawBagDoll(h, doll, lit);
 
             // --- En-tête de la grille : cases occupées, or du groupe, « Trier » (par type, puis du plus rare au moins rare).
@@ -3094,6 +3171,7 @@ namespace Brumeval
                 bagSel = tapped == bagSel ? "" : tapped;
                 bagWorn = -1;
                 dropArmed = false;
+                legArmedUntil = 0f;
                 GUI.color = old;
                 return;
             }
@@ -3106,10 +3184,16 @@ namespace Brumeval
             // --- La bulle, par-dessus le reste : fiche de l'objet, comparaison avec l'objet porté, boutons.
             Panel(Grow(bubble, 5f), new Color(0f, 0f, 0f, 0.45f));
             var inner = InfoBox(bubble);
-            ItemCard(new Rect(inner.x, inner.y, inner.width, inner.height - (pinned ? BubbleBtnH + 8f : 0f)), show, h, !isWorn, 0f);
+            ItemCard(new Rect(inner.x, inner.y, inner.width, inner.height - (pinned ? BubbleBtnH + 8f : 0f)), show, h, !isWorn, pinned ? FicheBtnW + 6f : 0f);
             GUI.color = old;
             // Simple survol à la souris : la fiche seule, les boutons viennent quand on choisit l'objet.
             if (!pinned) return;
+            // Petit bouton « Fiche » : la fiche de sa base (ou de l'objet nommé) dans l'encyclopédie.
+            if (WBtn(new Rect(inner.xMax - FicheBtnW, inner.y - 2f, FicheBtnW, FicheBtnH), "Fiche"))
+            {
+                OpenEnc("i:" + (show.generated ? show.baseId : show.id));
+                return;
+            }
 
             float half = (inner.width - 10f) * 0.5f;
             var b1 = new Rect(inner.x, inner.yMax - BubbleBtnH, half, BubbleBtnH);
@@ -3128,7 +3212,24 @@ namespace Brumeval
                 }
                 else if (Database.EquipSlot(show.kind) >= 0)
                 {
-                    if (WBtn(b1, "Équiper")) g.UseItemOn(bagSel, h);
+                    if (bagLegSlot < 0)
+                    {
+                        if (WBtn(b1, "Équiper")) g.UseItemOn(bagSel, h);
+                    }
+                    else
+                    {
+                        // Le héros porte déjà un légendaire ailleurs : l'échange demande un 2e toucher (2 s).
+                        bool armed = Time.unscaledTime < legArmedUntil;
+                        if (WBtn(b1, armed ? "Confirmer ?" : "Échanger", armed))
+                        {
+                            if (armed)
+                            {
+                                legArmedUntil = 0f;
+                                g.UseItemOn(bagSel, h);
+                            }
+                            else legArmedUntil = Time.unscaledTime + Database.LegendSwapConfirm;
+                        }
+                    }
                 }
                 else if (show.kind == ItemKind.Potion)
                 {
@@ -3183,7 +3284,9 @@ namespace Brumeval
 
             // --- Mesures : les caractéristiques en bas, le héros et ses cases dans ce qui reste.
             float statsY = doll.yMax - DollStatsH;
-            float top = doll.y + 32f, areaH = Mathf.Max(60f, statsY - 12f - top);
+            // Bêta 0.13 : une ligne pour l'aspect du légendaire porté, juste au-dessus des caractéristiques.
+            float aspH = h.aspSlot >= 0 ? DollAspectH : 0f;
+            float top = doll.y + 32f, areaH = Mathf.Max(60f, statsY - 12f - aspH - top);
             float cell = Mathf.Floor(Mathf.Clamp(Mathf.Min((areaH - 2f * DollRowGap) / 3f, doll.width * DollCellShare), 44f, 92f));
             float colH = 3f * cell + 2f * DollRowGap;
             float y0 = top + Mathf.Max(0f, (areaH - colH) * 0.5f);
@@ -3212,8 +3315,10 @@ namespace Brumeval
             {
                 var er = new Rect(slot < 3 ? doll.x + 4f : doll.xMax - 4f - cell, y0 + (slot % 3) * (cell + DollRowGap), cell, cell);
                 EquipCell(er, h, slot, slot == lit);
+                if (slot == bagLegSlot && Mathf.Repeat(Time.unscaledTime, 0.6f) < 0.4f) FrameLines(Grow(er, 2f), Database.RarityFrame[Database.RarLegend], 4f);
                 if (Tap(er)) tapped = slot;
             }
+            if (aspH > 0f && DollAspect(h, new Rect(doll.x, statsY - 10f - aspH, doll.width, aspH))) tapped = h.aspSlot;
 
             // --- Caractéristiques : 2 colonnes, le total et, en vert à droite, la part de l'équipement.
             Rule(new Rect(doll.x, statsY - 9f, doll.width, 6f), false);
@@ -3531,10 +3636,26 @@ namespace Brumeval
             // Le texte occupe la place libre entre la barre d'XP et les boutons.
             const float btnH = 48f, stepH = 40f, lineH = 22f;
             float bottom = cr.yMax - btnH - 8f;
-            float bodyH = Mathf.Max(44f, bottom - y - lineH * 2f - stepH * 2f - 6f);
+            // Bêta 0.13 : l'aspect du légendaire porté touche cette compétence : une ligne orange le dit.
+            bool modded = h.aspect != null && h.aspect.skill == sk.id;
+            float bodyH = Mathf.Max(44f, bottom - y - lineH * (modded ? 3f : 2f) - stepH * 2f - 6f);
             GUI.color = kText;
             GUI.Label(new Rect(x, y, w, bodyH), fBody, sWSmall);
             y += bodyH;
+            if (modded)
+            {
+                StarAt(new Rect(x, y + 2f, 18f, 18f), kRarity[Database.RarLegend]);
+                GUI.color = kRarity[Database.RarLegend];
+                GUI.Label(new Rect(x + 22f, y, w - 22f, lineH), "Modifiée par l'" + h.aspect.name, sWLine);
+                y += lineH;
+            }
+            // Lien vers l'encyclopédie : les aspects qui modifient cette compétence.
+            if (Database.EncAspectsOf(sk.id).Count > 0 && WBtn(new Rect(cr.xMax - 104f, cr.y + 44f, 104f, 30f), "Aspects"))
+            {
+                OpenEnc("s:" + sk.id);
+                GUI.color = old;
+                return;
+            }
             GUI.color = kTitle;
             GUI.Label(new Rect(x, y, w, lineH), fCost, sWLine);
             y += lineH;

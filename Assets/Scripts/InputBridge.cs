@@ -7,7 +7,8 @@ using UnityEngine.InputSystem;
 namespace Brumeval
 {
     // Bêta 0.12 : I et C = Sac (inventaire et équipement réunis), K = Compétences, Échap = Réglages, T = Portail de retour.
-    public enum GKey { Up, Down, Left, Right, Attack, Skill1, Skill2, Skill3, Potion, Interact, Switch, Menu, Dodge, Bag, Character, SkillMenu, Portal }
+    // Bêta 0.13 : L = Encyclopédie (« livre »).
+    public enum GKey { Up, Down, Left, Right, Attack, Skill1, Skill2, Skill3, Potion, Interact, Switch, Menu, Dodge, Bag, Character, SkillMenu, Portal, Codex }
 
     public struct PointerInfo
     {
@@ -117,6 +118,7 @@ namespace Brumeval
                 case GKey.Character: return new[] { Key.C };
                 case GKey.SkillMenu: return new[] { Key.K };
                 case GKey.Portal: return new[] { Key.T };
+                case GKey.Codex: return new[] { Key.L };
                 default: return new[] { Key.Escape };
             }
         }
@@ -157,6 +159,7 @@ namespace Brumeval
                 case GKey.Character: return new[] { KeyCode.C };
                 case GKey.SkillMenu: return new[] { KeyCode.K };
                 case GKey.Portal: return new[] { KeyCode.T };
+                case GKey.Codex: return new[] { KeyCode.L };
                 default: return new[] { KeyCode.Escape };
             }
         }

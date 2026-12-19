@@ -57,6 +57,21 @@ namespace Brumeval
         public List<string> flags = new List<string>();
         // Ajouté en bêta 0.11 (absent avant : 0) : fragments de récupération rendus par Bram.
         public int shards;
+        // Ajoutés en bêta 0.13 (absents avant : listes vides et 0). Légendaires : recueil des aspects (ids et
+        // meilleures qualités, même ordre), garde-chance.
+        public List<string> codexIds = new List<string>();
+        public List<int> codexQ = new List<int>();
+        public int legPity;
+        // Encyclopédie : monstres rencontrés (et élites nommées « id:nom ») avec leurs victoires (0 = rencontré
+        // seulement), bases et objets fixes obtenus avec leurs raretés (1 commun, 2 magique, 4 rare,
+        // 8 légendaire), aspects vus, PNJ rencontrés, entrées pas encore regardées (« m:loup », « i:hache_fer »…).
+        public List<string> encMobIds = new List<string>();
+        public List<int> encMobKills = new List<int>();
+        public List<string> encItemIds = new List<string>();
+        public List<int> encItemMask = new List<int>();
+        public List<string> encAspSeen = new List<string>();
+        public List<string> encNpcs = new List<string>();
+        public List<string> encNew = new List<string>();
     }
 
     /// Réglages du joueur, enregistrés à part de la sauvegarde (ils survivent à une nouvelle partie).
@@ -194,7 +209,8 @@ namespace Brumeval
         int upCount;
         float upFlushAt;
         const int SaveVersion = 2;
-        const int FileVersion = 5;          // version du fichier de sauvegarde (SaveData.fileVer) : 5 = bêta 0.11
+        const int FileVersion = 6;          // version du fichier de sauvegarde (SaveData.fileVer) : 5 = bêta 0.11, 6 = bêta 0.13
+        const int LegendFileVersion = 6;    // avant cette version : conversion des légendaires et de l'encyclopédie, une fois
         const int ScrollFileVersion = 3;    // à partir de cette version, les parchemins de départ ont déjà été donnés
 
         // --- Portail de ville. Ouvert, il relie le village à l'endroit où le parchemin a été lu, dans les deux
@@ -376,6 +392,7 @@ namespace Brumeval
             Database.GenNext = 1;
             shards = 0;
             ResetShops();
+            ResetLegends();
             stash.Clear();
             ground.Clear();
             chest = null;
@@ -385,6 +402,7 @@ namespace Brumeval
             inv.Clear();
             inv["potion_soin"] = 3;
             inv[Database.PortalScroll] = Database.StartScrolls;
+            EncReset();                     // encyclopédie vide, sauf ce qu'on a déjà en poche
             portalOpen = false;
             portalMap = "";
             portalCasting = false;
@@ -492,6 +510,7 @@ namespace Brumeval
                 if (!modal) CheckTips();
                 FlushSkillUps();
                 UpdateCombatState();
+                if (!modal) EncTick();      // encyclopédie : monstres qui engagent ou passent près du héros
                 // Sauvegarde automatique : toutes les 60 s, jamais en plein combat ni pendant un fondu.
                 if (!busy && !wiping && !inCombat && Time.unscaledTime >= nextAutoSave) Save();
             }
@@ -523,6 +542,7 @@ namespace Brumeval
             if (InputBridge.Down(GKey.Menu)) hud.OpenMenu(Hud.TabOptions);
             if (InputBridge.Down(GKey.Bag) || InputBridge.Down(GKey.Character)) hud.OpenMenu(Hud.TabBag);
             if (InputBridge.Down(GKey.SkillMenu)) hud.OpenMenu(Hud.TabSkills);
+            if (InputBridge.Down(GKey.Codex)) hud.OpenMenu(Hud.TabEnc);     // bêta 0.13 : L comme « livre »
             if (InputBridge.Down(GKey.Portal)) TryPortal();
             TickPortal(L);
             if (busy) return;           // on vient d'entrer dans un portail : le fondu a commencé
@@ -1082,7 +1102,9 @@ namespace Brumeval
             portal = null;                  // l'ancien a disparu avec la carte précédente
             portalCasting = false;
             inCombat = false;
-            flags.Add("vu_" + mapId);       // carte visitée (étapes de quête : « Entrer dans la chapelle »)
+            // Carte visitée (étapes de quête : « Entrer dans la chapelle ») ; la première fois, sa fiche apparaît
+            // dans l'encyclopédie.
+            if (flags.Add("vu_" + mapId)) EncMark("z:" + mapId);
             // Marchands : le rachat ne vaut que sur place, et les vitrines se refont à chaque arrivée.
             buybackId = "";
             enchItem = "";
@@ -1318,6 +1340,7 @@ namespace Brumeval
                 if (crit) a *= Database.CritMult;
             }
             if (Time.time < tgt.vulnUntil) a *= 1f + tgt.vulnK;                // Faiblesse exposée
+            a *= AspectDamage(src, tgt);                                       // gelé, ébranlé, Coup de grâce (Aspects.cs)
             float d = Mathf.Max(1f, a * Random.Range(0.9f, 1.1f) - (quiet ? 0f : tgt.def * 0.6f));
             // Sens du coup : de celui qui frappe vers la cible. La cible le retient avant d'encaisser : il sert
             // au chiffre de dégâts, à sa réaction et, si elle meurt, à sa façon de mourir.
@@ -1326,6 +1349,7 @@ namespace Brumeval
             bool lead = src == Leader;
             tgt.NoteHit(dir, kind, crit, lead);
             if (!tgt.TakeDamage(d, src, crit)) return 0f;       // esquivé : aucun effet d'impact
+            AspectAfterHit(src, tgt, crit, kind);               // Grâce partagée, Mèche
             // Élite « Vampirique » : elle se soigne d'une part des dégâts qu'elle inflige.
             if (!quiet && src.elite && src.eliteTrait == Database.TraitVampire && !src.dead) src.Heal(d * Database.EliteVampShare);
 
@@ -1484,6 +1508,10 @@ namespace Brumeval
                 return;
             }
             kills++;
+            EncKill(m);                     // encyclopédie : un de plus au compteur de ce monstre
+            AspectOnKill(m);                // Plaie lente, Contagion
+            // Première victoire sur ce boss ? À lire avant de l'ajouter à la liste : son butin en dépend.
+            bool firstKill = md.boss && !bosses.Contains(md.id);
             // Chaque monstre a sa mort et son bruit (repli : le son de mort générique).
             CombatSfx(m.burst ? Feel.SfxBurst : md.sfxDeath, Database.SfxKill, null);
             if (m.elite) Sfx(Feel.SfxEliteDie, null);
@@ -1516,7 +1544,7 @@ namespace Brumeval
                 AddItem(md.keyItem, 1);
                 if (md.keyMsg.Length > 0) hud.ToastGold(md.keyMsg, 4.5f);
             }
-            StartCoroutine(DropLootLater(m));       // le butin jaillit un instant après le début de la mort
+            StartCoroutine(DropLootLater(m, firstKill));    // le butin jaillit un instant après le début de la mort
             if (m.elite) hud.Toast(m.displayName + " est vaincu : regarde ce qu'il a laissé");
             if (md.boss)
             {
@@ -1540,7 +1568,7 @@ namespace Brumeval
         /// Tous les chiffres sont dans Loot.cs (Database.Drop…, Rarity…).
         /// Le butin attend la fin de l'arrêt sur image, puis un court instant : il jaillit pendant la mort du
         /// monstre, pas avant. Si le groupe a changé de carte entre-temps, il est perdu avec elle.
-        IEnumerator DropLootLater(Actor m)
+        IEnumerator DropLootLater(Actor m, bool firstKill)
         {
             int mySession = session;
             string map = mapId;
@@ -1552,10 +1580,11 @@ namespace Brumeval
                 yield return null;
             }
             if (mySession != session || map != mapId || m == null) yield break;
-            DropLoot(m, at);
+            DropLoot(m, at, firstKill);
         }
 
-        void DropLoot(Actor m, Vector2 at)
+        /// « firstKill » : première victoire sur ce boss (son premier objet est alors un légendaire garanti).
+        void DropLoot(Actor m, Vector2 at, bool firstKill)
         {
             var md = m.mob;
             bool boss = md.boss, elite = m.elite;
@@ -1592,11 +1621,13 @@ namespace Brumeval
             if (boss) count = Database.BossItems;
             else if (elite) count = 1 + (Random.value < Database.EliteSecondItem ? 1 : 0);
             else count = Random.value < Database.DropItemChance ? 1 : 0;
-            float[] table = boss ? Database.RarityBoss : (elite ? Database.RarityElite : Database.RarityNormal);
+            // Bêta 0.13 : les élites nommées (Grand Tourbier, Ancien Lanternier, Échassier-roi) ont la table des boss.
+            float[] table = boss ? Database.RarityBoss : (elite ? (m.EliteName.Length > 0 ? Database.RarityNamedElite : Database.RarityElite) : Database.RarityNormal);
             int zone = World.map != null ? World.map.level : 1;
             int ilvl = Mathf.Max(md.level, zone) + (boss ? Database.BossLvBonus : (elite ? Database.EliteLvBonus : 0));
             // Bêta 0.11 : un rare tombe non identifié (à révéler chez Aubin ou avec un parchemin).
-            for (int i = 0; i < count; i++) DropItem(at, Database.RollItem(ilvl, Database.RollRarity(table), party, -1, true));
+            // Bêta 0.13 : légendaires, garde-chance et premier objet garanti d'un boss (voir RollDrop, Aspects.cs).
+            for (int i = 0; i < count; i++) DropItem(at, RollDrop(ilvl, table, boss || elite, boss, boss && firstKill && i == 0));
         }
 
         void DropItem(Vector2 at, ItemDef it)
@@ -1605,7 +1636,8 @@ namespace Brumeval
             if (GroundLoot.Spawn(at, it.id, 0) == null) return;
             Tip(Database.TipLoot);
             // Objet rare ou unique : un son à part (repli tant que le fichier manque : le son de quête).
-            if (it.rarity >= Database.RarRare) SfxOnce(Database.SfxLootRare, "quete");
+            // Un légendaire a le sien, qui part quand l'objet se pose (voir GroundLoot et LegendLanded).
+            if (it.rarity == Database.RarRare) SfxOnce(Database.SfxLootRare, "quete");
         }
 
         /// Un héros passe près d'un tas d'or : il est ramassé (appelé par GroundLoot).
@@ -1715,6 +1747,7 @@ namespace Brumeval
         public void AddItem(string id, int n)
         {
             inv[id] = Count(id) + n;
+            EncItem(id);                    // encyclopédie : cet objet (sa base, sa rareté, son aspect) a été obtenu
         }
 
         /// Vrai si le sac peut recevoir cet objet : il y est déjà (il s'empile), ou il reste une case libre.
@@ -1732,6 +1765,7 @@ namespace Brumeval
                 return;
             }
             stash[id] = StashCount(id) + n;
+            EncItem(id);
             hud.Toast("Sac plein : " + d.name + " est au coffre de l'auberge");
         }
 
@@ -1865,7 +1899,12 @@ namespace Brumeval
             {
                 if (hero.dead) { hud.Toast(hero.displayName + " est K.O."); return false; }
                 RemoveItem(id, 1);
-                if (d.healHp > 0) { hero.hp = Mathf.Min(hero.maxHp, hero.hp + d.healHp); Fx.Text(hero.Pos, "+" + d.healHp, new Color(0.5f, 1f, 0.6f)); }
+                if (d.healHp > 0)
+                {
+                    hero.hp = Mathf.Min(hero.maxHp, hero.hp + d.healHp);
+                    Fx.Text(hero.Pos, "+" + d.healHp, new Color(0.5f, 1f, 0.6f));
+                    AspectPotion(hero, d.healHp);       // Gourde partagée
+                }
                 if (d.healMp > 0) { hero.mp = Mathf.Min(hero.maxMp, hero.mp + d.healMp); Fx.Text(hero.Pos, "+" + d.healMp + " PM", new Color(0.5f, 0.7f, 1f)); }
                 Sfx("soin");
                 return true;
@@ -1878,19 +1917,8 @@ namespace Brumeval
                 if (!Database.CanWear(d, hero.cls)) { Sfx(Feel.SfxUiNo, null); hud.Toast(d.name + " : réservé à la classe " + Database.Class(d.forCls).name); return false; }
                 // L'objet prend sa place sur le héros ; celui qu'il remplace retourne dans le sac.
                 // Sac plein : l'échange n'est possible que si l'objet équipé libère sa case (dernier exemplaire).
-                string old = hero.gear[slot];
-                if (!string.IsNullOrEmpty(old) && Count(id) > 1 && !CanTake(old))
-                {
-                    hud.Toast("Le sac est plein");
-                    return false;
-                }
-                RemoveItem(id, 1);
-                if (!string.IsNullOrEmpty(old)) AddItem(old, 1);
-                hero.gear[slot] = id;
-                hero.Recompute(false);
-                Sfx(Feel.SfxUiEquip, null);
-                hud.Toast(hero.displayName + " équipe " + d.name);
-                return true;
+                // Bêta 0.13 : un seul légendaire par héros, l'ancien retourne au sac aussi (voir EquipFromBag, Aspects.cs).
+                return EquipFromBag(id, d, hero, slot);
             }
             return false;
         }
@@ -2029,6 +2057,7 @@ namespace Brumeval
         public void Talk(Npc n)
         {
             string id = n.def.id, who = n.def.name;
+            EncNpc(id);                     // encyclopédie : ce PNJ est rencontré
 
             foreach (var q in Database.Quests)
             {
@@ -2435,6 +2464,8 @@ namespace Brumeval
             foreach (var kv in qState) { s.qIds.Add(kv.Key); s.qStates.Add(kv.Value); s.qProg.Add(Prog(kv.Key)); }
             s.bosses.AddRange(bosses);
             s.flags.AddRange(flags);
+            SaveLegends(s);                 // bêta 0.13 : recueil des aspects, garde-chance
+            EncSave(s);                     // bêta 0.13 : encyclopédie
             // Objets générés : on écrit ceux du sac, du coffre et de l'équipement (le butin au sol n'est pas gardé).
             foreach (var kv in inv) SaveGenerated(s, kv.Key);
             foreach (var kv in stash) SaveGenerated(s, kv.Key);
@@ -2500,6 +2531,7 @@ namespace Brumeval
             if (s == null) return false;
 
             session++;
+            encMute = true;                 // pas de point doré pour ce qui est simplement relu
             ClearParty();
             // Les objets générés d'abord : l'équipement et le sac les retrouvent par leur identifiant.
             Database.ClearGenerated();
@@ -2574,6 +2606,16 @@ namespace Brumeval
             // Sauvegarde d'avant la bêta 0.8 : elle reçoit ses parchemins de départ, une seule fois.
             bool oldFile = s.fileVer < ScrollFileVersion;
             if (oldFile) AddItem(Database.PortalScroll, Database.StartScrolls);
+            // Bêta 0.13 : recueil et encyclopédie ; une sauvegarde plus ancienne est convertie une fois (un seul
+            // légendaire par héros, cadeau si le Cerf est déjà vaincu, encyclopédie remplie de ce qu'on peut déduire).
+            LoadLegends(s);
+            EncLoad(s);
+            if (s.fileVer < LegendFileVersion)
+            {
+                ConvertLegends();
+                EncConvert();
+            }
+            encMute = false;
 
             started = true;
             nextAutoSave = Time.unscaledTime + Database.AutoSaveEvery;

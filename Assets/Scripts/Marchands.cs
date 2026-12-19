@@ -11,8 +11,8 @@ namespace Brumeval
     public static partial class Database
     {
         // --- Services (NpcDef.services)
-        public const int SvUpgrade = 0, SvSalvage = 1, SvIdentify = 2, SvEnchant = 3, SvGamble = 4;
-        public static readonly string[] ServiceNames = { "Améliorer", "Démonter", "Identifier", "Enchanter", "Sacs fermés" };
+        public const int SvUpgrade = 0, SvSalvage = 1, SvIdentify = 2, SvEnchant = 3, SvGamble = 4, SvImprint = 5;
+        public static readonly string[] ServiceNames = { "Améliorer", "Démonter", "Identifier", "Enchanter", "Sacs fermés", "Aspects" };
 
         // --- Achat et vente
         public const float ShopMagicMult = 2f;              // un objet magique en vitrine coûte 2 fois sa valeur (il se revend à la moitié de sa valeur)
@@ -20,7 +20,7 @@ namespace Brumeval
         public const int ShopLvSpread = 1;                  // niveau d'objet de la vitrine : celui du héros, plus 0 ou 1
         // Chances de chaque rareté (commun, magique, rare, unique) : vitrine d'un marchand, sac du Colporteur.
         public static readonly float[] RarityShop = { 0f, 0.75f, 0.25f, 0f };
-        public static readonly float[] RarityGamble = { 0f, 0.62f, 0.33f, 0.05f };
+        public static readonly float[] RarityGamble = { 0f, 0.60f, 0.33f, 0.07f };
 
         // --- Amélioration (Bram) : +1 à +5 sur les bonus de base de l'objet porté
         public const int MaxPlus = 5;
@@ -30,7 +30,7 @@ namespace Brumeval
         public const float UpgradePerPlus = 0.12f;          // +12 % sur les bonus de base par cran
         public const float PlusPrice = 0.15f;               // +15 % de valeur par cran
         // --- Récupération (Bram) : un objet démonté donne des fragments, qui paient une part des améliorations
-        public static readonly int[] SalvageShards = { 2, 5, 12, 25 };                 // commun, magique, rare, unique
+        public static readonly int[] SalvageShards = { 2, 5, 12, 25 };                 // commun, magique, rare, légendaire
         public const int SalvagePerPlus = 2;                // fragments rendus par cran d'amélioration
         public const int ShardGold = 10;                    // un fragment retire 10 or du prix…
         public const float ShardMaxShare = 0.5f;            // …jusqu'à la moitié du prix
@@ -259,6 +259,7 @@ namespace Brumeval
             int n = Database.SalvageYield(d);
             shards += n;
             Sfx(Feel.SfxUiBuy, null);
+            SalvageAspect(d);               // bêta 0.13 : l'aspect d'un légendaire entre au recueil
             hud.Toast("Démonté : " + d.name + " (+" + n + (n > 1 ? " fragments)" : " fragment)"));
             return true;
         }
@@ -382,7 +383,7 @@ namespace Brumeval
         // ------------------------------------------------------------------ le Colporteur : sacs fermés
 
         /// Achète un sac fermé : un objet inconnu de l'emplacement « slot », magique le plus souvent, rare une
-        /// fois sur trois, parfois unique. Renvoie l'objet obtenu, ou null si l'achat n'a pas eu lieu.
+        /// fois sur trois, parfois légendaire (60 %, 33 %, 7 %). Renvoie l'objet obtenu, ou null si l'achat n'a pas eu lieu.
         public ItemDef Gamble(int slot)
         {
             var L = Leader;
@@ -394,6 +395,7 @@ namespace Brumeval
             if (it == null) { Refuse("Le Colporteur fouille… et ne trouve rien pour toi"); return null; }
             gold -= price;
             AddItem(it.id, 1);
+            if (Database.IsLegend(it)) legPity = 0;     // garde-chance : un légendaire obtenu la remet à zéro
             if (it.rarity >= Database.RarRare) Sfx(Database.SfxLootRare, "quete");
             else Sfx(Feel.SfxUiBuy, null);
             return it;

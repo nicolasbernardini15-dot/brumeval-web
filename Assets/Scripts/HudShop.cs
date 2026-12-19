@@ -16,7 +16,8 @@ namespace Brumeval
         const float ShopCardFoot = 104f;       // bas d'une fiche : deux lignes (prix, précision) et le bouton
         const float PropRowH = 30f;            // ligne d'une propriété (ré-enchantement)
         // Ce que la grille du sac laisse toucher selon l'usage : vendre, démonter, identifier, ré-enchanter.
-        const int FilterSell = 0, FilterEquip = 1, FilterUnid = 2, FilterEnchant = 3;
+        const int FilterSell = 0, FilterEquip = 1, FilterUnid = 2, FilterEnchant = 3, FilterImprint = 4;
+        const float AspRowH = 44f;             // ligne d'un aspect du recueil (service « Aspects » d'Aubin)
         const float MarkDisc = 20f, MarkArrow = 16f;       // flèche de comparaison dans le coin d'une case
 
         NpcDef shopNpc;
@@ -30,6 +31,8 @@ namespace Brumeval
         string shopNote = "";               // résultat de la dernière action
         bool shopNoteGood;
         string shopGot = "";                // objet sorti du dernier sac fermé
+        string shopAsp = "";                // aspect du recueil choisi (service « Aspects »)
+        bool shopLegArmed;                  // vendre un légendaire attend une confirmation
         // Textes des propriétés de l'objet à ré-enchanter, refaits seulement quand l'objet change
         ItemDef propFor;
         readonly string[] propText = new string[8];
@@ -77,6 +80,8 @@ namespace Brumeval
             shopArmed = false;
             shopNote = "";
             shopGot = "";
+            shopAsp = "";
+            shopLegArmed = false;
             ShopClosing();
         }
 
@@ -150,7 +155,13 @@ namespace Brumeval
         bool ShopCard(Rect card, ItemDef d, Actor h, bool compare, string line1, string line2, bool canPay, string action, bool armed = false)
         {
             var inner = InfoBox(card);
-            ItemCard(new Rect(inner.x, inner.y, inner.width, inner.height - ShopCardFoot), d, h, compare, 0f, false);
+            ItemCard(new Rect(inner.x, inner.y, inner.width, inner.height - ShopCardFoot), d, h, compare, FicheBtnW + 6f, false);
+            // Bêta 0.13 : petit bouton « Fiche » (la base de l'objet dans l'encyclopédie ; on revient ici en la refermant).
+            if (WBtn(new Rect(inner.xMax - FicheBtnW, inner.y - 2f, FicheBtnW, FicheBtnH), "Fiche"))
+            {
+                OpenEncFromShop("i:" + (d.generated ? d.baseId : d.id));
+                return false;
+            }
             var old = GUI.color;
             float y = inner.yMax - ShopCardFoot + 6f;
             GUI.color = canPay ? kTitle : kBad;
@@ -185,6 +196,7 @@ namespace Brumeval
                 case FilterEquip: return Database.EquipSlot(d.kind) >= 0;
                 case FilterUnid: return d.unid;
                 case FilterEnchant: return d.generated && !d.unid && d.propCount > 0;
+                case FilterImprint: return Database.CanImprint(d);
                 default: return d.kind != ItemKind.Quest && d.kind != ItemKind.Key;
             }
         }
@@ -403,6 +415,7 @@ namespace Brumeval
             {
                 shopSel = tapped;
                 shopArmed = false;
+                shopLegArmed = false;
             }
 
             float bw = (left.width - 10f) * 0.5f;
@@ -431,9 +444,18 @@ namespace Brumeval
             }
             int price = Game.SellPrice(sel);
             int count = g.Count(sel.id);
-            if (ShopCard(card, sel, h, true, "Vente : " + PriceText(price), count > 1 ? "Un à la fois (il en reste " + count + ")" : "", true, "Vendre"))
+            // Bêta 0.13 : vendre un légendaire demande un 2e toucher (le démonter chez Bram garde son aspect).
+            bool legend = Database.IsLegend(sel);
+            string more = legend ? (shopLegArmed ? "Démonte-le chez Bram pour garder son aspect." : "Légendaire : le vendre perd son aspect.")
+                : (count > 1 ? "Un à la fois (il en reste " + count + ")" : "");
+            if (ShopCard(card, sel, h, true, "Vente : " + PriceText(price), more, true, legend && shopLegArmed ? "Vendre un légendaire ?" : "Vendre", legend && shopLegArmed))
             {
-                g.Sell(sel.id);
+                if (legend && !shopLegArmed) shopLegArmed = true;
+                else
+                {
+                    g.Sell(sel.id);
+                    shopLegArmed = false;
+                }
                 shopArmed = false;
             }
         }
@@ -467,6 +489,7 @@ namespace Brumeval
                 case Database.SvSalvage: DrawSvSalvage(area); break;
                 case Database.SvIdentify: DrawSvIdentify(area); break;
                 case Database.SvEnchant: DrawSvEnchant(area); break;
+                case Database.SvImprint: DrawSvImprint(area); break;
                 default: DrawSvGamble(area); break;
             }
         }
@@ -559,7 +582,9 @@ namespace Brumeval
             }
             int n = Database.SalvageYield(sel);
             bool precious = sel.rarity > Database.RarCommon || sel.plus > 0;
-            if (ShopCard(card, sel, h, false, "+" + n + (n > 1 ? " fragments" : " fragment"), "L'objet est détruit.", true, shopArmed ? "Confirmer ?" : "Démonter", shopArmed))
+            // Bêta 0.13 : un légendaire démonté laisse son aspect au recueil.
+            string after = Database.IsLegend(sel) ? "L'objet est détruit. Son aspect entre au recueil." : "L'objet est détruit.";
+            if (ShopCard(card, sel, h, false, "+" + n + (n > 1 ? " fragments" : " fragment"), after, true, shopArmed ? "Confirmer ?" : "Démonter", shopArmed))
             {
                 if (precious && !shopArmed) shopArmed = true;
                 else
@@ -710,6 +735,140 @@ namespace Brumeval
             }
         }
 
+        /// « 60 % magique, 33 % rare, 7 % légendaire » : lu dans la table du Colporteur, une fois.
+        static string gambleOdds;
+        static string GambleOdds
+        {
+            get
+            {
+                if (gambleOdds == null)
+                {
+                    var t = Database.RarityGamble;
+                    gambleOdds = Database.EncPct(t[Database.RarMagic]) + " magique, " + Database.EncPct(t[Database.RarRare]) + " rare, " + Database.EncPct(t[Database.RarLegend]) + " légendaire";
+                }
+                return gambleOdds;
+            }
+        }
+
+        /// Aubin, « Aspects » (bêta 0.13) : on touche un objet rare identifié ou un légendaire généré (porté ou
+        /// dans le sac), puis un aspect du recueil qui va sur cet emplacement. La copie est imprimée à 85 % de
+        /// la qualité du recueil, contre de l'or et 10 fragments ; l'objet devient orange et prend le nom
+        /// « base + suffixe ». Le recueil lui-même se consulte dans l'encyclopédie (bouton « Recueil »).
+        void DrawSvImprint(Rect area)
+        {
+            Rect left, card;
+            ShopSplit(area, out left, out card);
+            var h = g.party[shopHero];
+            var old = GUI.color;
+            ShardLine(new Rect(left.x, left.y, left.width * 0.5f, 24f));
+            if (WBtn(new Rect(left.xMax - 150f, left.y - 4f, 150f, 32f), "Recueil"))
+            {
+                OpenEncFromShop("a:");
+                return;
+            }
+            float cell;
+            int worn = WornRow(new Rect(left.x, left.y + 34f, left.width, 90f), h, -1, out cell);
+            string tapped = BagGrid(new Rect(left.x, left.y + 34f + cell + 14f, left.width, left.height - cell - 48f), FilterImprint, shopSel, h);
+            if (worn >= 0) tapped = h.gear[worn];
+            if (tapped.Length > 0 && tapped != shopSel)
+            {
+                shopSel = tapped;
+                shopAsp = "";
+            }
+
+            var d = Database.Item(shopSel);
+            if (d != null && !Holds(shopSel)) d = null;
+            if (d == null)
+            {
+                shopSel = "";
+                ShopHint(card, g.codex.Count == 0
+                    ? "Le recueil est vide. Démonte un légendaire chez Bram : son aspect y entre, et Aubin pourra le recopier."
+                    : "Touche un objet rare ou légendaire, porté ou dans le sac. Aubin y imprime un aspect du recueil (" + Mathf.RoundToInt(Database.ImprintShare * 100f) + " % de sa qualité) : l'objet devient légendaire.");
+                return;
+            }
+            var inner = InfoBox(card);
+            float x = inner.x, w = inner.width, y = inner.y;
+            int slot = Database.EquipSlot(d.kind);
+            GUI.color = kRarity[Database.Rar(d)];
+            GUI.Label(new Rect(x, y, w, 26f), d.name, sWName);
+            y += 26f;
+            GUI.color = kDim;
+            GUI.Label(new Rect(x, y, w, 20f), d.aspectName.Length > 0 ? "Porte : " + d.aspectName : d.typeName + " · niv. " + Mathf.Max(1, d.ilvl), sWLine);
+            y += 24f;
+            GUI.color = old;
+            if (!Database.CanImprint(d))
+            {
+                // L'objet lui-même ne convient pas (objet nommé, pas identifié, simple magique…).
+                GUI.color = kBad;
+                GUI.Label(new Rect(x, y, w, 60f), g.ImprintRefusal(d, null), sWSmall);
+                GUI.color = old;
+                return;
+            }
+
+            // --- Le recueil : les aspects qui vont sur cet emplacement se touchent, les autres sont grisés avec la raison.
+            const float foot = 108f;
+            var la = new Rect(x, y, w, Mathf.Max(AspRowH, inner.yMax - foot - y));
+            BeginList(la);
+            float lw = la.width - 8f, ly = 0f;
+            string pick = "";
+            int shown = 0;
+            for (int i = 0; i < Database.Aspects.Count; i++)
+            {
+                var a = Database.Aspects[i];
+                int q = g.CodexQ(a.id);
+                if (q < 0) continue;
+                shown++;
+                bool fits = Database.AspectFits(a, slot) && d.aspectId != a.id;
+                var row = new Rect(0f, ly, lw, AspRowH - 4f);
+                if (a.id == shopAsp) Panel(row, new Color(kTitle.r, kTitle.g, kTitle.b, 0.2f));
+                AspectIcon(new Rect(4f, ly + 4f, 32f, 32f), a, fits ? 2 : 1);
+                GUI.color = fits ? kRarity[Database.RarLegend] : kDim;
+                GUI.Label(new Rect(42f, ly, lw - 46f, 20f), a.name, sWLine);
+                GUI.color = kDim;
+                string sub = fits
+                    ? AspectOwner(a) + " · imprimé : " + Database.AspectValueText(a, Database.AspectValue(a, Database.ImprintQuality(q)))
+                    : (d.aspectId == a.id ? "Déjà sur cet objet" : Database.AspectCatNames[(int)a.cat] + " : seulement " + Database.AspectSlotText[(int)a.cat]);
+                GUI.Label(new Rect(42f, ly + 19f, lw - 46f, 20f), sub, sWLine);
+                GUI.color = old;
+                if (fits && Tap(row)) pick = a.id;
+                ly += AspRowH;
+            }
+            if (shown == 0)
+            {
+                GUI.color = kDim;
+                GUI.Label(new Rect(2f, 0f, lw - 4f, 80f), "Le recueil est vide. Démonte un légendaire chez Bram pour y ajouter son aspect.", sWSmall);
+                GUI.color = old;
+                ly = 84f;
+            }
+            EndList(ly);
+            if (pick.Length > 0) shopAsp = pick;
+
+            // --- Aperçu et bouton.
+            var chosen = Database.Aspect(shopAsp);
+            if (chosen != null && (g.CodexQ(chosen.id) < 0 || !Database.AspectFits(chosen, slot))) chosen = null;
+            float by = inner.yMax - 48f;
+            if (chosen == null)
+            {
+                shopAsp = "";
+                GUI.color = kDim;
+                GUI.Label(new Rect(x, by - 50f, w, 44f), shown > 0 ? "Touche l'aspect à imprimer sur cet objet." : "", sWSmall);
+                GUI.color = old;
+                return;
+            }
+            var baseDef = Database.Item(d.baseId);
+            int printQ = Database.ImprintQuality(g.CodexQ(chosen.id));
+            int price = Database.ImprintPrice(d);
+            string no = g.ImprintRefusal(d, chosen);
+            GUI.color = no.Length > 0 ? kBad : kRarity[Database.RarLegend];
+            GUI.Label(new Rect(x, by - 54f, w, 48f), no.Length > 0 ? no
+                : (baseDef != null ? Database.LegendName(baseDef, chosen) : d.name) + " : " + Database.AspectValueText(chosen, Database.AspectValue(chosen, printQ)) + " (qualité " + printQ + ")", sWSmall);
+            GUI.color = old;
+            if (no.Length == 0 && WBtn(new Rect(x, by, w, 48f), "Imprimer (" + price + " or · " + Database.ImprintShards + " fragments)"))
+            {
+                if (g.Imprint(d.id, chosen.id)) shopAsp = "";
+            }
+        }
+
         /// Vrai si l'objet « id » est dans le sac ou porté par un héros du groupe.
         bool Holds(string id)
         {
@@ -760,7 +919,7 @@ namespace Brumeval
 
             if (shopSlot < 0 || shopSlot >= Database.EquipSlots)
             {
-                ShopHint(card, "Choisis un sac. Le Colporteur ne sait pas ce qu'il contient : un objet magique le plus souvent, rare une fois sur trois, parfois bien mieux.");
+                ShopHint(card, "Choisis un sac. Le Colporteur ne sait pas ce qu'il contient : " + GambleOdds + ".");
                 return;
             }
             int cost = Database.GamblePrice(shopSlot, lv);

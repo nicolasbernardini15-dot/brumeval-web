@@ -7,7 +7,8 @@ namespace Brumeval
     public enum Team { Party, Enemy }
 
     /// Un combattant : héros du groupe ou monstre.
-    public class Actor : MonoBehaviour
+    /// Bêta 0.13 : la classe est partielle ; les aspects des légendaires sont dans ActorAspects.cs.
+    public partial class Actor : MonoBehaviour
     {
         // --- Réglages du ressenti des combats (durées en secondes, vitesses en cases par seconde)
         const float DodgeSpeed = 11f;               // durée et recharge de la roulade : SkillDef « esquive » (Database)
@@ -852,6 +853,7 @@ namespace Brumeval
                 // Vitesse d'attaque de l'équipement : +10 % = des coups 10 % plus rapprochés.
                 // Bêta 0.10 : durée moyenne d'un coup du combo (les vraies durées sont celles de cls.combo).
                 interval = cls.comboTime / (1f + Mathf.Max(0f, gearAspd));
+                RecomputeAspect();          // bêta 0.13 : l'aspect du légendaire porté (ActorAspects.cs)
             }
             else
             {
@@ -968,6 +970,7 @@ namespace Brumeval
             mobPending = idx;
             mobCheckAt = dodgeUntil;
             Fx.Ring(Pos, 0.8f, new Color(1f, 1f, 1f, 0.45f), 0.25f);
+            AspDodge(s);
             return true;
         }
 
@@ -1108,8 +1111,8 @@ namespace Brumeval
                 if (away.magnitude > s.radius) continue;
                 if (g.Damage(this, f, power, Database.SfxHit, false, Feel.KindHeavy) > 0f) hits++;
                 if (f.dead || f.mob == null || f.mob.boss) continue;
-                if (s.slow > 0f) f.Slow(s.slow);
-                if (stuns) f.Stun(Database.BondStun);
+                if (s.slow > 0f) f.Control(this, CtlSlow, s.slow);
+                if (stuns) f.Control(this, CtlStun, Database.BondStun);
                 if (f.mob.weight >= Database.TooHeavy || f.Rooted) continue;        // trop lourd pour être repoussé
                 if (away.sqrMagnitude < 0.0001f) away = facing;
                 // Vitesse de départ qui donne le recul voulu une fois amortie (les murs l'arrêtent, voir Push).
@@ -1121,6 +1124,7 @@ namespace Brumeval
             g.Shake(0.12f);
             // XP de mobilité : le bond a servi s'il touche, ou s'il finit près d'un ennemi.
             if (idx >= 0) AwardUse(idx, hits, g.Nearest(this, Database.MobXpRange) != null);
+            AspLeapLanded(s, idx, power);       // aspects de mobilité, Ricochets
         }
 
         /// Coupe net un bond, un tourbillon, une série de frappes ou une visée en cours (changement de carte,
@@ -1385,7 +1389,9 @@ namespace Brumeval
                 // Teinte : rouge bref sur un héros touché ; pour un monstre, le flash passe par-dessus.
                 Color c = casting ? castTint : tint;
                 if (Time.time < crustUntil) c = CrustTint;      // carapace de vase : bien visible
+                if (Time.time < frozenUntil) c = FrozenTint;    // gelé : bleu pâle
                 if (hit && (team == Team.Party || flash == null)) c = HeroHurt;
+                if (Time.time < mistUntil) c = new Color(c.r, c.g, c.b, 0.5f);      // Dernière brume : à demi transparent
                 if (submerged) c = new Color(c.r, c.g, c.b, 0.12f);     // en plongée : on ne voit plus que son ombre
                 sr.color = c;
             }
@@ -1509,7 +1515,7 @@ namespace Brumeval
             if (dir.sqrMagnitude < 0.0001f) return;
             if (dir.sqrMagnitude > 1f) dir.Normalize();
             if (mult > 0.4f) facing = dir;
-            float s = speed * mult * (Time.time < slowUntil ? slowK : 1f) * Time.deltaTime;
+            float s = speed * mult * (Time.time < slowUntil ? slowK : 1f) * (Time.time < hasteUntil ? 1f + hasteK : 1f) * Time.deltaTime;
             Vector2 p = Pos;
             Vector2 nx = new Vector2(p.x + dir.x * s, p.y);
             if (World.Walkable(nx, BodyRadius)) p = nx;
@@ -2976,7 +2982,7 @@ namespace Brumeval
             atkDur = hit.recover / Haste;
             bool lead = g.Leader == this;
             int bi = bar[Database.SlotAttack];
-            float power = (bi >= 0 ? Power(bi) : 1f) * hit.power;
+            float power = (bi >= 0 ? Power(bi) : 1f) * hit.power * AspBasicBonus();
 
             // On vise de nouveau au moment du contact : la cible a pu bouger pendant la préparation.
             Vector2 dir = atkDir;
@@ -2991,6 +2997,7 @@ namespace Brumeval
                 ShowPose(PoseStrike, 1f, Feel.PoseShotHold);
                 // Palier 5 du Carreau : 1 tir sur 4 traverse. Les PM et l'XP arrivent à l'impact (ProjectileLanded).
                 int pierce = Step(bi, "carreau", Database.SkillStep1) && basicCount % Database.CarreauPierceEvery == 0 ? Database.PierceAll : 0;
+                power = AspVolley(dir, power);      // Repli de chasse : le tir part par trois
                 if (t != null) Projectile.Spawn(this, t, power, cls.color, 0f, 0f, cls.sfxImpact, bi, pierce);
                 else Projectile.SpawnFree(this, dir, range, power, cls.color, cls.sfxImpact, bi, pierce);
                 // Lueur à la couleur de la classe au bout de l'arme, d'où part le tir.
@@ -3040,8 +3047,9 @@ namespace Brumeval
                 hits++;
                 dealt += d;
                 if (twice && !f.dead) dealt += g.Damage(this, f, power, cls.sfxImpact, false, kind);
-                if (stuns && !f.dead) f.Stun(Database.EcuStun);
+                if (stuns && !f.dead) f.Control(this, CtlStun, Database.EcuStun);
             }
+            if (hit.heavy) AspHeavy(t, dir, power);     // Écu vagabond, Éventail
             BasicLanded(bi, t, dealt, hits, hit.power);
         }
 
@@ -3062,6 +3070,7 @@ namespace Brumeval
                 basicXpRest -= whole;
                 GainSkillXp(bi, whole);
             }
+            AspBasicLanded(bi, t, hitPower);        // Encrier sans fond
             if (dealt <= 0f) return;
             if (Step(bi, "trait_lumineux", Database.SkillStep1))
             {
@@ -3084,6 +3093,7 @@ namespace Brumeval
             if (cls == null || i < 0 || i >= cls.skills.Length) return;
             var s = cls.skills[i];
             if (s.cat == SkillCat.Attaque) { BasicLanded(i, t, dealt, hits, cls.combo[0].power); return; }
+            AspProjectile(i, s, t, at);             // Carreau fendu, Prisme
             if (Step(i, "boule_feu", Database.SkillStep1))
             {
                 // Palier 5 de la Boule de feu : le sol brûle 2 s à l'endroit de l'explosion.
@@ -3143,8 +3153,10 @@ namespace Brumeval
             switch (s.kind)
             {
                 case SkillKind.MeleeSingle:
+                    if (s.id == "coup_justice") AspGrappin(t);      // Grappin de veille : il attire d'abord
                     if (g.Damage(this, t, power, cls.sfxImpact, false, kind) > 0f) hits = 1;
-                    if (s.stun > 0f) t.Stun(s.stun);
+                    if (s.stun > 0f) t.Control(this, CtlStun, s.stun);
+                    AspStrike(s, t);                                // Plaie lente
                     Fx.Ring(t.Pos, 0.8f, new Color(1f, 1f, 0.7f, 0.6f), 0.2f);
                     if (step1 && s.id == "coup_justice")
                     {
@@ -3153,7 +3165,7 @@ namespace Brumeval
                         {
                             var f = foes[k];
                             if (f == null || f == t || f.dead || (f.Pos - t.Pos).magnitude > Database.JusticeSplashRange) continue;
-                            f.Stun(Database.JusticeSplashStun);
+                            f.Control(this, CtlStun, Database.JusticeSplashStun);
                         }
                         Fx.Ring(t.Pos, Database.JusticeSplashRange, new Color(1f, 1f, 0.7f, 0.4f), 0.3f);
                     }
@@ -3181,6 +3193,13 @@ namespace Brumeval
                     later = true;
                     break;
                 case SkillKind.AreaAtTarget:
+                    if (s.id == "pluie_givre" && Asp("asp_tempete"))
+                    {
+                        // Tempête blanche : la pluie reste et frappe 4 fois (l'XP arrive à la fin).
+                        StartCoroutine(StormRoutine(s, i, t.Pos, step1));
+                        later = true;
+                        break;
+                    }
                     Vector2 c = t.Pos;
                     for (int k = 0; k < foes.Count; k++)
                     {
@@ -3188,15 +3207,15 @@ namespace Brumeval
                         if (f == null || f.dead || (f.Pos - c).magnitude > s.radius) continue;
                         if (g.Damage(this, f, power) > 0f) hits++;
                         if (f.dead) continue;
-                        if (s.slow > 0f) f.Slow(s.slow);
+                        if (s.slow > 0f) f.Control(this, CtlSlow, s.slow);
                         if (step1 && s.id == "pluie_givre" && f.mob != null && !f.mob.boss)
                         {
                             // Palier 5 : touché par deux pluies de suite, l'ennemi gèle (pas les boss).
                             if (Time.time - f.frostAt < Database.GivreMemory)
                             {
-                                f.Stun(Database.GivreFreeze);
+                                // Bêta 0.13 : un vrai gel (teinte bleue, +20 % de dégâts subis) ; il affiche « Gelé » lui-même.
+                                f.Control(this, CtlFreeze, Database.GivreFreeze);
                                 f.frostAt = -100f;
-                                Fx.Text(f.Pos, "Gelé", new Color(0.7f, 0.9f, 1f), Feel.TextSmall);
                             }
                             else f.frostAt = Time.time;
                         }
@@ -3208,6 +3227,7 @@ namespace Brumeval
                     if (w == null) w = this;
                     float amount = 12f + atk * power * 1.5f;
                     float healed = w.Heal(amount);
+                    AspHeal(s, w, amount - healed);     // Cercle de cierges, Coupe pleine
                     if (step1 && s.id == "priere_lumiere")
                     {
                         // Palier 5 : un 2e allié (le plus blessé des autres) reçoit la moitié du soin.
@@ -3234,6 +3254,7 @@ namespace Brumeval
                     }
                     Fx.Ring(Pos, 2.5f, new Color(1f, 0.5f, 0.3f, 0.4f), 0.5f);
                     Fx.Text(Pos, "Attaque +", new Color(1f, 0.7f, 0.4f));
+                    if (s.id == "cri_guerre") AspCri();     // Voix de fer : bouclier de groupe
                     if (step1 && s.id == "cri_guerre")
                     {
                         // Palier 5 : les ennemis proches reculent, et leur attaque annoncée est annulée
@@ -3274,11 +3295,13 @@ namespace Brumeval
                         f.tauntBy = this; f.tauntUntil = Time.time + taunt; f.target = this;
                         hits++;
                     }
+                    provokeUntil = Time.time + taunt;       // Ronces de fer : les coups reçus pendant ce temps sont renvoyés
                     if (step1 && s.id == "provocation") Guard(taunt, Database.ProvocGuard);     // palier 5 : il encaisse mieux
                     Fx.Ring(Pos, s.radius, new Color(1f, 0.9f, 0.4f, 0.35f), 0.4f);
                     useful = foeNear;
                     break;
                 case SkillKind.Dash:
+                    aspFrom = Pos;
                     if (!moveOnly && t != null && (t.Pos - Pos).magnitude <= s.range + 0.3f)
                     {
                         // Surgit dans le dos de la cible ; ce coup et le suivant sont critiques.
@@ -3306,6 +3329,7 @@ namespace Brumeval
                         Fx.Ring(land, 0.7f, new Color(0.6f, 0.5f, 0.8f, 0.5f), 0.25f);
                         useful = g.Nearest(this, Database.MobXpRange) != null;
                     }
+                    AspDash(t, power, kind, hits > 0);      // aspects de mobilité, Ombre chaînée
                     break;
                 case SkillKind.Debuff:
                     t.vulnUntil = Time.time + s.duration;
@@ -3327,6 +3351,7 @@ namespace Brumeval
                             hits++;
                         }
                     }
+                    AspDebuff(t);                           // Contagion
                     break;
                 case SkillKind.Trap:
                     Trap.Spawn(this, Pos, power, s.radius, s.stun, i);
@@ -3438,6 +3463,7 @@ namespace Brumeval
             }
 
             mp -= cost;
+            AspSpent(cost);                 // Économe
             SpendCharge(i);
             if (!later) AwardUse(i, hits, useful);
             return true;
@@ -3472,6 +3498,7 @@ namespace Brumeval
             spinT = 0f;
             spinning = true;
             whirlSeen.Clear();
+            AspWhirlStart();
             // Avec un coup de plus (palier 5), la rotation dure un tour de plus.
             float total = Mathf.Max(s.duration, count * s.hitEvery);
 
@@ -3484,7 +3511,7 @@ namespace Brumeval
                     // Premier coup tout de suite, puis un toutes les « hitEvery » secondes.
                     if (done < count && spinT >= done * s.hitEvery)
                     {
-                        WhirlHit(s, hitPower);
+                        WhirlHit(s, hitPower, done == count - 1);
                         done++;
                     }
                     float ang = -spinT / BladeTurn * 360f;
@@ -3515,7 +3542,8 @@ namespace Brumeval
             whirlSeen.Clear();
         }
 
-        void WhirlHit(SkillDef s, float hitPower)
+        /// « last » : dernier coup de cette rotation (l'aspect du Vertige l'attend).
+        void WhirlHit(SkillDef s, float hitPower, bool last)
         {
             var g = Game.I;
             var foes = g.Foes(this);
@@ -3526,6 +3554,7 @@ namespace Brumeval
                 if (f == null || f.dead || (f.Pos - c).magnitude > s.radius) continue;
                 if (g.Damage(this, f, hitPower, cls.sfxImpact, false, Feel.KindWhirl) <= 0f) continue;
                 if (!whirlSeen.Contains(f)) whirlSeen.Add(f);
+                AspWhirl(f, last);
             }
             punch = 0.1f;
             Fx.Ring(c, s.radius, new Color(1f, 0.8f, 0.5f, 0.45f), 0.22f);
@@ -3638,7 +3667,7 @@ namespace Brumeval
         {
             if (dead || submerged) return false;        // en plongée : rien ne la touche
             // Intouchable pendant une esquive, un bond ou Mille entailles.
-            if (leaping || flurry || Time.time < dodgeUntil)
+            if (leaping || flurry || Time.time < dodgeUntil || Time.time < mistUntil)
             {
                 Fx.Text(Pos, "Esquive", new Color(0.8f, 0.9f, 1f));
                 // Une esquive qui évite un coup a servi : XP de mobilité, une seule fois.
@@ -3662,14 +3691,18 @@ namespace Brumeval
                     Fx.Text(Pos + Vector2.up * 0.5f, "Bouclier : tue sa meute !", new Color(0.6f, 0.8f, 1f), Feel.TextNote);
                 }
             }
+            dmg = AspWard(dmg);             // bouclier des aspects : avant le Bouclier de mana
             if (shield > 0f)
             {
                 float absorbed = Mathf.Min(shield, dmg);
                 shield -= absorbed;
                 dmg -= absorbed;
                 if (shield <= 0f && shieldBurst) ShieldBurst();
+                if (shield <= 0f) AspShieldBroken();        // Miroir de givre
             }
+            dmg = AspMistClamp(dmg);        // Dernière brume
             hp -= dmg;
+            AspAfterHurt(dmg, src);         // Dernière brume, Écorce, Ronces de fer
             hitDmg = dmg;
             lastHurtAt = Time.time;
             flashUntil = Time.time + Feel.HeroFlash;
@@ -3792,7 +3825,7 @@ namespace Brumeval
                 rig.Impulsion(dir, lead ? (crit || heavy ? 1.4f : 1f) : 0.5f);
             }
             // Recul : divisé par le poids, plafonné. Il partira à la fin de l'arrêt sur image (voir Update).
-            if (mob.weight > 0f && !Rooted)
+            if (mob.weight > 0f && !Rooted && Time.time >= frozenUntil)     // un monstre gelé ne recule pas
             {
                 float w = mob.weight + (elite ? Feel.EliteWeight : 0f);
                 float dist = Mathf.Min(Feel.KnockMax, Feel.Knock(kind, crit) * (lead ? 1f : Feel.KnockAllyMult) / w);
@@ -3839,6 +3872,7 @@ namespace Brumeval
             mobPending = -1;
             rageOn = false;
             shield = 0f;
+            ward = 0f;
             shieldBurst = false;
             colossusUntil = 0f;
             burnUntil = 0f;
@@ -3981,6 +4015,7 @@ namespace Brumeval
             sr.color = Color.white;
             if (label != null) label.SetActive(true);
             stunUntil = slowUntil = vulnUntil = tauntUntil = burnUntil = 0f;
+            frozenUntil = shakenUntil = plaieUntil = 0f;
             frostAt = -100f;
         }
 

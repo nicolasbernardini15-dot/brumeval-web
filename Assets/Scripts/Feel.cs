@@ -12,6 +12,7 @@ namespace Brumeval
         public const int KindHeavy = 2;         // coup 3 du combo, compétences de mêlée appuyées
         public const int KindUlt = 3;           // ultime
         public const int KindWhirl = 4;         // tourbillon : arrêt sur image très court à chaque tour
+        public const int KindBlast = 5;         // explosion d'un aspect (Mèche) : arrêt léger ; une explosion n'en déclenche pas d'autre
 
         // --- Arrêt sur image (héros contrôlé seulement)
         public const float StopLight = 0.05f, StopHeavy = 0.08f, StopCrit = 0.10f, StopHeavyCrit = 0.12f, StopUlt = 0.13f;

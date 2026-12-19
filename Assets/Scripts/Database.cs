@@ -141,6 +141,11 @@ namespace Brumeval
         // --- Marais (specs/marais.md § 9) : façon de se battre et attaques annoncées
         public int ai;                          // Database.AiMelee (défaut), AiRanged (tire de loin), AiKamikaze (fonce et explose)
         public int basic;                       // forme du coup de base : Database.Basic… (bond, ligne, tir lobé, projectile lent, cône)
+        // Bêta 0.13 : textes de l'encyclopédie (remplis par BuildEncTexts, Encyclopedie.cs). « desc » : dès la
+        // rencontre ; « hint » : indice tant qu'il n'est pas vaincu (« hintBy » : qui le dit) ; « lore » et
+        // « tips » (une ligne par attaque) : notes de veille, une fois le monstre étudié.
+        public string desc = "", hint = "", hintBy = "", lore = "";
+        public string[] tips;
         public float keep;                      // tireur : distance à laquelle il se tient de sa cible (0 = il ne recule pas)
         public float shotLen = 2f;              // coup en ligne : longueur de la ligne
         public float shotDelay = 0.8f, shotRadius = 1.1f;      // tir lobé : temps de vol, rayon du cercle
@@ -211,7 +216,7 @@ namespace Brumeval
         // coup de base qui touche.
         public float aspd, lifeHit, manaHit, skillDmg, cdr;
         public string skillId = "";
-        public int rarity;                      // 0 commun, 1 magique, 2 rare, 3 unique : couleur du nom
+        public int rarity;                      // 0 commun, 1 magique, 2 rare, 3 légendaire (orange) : couleur du nom
         public bool fixedDrop;                  // butin d'un seul endroit (coffre, boss) : jamais tiré au hasard
         // --- Objets générés (bêta 0.9)
         public int baseLv;                      // > 0 : cet objet sert de base aux objets générés, à partir de ce niveau d'objet
@@ -238,6 +243,14 @@ namespace Brumeval
         public string stats = "";               // bonus, un par ligne (fiche de l'objet)
         public string statLine = "";            // les mêmes sur une ligne (boutique)
         public int statCount;                   // nombre de bonus
+        // --- Bêta 0.13 : légendaires (Aspects.cs). Un objet orange porte un aspect ; on retient sa qualité
+        // (0 à 100), pas sa valeur : si un minimum ou un maximum change un jour, l'objet suit.
+        public string aspectId = "";            // "" = aucun aspect
+        public int aspectQ;                     // qualité de l'aspect, 0 à 100
+        public float aspectVal;                 // valeur à cette qualité (préparée à la fabrication)
+        public string aspectName = "";          // « Aspect du Vertige »
+        public string aspectText = "";          // texte de l'aspect, valeur comprise
+        public string aspectRange = "";         // fourchette « [0,8 – 1,4] »
     }
 
     /// Butin : « chance » (0 à 1) de lâcher « item » à la mort du monstre « mob ».
@@ -284,6 +297,9 @@ namespace Brumeval
         public int magicCount;                  // objets magiques en vitrine, retirés à chaque arrivée sur sa carte
         public int[] magicSlots;                // emplacements de ces objets (Database.Eq…), null = tous
         public int openTab;                     // onglet ouvert d'abord : 0 Acheter, 1 Vendre, 2 Services
+        // Bêta 0.13 : encyclopédie. « title » : son métier en deux mots (« role » sert déjà au code), « desc » : une phrase.
+        public string title = "", desc = "";
+        public string encPic = "";              // « pnj_<id> », préparé une fois
     }
 
     public class ExitDef
@@ -329,6 +345,8 @@ namespace Brumeval
     public class MapDef
     {
         public string id, name;
+        public string desc = "";                // une phrase pour l'encyclopédie (bêta 0.13)
+        public string encPic = "";              // « carte_<id> », préparé une fois
         public int level = 1;                   // niveau de la zone : niveau minimal des objets qui y tombent
         public string[] rows;
         public char floor = '.';
@@ -388,12 +406,12 @@ namespace Brumeval
         public static readonly string[] Shop = { "potion_soin", "arme_fer" };
         public static readonly string[] ShopBram = { "hache_fer", "epee_fer", "dagues_fer", "arbalete_fer", "baton_frene", "baguette_sorbier" };
         public static readonly string[] ShopArmure = { "armure_cuir", "capuche_cuir", "casque_fer", "gants_cuir", "gantelets_fer", "bottes_cuir", "bottes_ferrees" };
-        public static readonly string[] ShopJoaillier = { "anneau_cuivre", "amulette_verre", "amulette_brume", "parchemin_identification" };
+        public static readonly string[] ShopJoaillier = { "anneau_cuivre", "amulette_verre", "parchemin_identification" };
         public static readonly string[] ShopApothicaire = { "potion_soin", "potion_soin_grande", "potion_mana", "potion_mana_grande", "parchemin_portail", "parchemin_identification" };
         public static readonly string[] ShopNone = { };
         // Butin fixe des monstres : consommables et butin propre à un monstre. Chaque ligne est tirée à part, et
         // l'objet tombe au sol. L'équipement, lui, est généré (bêta 0.9 : voir Loot.cs, DropItemChance et RollItem).
-        // L'amulette est le butin du Cerf (sinon : 250 or chez Aubin le joaillier).
+        // L'amulette est le butin du Cerf (bêta 0.13 : légendaire nommé, elle n'est plus vendue chez Aubin).
         public static readonly LootDef[] Loot =
         {
             new LootDef { item = "potion_soin", chance = 0.06f },
@@ -408,7 +426,7 @@ namespace Brumeval
         public static readonly string[] EquipNames = { "Tête", "Torse", "Mains", "Arme", "Bijou", "Pieds" };
         // Silhouettes des cases vides (Assets/Resources/UI), même ordre.
         public static readonly string[] EquipSil = { "sil_tete", "sil_torse", "sil_mains", "sil_arme", "sil_bijou", "sil_pieds" };
-        public static readonly string[] RarityNames = { "Commun", "Magique", "Rare", "Unique" };
+        public static readonly string[] RarityNames = { "Commun", "Magique", "Rare", "Légendaire" };
         // Bonus d'un objet, dans l'ordre de ItemStat. Bêta 0.9 : 5 bonus de plus (numéros 6 à 10).
         public const int ItemStats = 11;
         public const int StatSkill = 9;         // « dégâts d'une compétence » : le bonus qui vise une compétence précise
@@ -442,7 +460,7 @@ namespace Brumeval
         public const string PortalRefused = "Impossible pendant un combat de boss";
 
         // --- Chapitre en cours et textes d'habillage
-        public const string Version = "Bêta 0.12";
+        public const string Version = "Bêta 0.13";
         public const string GameTitle = "Les Veilleurs de Brumeval";
         public const string GameSubtitle = "Quand la lanterne s'éteint, quelque chose remonte de la crypte.";
         public const string ChapterLabel = "Chapitre 1";
@@ -682,6 +700,8 @@ namespace Brumeval
             BuildProps();
             BuildMaps();
             BuildLootData();            // bases d'objets générés, uniques, compétences à dégâts (Loot.cs)
+            BuildAspects();             // bêta 0.13 : les 32 aspects, légendaires nommés (Aspects.cs)
+            BuildEncyclopedia();        // bêta 0.13 : textes et index de l'encyclopédie (Encyclopedie.cs)
         }
 
         static void BuildClasses()
@@ -1143,8 +1163,8 @@ namespace Brumeval
             Npcs["joaillier"] = new NpcDef
             {
                 id = "joaillier", name = "Aubin, joaillier", role = "shop", shop = ShopJoaillier, shopTitle = "Établi d'Aubin", color = new Color(0.50f, 0.66f, 0.85f),
-                services = new[] { SvIdentify, SvEnchant }, magicCount = 3, magicSlots = new[] { EqBijou },
-                lines = new[] { "Une pierre garde ce qu'on y enferme. Certaines, il vaut mieux ne pas les ouvrir.", "Montre ce que tu as trouvé. La brume signe toujours son travail." }
+                services = new[] { SvIdentify, SvEnchant, SvImprint }, magicCount = 3, magicSlots = new[] { EqBijou },
+                lines = new[] { "Une pierre garde ce qu'on y enferme. Certaines, il vaut mieux ne pas les ouvrir.", "Montre ce que tu as trouvé. La brume signe toujours son travail.", "Une lueur, ça se recopie. Jamais aussi bien que l'original, mais ça se recopie." }
             };
             Npcs["apothicaire"] = new NpcDef
             {

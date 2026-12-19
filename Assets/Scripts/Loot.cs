@@ -20,6 +20,9 @@ namespace Brumeval
         public bool unid;               // pas encore identifié
         public int ench;                // numéro de la propriété ré-enchantée + 1 (0 = aucune)
         public int enchN;               // nombre de ré-enchantements déjà payés
+        // Ajoutés en bêta 0.13 (absents avant : "" et 0, soit un objet sans aspect).
+        public string asp = "";         // id de l'aspect d'un légendaire ("" = aucun)
+        public int aspQ;                // qualité de l'aspect, 0 à 100
     }
 
     /// Bêta 0.9 « Le butin » : réglages du butin, des objets générés, des élites, du relèvement et du coffre.
@@ -27,7 +30,7 @@ namespace Brumeval
     public static partial class Database
     {
         // --- Raretés
-        public const int RarCommon = 0, RarMagic = 1, RarRare = 2, RarUnique = 3;
+        public const int RarCommon = 0, RarMagic = 1, RarRare = 2, RarUnique = 3;      // bêta 0.13 : RarLegend (Aspects.cs) = RarUnique
 
         // --- Sac et coffre
         public const int BagSize = 32;                      // sortes d'objets dans le sac (8 x 4 cases)
@@ -50,10 +53,11 @@ namespace Brumeval
         public const float ElitePotion = 0.3f;
         public const int BossItems = 3;                     // équipements lâchés par un boss
         public const int EliteGoldPiles = 2, BossGoldPiles = 4;
-        // Chances de chaque rareté : commun, magique, rare, unique.
-        public static readonly float[] RarityNormal = { 0.60f, 0.32f, 0.075f, 0.005f };
-        public static readonly float[] RarityElite = { 0f, 0.60f, 0.35f, 0.05f };
-        public static readonly float[] RarityBoss = { 0f, 0.35f, 0.50f, 0.15f };
+        // Chances de chaque rareté : commun, magique, rare, légendaire (bêta 0.13, specs/legendaires-0.13.md § 1.3).
+        // Les élites nommées ont leur table dans Aspects.cs (RarityNamedElite).
+        public static readonly float[] RarityNormal = { 0.58f, 0.32f, 0.09f, 0.01f };
+        public static readonly float[] RarityElite = { 0f, 0.55f, 0.39f, 0.06f };
+        public static readonly float[] RarityBoss = { 0f, 0.30f, 0.55f, 0.15f };
         public const int EliteLvBonus = 1, BossLvBonus = 2, MaxItemLv = 30;
         public const float GoldPickRange = 2f;              // l'or est ramassé par tout héros debout à moins de 2 cases
         public const float ItemPickRange = 0.6f;            // un objet : le héros contrôlé marche dessus
@@ -290,10 +294,11 @@ namespace Brumeval
         }
 
         /// Valeur tirée d'une propriété numéro « k » pour un objet de niveau « ilvl » : chiffres ronds, plafonnés.
-        static float PropValue(int k, int ilvl)
+        /// « mult » : force de la rareté (magique x 1,2, légendaire x 1,1), qui vaut aussi pour le plafond.
+        static float PropValue(int k, int ilvl, float mult = 1f)
         {
-            float v = (PropBase[k] + PropPerLv[k] * ilvl) * Random.Range(PropRollMin, PropRollMax);
-            if (PropCap[k] > 0f) v = Mathf.Min(v, PropCap[k]);
+            float v = (PropBase[k] + PropPerLv[k] * ilvl) * Random.Range(PropRollMin, PropRollMax) * mult;
+            if (PropCap[k] > 0f) v = Mathf.Min(v, PropCap[k] * mult);
             // Chiffres ronds : des points entiers, ou des pourcentages entiers.
             return StatPercent[k] ? Mathf.Max(0.01f, Mathf.Round(v * 100f) / 100f) : Mathf.Max(1f, Mathf.Round(v));
         }
@@ -323,22 +328,22 @@ namespace Brumeval
         }
 
         /// Tire un équipement de niveau « ilvl » et de rareté « rarity » et l'ajoute aux objets connus du jeu.
-        /// Commun : aucune propriété. Magique : 1 ou 2. Rare : 3 ou 4. Unique : un des objets uniques fixes
-        /// (il n'est pas généré : on renvoie l'objet de Database tel quel). « party » sert à viser de préférence
+        /// Commun : aucune propriété. Magique : 1 ou 2 (x 1,2). Rare : 3 ou 4. Légendaire : 4 (x 1,1) et un aspect
+        /// (voir RollLegend dans Aspects.cs ; une fois sur cinq, un légendaire nommé, objet fixe de Database
+        /// renvoyé tel quel). « bossDrop » : butin de boss (aspect de meilleure qualité). « party » sert à viser de préférence
         /// les compétences du groupe et à écarter les armes d'une classe absente. « slot » (Database.Eq…, -1 = tous)
         /// impose l'emplacement (vitrines des marchands, pari du Colporteur). « hidden » : un rare sort non
         /// identifié (butin des monstres). Renvoie null s'il n'existe aucune base pour ce niveau.
-        public static ItemDef RollItem(int ilvl, int rarity, List<Actor> party, int slot = -1, bool hidden = false)
+        public static ItemDef RollItem(int ilvl, int rarity, List<Actor> party, int slot = -1, bool hidden = false, bool bossDrop = false)
         {
             ilvl = Mathf.Clamp(ilvl, 1, MaxItemLv);
-            if (rarity >= RarUnique)
+            if (rarity >= RarLegend)
             {
-                tmpBases.Clear();
-                for (int i = 0; i < uniques.Count; i++)
-                    if (slot < 0 || EquipSlot(uniques[i].kind) == slot) tmpBases.Add(uniques[i]);
-                if (tmpBases.Count > 0) return tmpBases[Random.Range(0, tmpBases.Count)];
-                rarity = RarRare;
+                var leg = RollLegend(ilvl, party, slot, bossDrop, null, false);
+                if (leg != null) return leg;
+                rarity = RarRare;                   // aucune base possible : un rare à la place
             }
+            rarity = Mathf.Clamp(rarity, RarCommon, RarRare);
             tmpBases.Clear();
             for (int i = 0; i < genBases.Count; i++)
             {
@@ -351,7 +356,8 @@ namespace Brumeval
             int at0 = EquipSlot(b.kind);
             if (at0 < 0) return null;
 
-            int want = rarity == RarMagic ? Random.Range(1, 3) : (rarity == RarRare ? Random.Range(3, 5) : 0);
+            int want = Random.Range(RarityPropMin[rarity], RarityPropMax[rarity] + 1);
+            float force = RarityPropMult[rarity];
             tmpPool.Clear();
             var pool = PropPools[at0];
             for (int i = 0; i < pool.Length; i++) tmpPool.Add(pool[i]);
@@ -366,7 +372,7 @@ namespace Brumeval
                 int k = tmpPool[at];
                 tmpPool.RemoveAt(at);
                 kinds[n] = k;
-                vals[n] = PropValue(k, ilvl);
+                vals[n] = PropValue(k, ilvl, force);
                 if (k == StatSkill) skill = PickDamageSkill(party);
             }
             return MakeItem(NewUid(), b, ilvl, rarity, kinds, vals, skill, GenName(b, rarity, kinds), 0, hidden && rarity == RarRare, -1, 0);
@@ -376,9 +382,14 @@ namespace Brumeval
         /// « plus »), plus les propriétés données. Les textes de la fiche sont préparés ici, une fois pour toutes.
         /// Refaire un objet sous le même « uid » le remplace : c'est ainsi qu'on l'améliore, l'identifie ou le
         /// ré-enchante, sans toucher au sac ni à l'équipement, qui ne retiennent que cet identifiant.
+        /// Bêta 0.13 : « aspId » et « aspQ » = l'aspect d'un légendaire et sa qualité ("" = aucun).
         static ItemDef MakeItem(string uid, ItemDef b, int ilvl, int rarity, int[] kinds, float[] vals, string skill, string name,
-            int plus, bool unid, int enchSlot, int enchCount)
+            int plus, bool unid, int enchSlot, int enchCount, string aspId = "", int aspQ = 0)
         {
+            // Un aspect fait un objet orange ; un objet orange sans aspect connu redevient un rare.
+            var asp = Aspect(aspId);
+            if (asp != null) { rarity = RarLegend; unid = false; }
+            else if (rarity >= RarLegend) rarity = RarRare;
             int count = kinds != null && vals != null ? Mathf.Min(kinds.Length, vals.Length) : 0;
             // Un objet fixe passé chez Bram (Arme de Veilleur…) n'est pas une base : il ne grandit pas avec le niveau.
             float scale = 1f + (b.baseLv > 0 ? BaseScalePerLv * Mathf.Max(0, ilvl - b.baseLv) : 0f);
@@ -395,7 +406,8 @@ namespace Brumeval
                 enchSlot = enchSlot >= 0 && enchSlot < count ? enchSlot : -1
             };
             d.name = unid ? UnidName(b) : (plus > 0 ? real + " +" + plus : real);
-            d.price = Mathf.RoundToInt((b.price > 0 ? b.price : DefaultBasePrice) * scale * (1f + PricePerProp * count) * (1f + PlusPrice * plus));
+            d.price = Mathf.RoundToInt((b.price > 0 ? b.price : DefaultBasePrice) * scale * (1f + PricePerProp * count) * (1f + PlusPrice * plus) * RarityPriceMult[d.rarity]);
+            if (asp != null) SetAspect(d, asp, aspQ);
             // Bonus de la base (en clair sur la fiche). Les pourcentages ne grandissent pas avec le niveau.
             bool first = true;
             for (int k = 0; k < ItemStats; k++)
@@ -442,7 +454,7 @@ namespace Brumeval
         {
             var b = Item(d.baseId);
             if (b == null) return d;
-            return MakeItem(d.id, b, d.ilvl, d.rarity, kinds, vals, skill, d.trueName, plus, unid, enchSlot, enchCount);
+            return MakeItem(d.id, b, d.ilvl, d.rarity, kinds, vals, skill, d.trueName, plus, unid, enchSlot, enchCount, d.aspectId, d.aspectQ);
         }
 
         /// Révèle un objet non identifié (joaillier, parchemin). Renvoie l'objet refait.
@@ -458,7 +470,8 @@ namespace Brumeval
         {
             if (d == null || EquipSlot(d.kind) < 0 || d.plus >= MaxPlus) return d;
             if (!d.generated)
-                return MakeItem(NewUid(), d, Mathf.Max(1, d.baseLv), d.rarity, new int[0], new float[0], "", d.name, 1, false, -1, 0);
+                // Un légendaire nommé garde son aspect et sa qualité en devenant un exemplaire à lui.
+                return MakeItem(NewUid(), d, Mathf.Max(1, d.baseLv), d.rarity, new int[0], new float[0], "", d.name, 1, false, -1, 0, d.aspectId, d.aspectQ);
             return Remake(d, d.propKinds, d.propVals, d.skillId, d.plus + 1, d.unid, d.enchSlot, d.enchCount);
         }
 
@@ -480,7 +493,8 @@ namespace Brumeval
             }
             if (tmpPool.Count == 0) return false;
             kind = tmpPool[Random.Range(0, tmpPool.Count)];
-            val = PropValue(kind, d.ilvl);
+            // La nouvelle propriété a la force de la rareté de l'objet (magique x 1,2, légendaire x 1,1).
+            val = PropValue(kind, d.ilvl, RarityPropMult[Rar(d)]);
             if (kind == StatSkill) skill = PickDamageSkill(party);
             return true;
         }
@@ -512,7 +526,8 @@ namespace Brumeval
                 // Le vrai nom : sans « +2 », et même si l'objet n'est pas encore identifié.
                 uid = d.id, baseId = d.baseId, name = d.trueName.Length > 0 ? d.trueName : d.name, ilvl = d.ilvl, rarity = d.rarity,
                 pk = d.propKinds ?? new int[0], pv = d.propVals ?? new float[0], skill = d.skillId ?? "",
-                plus = d.plus, unid = d.unid, ench = d.enchSlot + 1, enchN = d.enchCount
+                plus = d.plus, unid = d.unid, ench = d.enchSlot + 1, enchN = d.enchCount,
+                asp = d.aspectId ?? "", aspQ = d.aspectQ
             };
         }
 
@@ -523,7 +538,16 @@ namespace Brumeval
             if (s == null || string.IsNullOrEmpty(s.uid) || Items.ContainsKey(s.uid)) return null;
             var b = Item(s.baseId);
             if (b == null || b.generated || EquipSlot(b.kind) < 0) return null;
-            return MakeItem(s.uid, b, Mathf.Clamp(s.ilvl, 1, MaxItemLv), s.rarity, s.pk, s.pv, s.skill, s.name, s.plus, s.unid, s.ench - 1, s.enchN);
+            // Bêta 0.13. Ancien unique amélioré chez Bram (orange, sans aspect écrit) : il reprend l'aspect et la
+            // qualité de sa base. Aspect inconnu (retiré du jeu un jour) : MakeItem en refait un rare, rien n'est perdu.
+            string asp = s.asp ?? "";
+            int aspQ = s.aspQ;
+            if (asp.Length == 0 && s.rarity >= RarLegend && b.aspectId.Length > 0)
+            {
+                asp = b.aspectId;
+                aspQ = b.aspectQ;
+            }
+            return MakeItem(s.uid, b, Mathf.Clamp(s.ilvl, 1, MaxItemLv), s.rarity, s.pk, s.pv, s.skill, s.name, s.plus, s.unid, s.ench - 1, s.enchN, asp, aspQ);
         }
 
         /// Oublie tous les objets générés (nouvelle partie, chargement, retour au titre).
@@ -592,7 +616,7 @@ namespace Brumeval
         const float IconSize = 0.62f, GoldSize = 0.36f;     // hauteur de l'image, en cases
         const float NameRange = 2.6f;                       // le nom apparaît à moins de 2,6 cases…
         const float NameSize = Feel.LabelSize, NameUp = 0.78f;      // …en petit, au-dessus de l'objet, et seulement pour un rare ou un unique
-        const float BeamHeight = 3.4f, BeamWidth = 0.5f;
+        const float BeamHeight = 3.4f, BeamWidth = 0.5f;    // rare ; légendaire : Database.LegendBeam…
         const float GlowSize = 1.3f, GlowSizeRare = 1.8f;
         const float FadeIn = 0.25f;
         const float SpotMin = 0.45f, SpotMax = 1f;          // le butin se pose à cette distance du monstre
@@ -602,6 +626,7 @@ namespace Brumeval
         public string itemId = "";
         public int gold;
         int rarity;
+        float nameRange = NameRange;
         Vector2 startPos, restPos;
         float t, landedT, phase;
         bool landed;
@@ -612,6 +637,9 @@ namespace Brumeval
         Color tone = Color.white;
 
         public Vector2 Pos { get { return restPos; } }
+
+        /// Objet légendaire posé au sol : point orange sur la mini-carte tant qu'il n'est pas ramassé.
+        public bool Legend { get { return gold <= 0 && rarity >= Database.RarLegend && landed; } }
 
         /// Fait jaillir un objet (« itemId ») ou un tas d'or (« gold » > 0) depuis « origin ».
         public static GroundLoot Spawn(Vector2 origin, string itemId, int gold)
@@ -635,6 +663,7 @@ namespace Brumeval
             // Lueur au sol (elle apparaît quand le butin se pose).
             var gl = new GameObject("lueur");
             gl.transform.SetParent(go.transform, false);
+            bool legend = d != null && l.rarity >= Database.RarLegend;
             float gs = l.rarity >= Database.RarRare ? GlowSizeRare : (d != null ? GlowSize : GlowSize * 0.7f);
             gl.transform.localScale = new Vector3(gs, gs * 0.6f, 1f);
             l.glow = gl.AddComponent<SpriteRenderer>();
@@ -647,10 +676,23 @@ namespace Brumeval
             {
                 var bm = new GameObject("faisceau");
                 bm.transform.SetParent(go.transform, false);
-                bm.transform.localPosition = new Vector3(0f, BeamHeight * 0.42f, 0f);
-                bm.transform.localScale = new Vector3(BeamWidth, BeamHeight, 1f);
+                // Légendaire : faisceau deux fois plus haut, visible de tout l'écran.
+                float bh = legend ? Database.LegendBeamHeight : BeamHeight, bw = legend ? Database.LegendBeamWidth : BeamWidth;
+                bm.transform.localPosition = new Vector3(0f, bh * 0.42f, 0f);
                 l.beam = bm.AddComponent<SpriteRenderer>();
-                l.beam.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
+                // Image facultative Sprites/fx_faisceau (blanche, à teinter) ; sinon le halo étiré.
+                var beamArt = Art.Single("fx_faisceau", 1f);
+                if (beamArt != null)
+                {
+                    l.beam.sprite = beamArt;
+                    Vector2 bs = beamArt.bounds.size;
+                    bm.transform.localScale = new Vector3(bw / Mathf.Max(0.01f, bs.x), bh / Mathf.Max(0.01f, bs.y), 1f);
+                }
+                else
+                {
+                    l.beam.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
+                    bm.transform.localScale = new Vector3(bw, bh, 1f);
+                }
                 l.beam.color = new Color(l.tone.r, l.tone.g, l.tone.b, 0f);
             }
 
@@ -679,6 +721,7 @@ namespace Brumeval
             {
                 l.label = Art.WorldText(go.transform, d.name, l.tone, NameSize, new Vector3(0f, NameUp, 0f)).gameObject;
                 l.label.SetActive(false);
+                if (legend) l.nameRange = Database.LegendNameRange;
             }
             l.Place(0f);
             g.ground.Add(l);
@@ -727,7 +770,14 @@ namespace Brumeval
                 pic.sortingOrder = 2000 - Mathf.RoundToInt(restPos.y * 10f);
                 if (beam != null) beam.sortingOrder = pic.sortingOrder - 1;
                 Fx.Ring(restPos, 0.5f, new Color(tone.r, tone.g, tone.b, 0.5f), 0.25f);
-                if (gold <= 0) g.SfxOnce(Feel.SfxLootLand, null);      // un objet se pose (rien si le son manque)
+                if (gold <= 0 && rarity >= Database.RarLegend)
+                {
+                    // Légendaire : le son part quand l'objet se pose (l'oreille suit l'œil), un anneau orange
+                    // s'élargit, et une petite ligne le dit à gauche.
+                    Fx.Wave(restPos, 3f, new Color(tone.r, tone.g, tone.b, 0.7f), 0.45f);
+                    g.LegendLanded(Database.Item(itemId));
+                }
+                else if (gold <= 0) g.SfxOnce(Feel.SfxLootLand, null);      // un objet se pose (rien si le son manque)
                 return;
             }
 
@@ -735,8 +785,10 @@ namespace Brumeval
             landedT += dt;
             float show = Mathf.Clamp01(landedT / FadeIn);
             float pulse = 0.5f + 0.5f * Mathf.Sin(Time.time * 3f + phase);
-            glow.color = new Color(tone.r, tone.g, tone.b, show * (0.45f + 0.25f * pulse));
-            if (beam != null) beam.color = new Color(tone.r, tone.g, tone.b, show * (0.4f + 0.2f * pulse));
+            bool orange = rarity >= Database.RarLegend && gold <= 0;
+            glow.color = new Color(tone.r, tone.g, tone.b, show * (orange ? 0.5f + 0.4f * pulse : 0.45f + 0.25f * pulse));
+            if (beam != null)
+                beam.color = new Color(tone.r, tone.g, tone.b, show * (orange ? Database.LegendBeamMin + (Database.LegendBeamMax - Database.LegendBeamMin) * pulse : 0.4f + 0.2f * pulse));
 
             if (gold > 0)
             {
@@ -756,7 +808,7 @@ namespace Brumeval
             var L = g.Leader;
             if (L == null || L.dead) return;
             float d2 = (L.Pos - restPos).sqrMagnitude;
-            bool near = d2 < NameRange * NameRange;
+            bool near = d2 < nameRange * nameRange;
             if (label != null && label.activeSelf != near) label.SetActive(near);
             if (!armed)
             {

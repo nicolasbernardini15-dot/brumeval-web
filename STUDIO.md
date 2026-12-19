@@ -14,6 +14,40 @@
 | ux-mobile | Commandes tactiles, interface, lisibilité iPhone |
 | testeur-qa | Tests avant publication, rapports de bugs |
 
+## Fait — bêta 0.13 « Légendaires et encyclopédie » (19 déc. 2026) — code écrit sans compilateur, à compiler et tester sur le Mac
+Specs : `specs/legendaires-0.13.md`, `specs/encyclopedie-0.13.md`, textes : `specs/encyclopedie-textes-0.13.md`. Uniquement du code ; toutes les images et tous les sons attendus sont facultatifs (repli en place).
+
+**Fichiers nouveaux** : `Aspects.cs` (réglages, catalogue des 32 aspects, générateur de légendaires, recueil, impression, conversion), `ActorAspects.cs` (suite d'`Actor`, devenu partiel : aspect actif, contrôles, code de chaque aspect), `Encyclopedie.cs` (textes, index, découvertes, sauvegarde), `HudEncyclopedie.cs` (onglet Encyclopédie, liseré et étoile des légendaires).
+
+**Légendaires**
+- Raretés blanc, bleu, jaune, orange. Magique : 1 ou 2 propriétés x 1,2 ; rare : 3 ou 4 ; légendaire : 4 x 1,1 et un aspect. Toute base existe dans les 4 raretés ; nom « base + suffixe » (« Hache du Vertige »).
+- Chances : monstre 1 %, élite 6 %, élite nommée et boss 15 %, sac du Colporteur 7 %, vitrines 0. Première victoire sur un boss : 1er objet légendaire, pour un héros qui n'en porte pas. Garde-chance : 15 objets d'élite ou de boss sans légendaire, le suivant l'est.
+- Un seul légendaire actif par héros (ordre Arme, Bijou, Torse, Tête, Mains, Pieds). Équiper un 2e : ligne orange dans la bulle, emplacement qui clignote, bouton « Échanger » à confirmer en 2 s ; l'ancien retourne au sac.
+- 32 aspects (4 par classe, 8 communs), valeur selon la qualité (0 à 100, on sauvegarde la qualité). Boss et élites « Enraciné » : jamais étourdis ni gelés par un aspect, mais ébranlés (+10 % de dégâts subis). Gelé : +20 %.
+- Les 7 anciens uniques sont des légendaires nommés (aspect fixe, mêmes chiffres, même id). Arme de Veilleur : Mèche à qualité 50 (80 %). L'Amulette de brume n'est plus vendue chez Aubin.
+- Bram : démonter un légendaire met son aspect au recueil. Aubin : service « Aspects » (imprimer un aspect du recueil sur un rare ou un légendaire généré, 85 % de la qualité, `60 + 20 x niveau` or et 10 fragments).
+- Au sol : faisceau orange de 6 cases, son à la pose (`butin_legendaire`, replis `butin_rare` puis `quete`), point orange sur la mini-carte, ligne à gauche. Cases : liseré de rareté, lueur qui respire et étoile pour l'orange.
+
+**Encyclopédie** (onglet de la fenêtre, entre Quêtes et Réglages ; touche L)
+- 5 sous-onglets : Bestiaire, Objets, Aspects (= le recueil), Compétences, Lieux (zones et PNJ). Pastilles de filtre, grille, fiche sur parchemin avec liens et « Retour ».
+- Découverte progressive : monstre rencontré (il engage ou passe à 6 cases), vaincu (chiffres, butin, « Pour toi »), étudié (10 victoires, 1 pour un boss ou une élite nommée : notes de veille). Objet obtenu, aspect vu ou au recueil, PNJ à qui on a parlé, zone visitée. Points dorés sur ce qui n'a pas été regardé.
+- Chances de butin, prix et fourchettes lus dans les tables du jeu. Sources de chaque objet calculées au démarrage.
+- Ouvertures directes : en plein combat (bestiaire « Autour de toi », fiche de la cible), appui long de 0,5 s sur la barre de boss ou d'élite, bouton « Fiche » des bulles d'objet (Sac, marchands), bouton « Aspects » d'une fiche de compétence, bouton « Recueil » chez Aubin (on revient chez lui en refermant).
+- L'icône Sac rouvre l'Encyclopédie quand c'est le dernier onglet consulté (elle n'a pas d'icône à elle).
+
+**Sauvegarde** : champs en plus seulement (aspect et qualité de chaque objet généré, recueil, garde-chance, découvertes). `fileVer` passe à 6 (la 0.11 était déjà à 5, la spec disait 4). Une sauvegarde plus ancienne est convertie une fois : un seul légendaire par héros (les autres au sac, sinon au coffre), un légendaire en cadeau si le Cerf est déjà vaincu, encyclopédie remplie de ce qu'on peut déduire, sans points dorés.
+
+**Écarts avec les specs**
+- Pas de caractères étoile, flèches ou coches dans les textes : la police de la version web ne les a pas. L'étoile est dessinée par le code (`Art.UiStar`), les liens sont soulignés.
+- Une entrée pas encore découverte montre une silhouette neutre (disque sombre, « ? »), pas l'image teintée de noir : on ne charge pas d'image de 4 Mo pour une case inconnue (mémoire de l'iPhone).
+- L'étoile d'une case légendaire est en haut à gauche (le coin haut droit est pris par la flèche de comparaison). Pas d'étoile « nouveau pouvoir possible » à côté de la flèche.
+- Le niveau d'objet des fiches se règle dans la ligne d'en-tête de l'onglet Objets, pas dans la rangée des pastilles.
+- « Vu sur : nom de l'objet » n'est pas retenu pour un aspect vu (il aurait fallu un champ de sauvegarde de plus).
+- Le gel du palier 5 de la Pluie de givre devient un vrai gel (teinte bleue, +20 % de dégâts subis).
+- Pas d'icône sur l'onglet Encyclopédie (`UI/icone_encyclopedie` n'est pas utilisée pour l'instant).
+
+**Ressources attendues, toutes facultatives** : `Icons/aspect_offensif`, `aspect_defensif`, `aspect_utilitaire`, `aspect_ressource`, `aspect_mobilite` ; `UI/etoile_legendaire`, `UI/plaque_bestiaire`, `plaque_objets`, `plaque_lieux` ; `Sprites/fx_faisceau` ; `Sfx/butin_legendaire`, `aspect_recueil`, `aspect_imprime`, `gel`, `etourdi`, `ui_page`.
+
 ## Fait — bêta 0.12 « Icônes et Sac » (19 déc. 2026) — code écrit sans compilateur, à compiler et tester sur le Mac
 Retours de Nicolas après la 0.11 jouée en plein écran sur l'iPhone. Uniquement du code ; toutes les images attendues sont facultatives (repli en place).
 
@@ -256,7 +290,13 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Emblème d'éveil sans effet.
 - Pas de message « Tourne ton téléphone » pendant le chargement de la page (à faire dans le modèle de page web, car le build écrase `docs/`).
 
-## Prochaine étape proposée — valider la bêta 0.12
+## Prochaine étape proposée — valider la bêta 0.13
+1. Compiler sur le Mac (`Logs/Editor.log`, chercher `error CS`), corriger. Fichiers nouveaux : `Aspects.cs`, `ActorAspects.cs`, `Encyclopedie.cs`, `HudEncyclopedie.cs`. Modifiés : `Actor.cs` (classe partielle, appels « Asp… »), `Game.cs`, `Loot.cs`, `Fx.cs`, `Hud.cs`, `HudShop.cs`, `Marchands.cs`, `Database.cs`, `Feel.cs`, `Art.cs`, `InputBridge.cs`.
+2. Jouer (testeur-qa) : les 6 points de `specs/legendaires-0.13.md` § 10 et les 6 de `specs/encyclopedie-0.13.md` § 8, en commençant par une sauvegarde de la 0.12.
+3. Équilibrer (combat-designer) : `specs/legendaires-0.13.md` § 6.6. Tous les chiffres sont en tête d'`Aspects.cs`.
+4. Générer les images et les sons (chiffrage d'abord).
+
+## Restait à faire pour valider la bêta 0.12
 1. Compiler sur le Mac (`Logs/Editor.log`, chercher `error CS`), corriger. Fichiers modifiés : `Hud.cs` (icônes, fenêtre, écran Sac), `Actor.cs` et `Art.cs` (profils, marche), `Game.cs` (touches), `Database.cs` (version, astuces), `InputBridge.cs` (commentaire).
 2. Jouer (testeur-qa) : les 4 icônes au pouce, I / C / K / Échap, équiper et retirer dans les 6 emplacements depuis le Sac, potion et parchemins depuis la bulle, Jeter, Trier, changement de héros bulle ouverte, sac plein, héros K.O., groupe de 1, une sauvegarde de la 0.11.
 3. Générer les 4 icônes et les profils immobiles (chiffrage d'abord), puis vérifier la marche et l'arrêt de profil.

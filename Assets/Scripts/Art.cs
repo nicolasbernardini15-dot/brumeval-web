@@ -587,6 +587,25 @@ namespace Brumeval
             }
         }
 
+        /// Petite étoile blanche à cinq branches, pointe en haut (marque des légendaires, bêta 0.13), à teinter.
+        /// Dessinée par le code : le caractère « étoile » n'existe pas dans la police de la version web.
+        public static Texture2D UiStar
+        {
+            get
+            {
+                return UiTex("ui_etoile", 64, (x, y) =>
+                {
+                    const float step = 2f * Mathf.PI / 5f, half = Mathf.PI / 5f, outer = 30f, inner = 13f;
+                    float dx = x - 32f, dy = y - 32f;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    // Angle depuis la pointe la plus proche (0) jusqu'au creux voisin (un dixième de tour).
+                    float phi = Mathf.Abs(Mathf.Repeat(Mathf.Atan2(dy, dx) - Mathf.PI * 0.5f + half, step) - half);
+                    float edge = outer * inner * Mathf.Sin(half) / (outer * Mathf.Sin(phi) + inner * Mathf.Sin(half - phi));
+                    return new Color(1f, 1f, 1f, Mathf.Clamp01((edge - r) / 1.5f));
+                });
+            }
+        }
+
         /// Cadre aux coins arrondis (48 px, coins de 12 px : à étirer avec une bordure de 14).
         public static Texture2D UiBox(string key, Color fill, Color border)
         {

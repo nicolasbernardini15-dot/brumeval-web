@@ -699,7 +699,11 @@ namespace Brumeval
         bool free;
         Vector2 dir;
         float reach;
+        Actor ignore;                   // tir libre : ennemi qu'il ne touche pas (éclats du Carreau fendu)
+        bool comet;                     // aspect de la Comète : la Boule de feu laisse une traînée de feu
+        float cometT;
         const float Speed = 11f, FreeHit = 0.45f;
+        static readonly Color CometFire = new Color(1f, 0.45f, 0.15f, 0.32f);
 
         public static Projectile Spawn(Actor src, Actor tgt, float mult, Color color, float explode = 0f, float slow = 0f, string hitSfx = Database.SfxHit, int skill = -1, int pierce = 0)
         {
@@ -713,7 +717,21 @@ namespace Brumeval
             var p = go.AddComponent<Projectile>();
             p.src = src; p.tgt = tgt; p.mult = mult; p.explode = explode; p.slow = slow; p.hitSfx = hitSfx;
             p.skill = skill; p.pierce = pierce; p.from = src.Pos;
+            p.comet = skill >= 0 && src.cls != null && skill < src.cls.skills.Length && src.cls.skills[skill].id == "boule_feu" && src.Asp("asp_comete");
             return p;
+        }
+
+        /// Tir libre qui part de « origin » (et non du tireur) et ne touche pas « ignore » : éclats du Carreau
+        /// fendu, dagues de l'Éventail (bêta 0.13).
+        public static void SpawnFreeAt(Actor src, Vector2 origin, Vector2 dir, float reach, float mult, Color color, string hitSfx, int skill, int pierce, Actor ignore)
+        {
+            var p = Spawn(src, null, mult, color, 0f, 0f, hitSfx, skill, pierce);
+            p.transform.position = origin;
+            p.from = origin;
+            p.free = true;
+            p.dir = dir.sqrMagnitude > 0.0001f ? dir.normalized : Vector2.down;
+            p.reach = reach;
+            p.ignore = ignore;
         }
 
         /// Tir dans une direction, sans cible : il part quand même (le joueur voit son coup), et touche le premier
@@ -741,7 +759,7 @@ namespace Brumeval
                 for (int i = 0; i < all.Count; i++)
                 {
                     var f = all[i];
-                    if (f != null && !f.dead && (f.Pos - at).sqrMagnitude <= FreeHit * FreeHit) { tgt = f; break; }
+                    if (f != null && !f.dead && f != ignore && (f.Pos - at).sqrMagnitude <= FreeHit * FreeHit) { tgt = f; break; }
                 }
                 // Rien touché : le tir s'arrête au bout de sa portée, ou contre les arbres du bord de carte.
                 if (tgt == null && ((at - from).magnitude >= reach || World.CellAt(at) == '#')) Destroy(gameObject);
@@ -789,6 +807,12 @@ namespace Brumeval
                 return;
             }
             transform.position = pos + to.normalized * step;
+            if (!comet) return;
+            // Comète : une petite zone de feu tous les 0,15 s de vol, qui brûle 2 s.
+            cometT += Time.deltaTime;
+            if (cometT < Database.CometeEvery) return;
+            cometT = 0f;
+            GroundArea.Spawn(src, pos, Database.CometeRadius, Database.CometeTime, CometFire, src.aspV);
         }
     }
 
@@ -904,6 +928,10 @@ namespace Brumeval
         float mult, radius, stun, dieAt;
         int skill = -1;                 // compétence qui a posé le piège, pour son XP
         string map;
+        // Bêta 0.13, aspect du Collet de brume : une fois déclenché, le piège reste et explose plusieurs fois.
+        int bursts = 1, done, hitsTotal;
+        float every, wait;
+        bool sprung;
 
         public static void Spawn(Actor src, Vector2 pos, float mult, float radius, float stun, int skill)
         {
@@ -916,30 +944,57 @@ namespace Brumeval
             var t = go.AddComponent<Trap>();
             t.src = src; t.mult = mult; t.radius = radius; t.stun = stun; t.dieAt = Time.time + 20f;
             t.skill = skill; t.map = Game.I.mapId;
+            if (src != null && src.Asp("asp_collet"))
+            {
+                // 3 explosions au lieu d'une, chacune à une part des dégâts, avec un étourdissement plus court.
+                t.bursts = Database.ColletBursts;
+                t.every = Database.ColletEvery;
+                t.mult = mult * src.aspV;
+                t.stun = Database.ColletStun;
+            }
         }
 
         void Update()
         {
             var g = Game.I;
             // Un piège ne suit pas le groupe sur une autre carte.
-            if (src == null || g == null || g.mapId != map || Time.time > dieAt) { Destroy(gameObject); return; }
+            if (src == null || g == null || g.mapId != map || (!sprung && Time.time > dieAt)) { Destroy(gameObject); return; }
             Vector2 pos = transform.position;
             var foes = g.Foes(src);
-            bool triggered = false;
-            for (int i = 0; i < foes.Count; i++)
-                if (!foes[i].dead && (foes[i].Pos - pos).magnitude <= 0.9f) { triggered = true; break; }
-            if (!triggered) return;
+            if (!sprung)
+            {
+                bool triggered = false;
+                for (int i = 0; i < foes.Count; i++)
+                    if (!foes[i].dead && (foes[i].Pos - pos).magnitude <= 0.9f) { triggered = true; break; }
+                if (!triggered) return;
+                sprung = true;
+            }
+            else
+            {
+                // Entre deux explosions : le temps ne s'écoule pas pendant un menu.
+                if (g.modal) return;
+                wait -= Time.deltaTime;
+                if (wait > 0f) return;
+            }
             g.CombatSfx(Database.SfxTrapBoom, null, src);
-            int hits = 0;
             for (int i = 0; i < foes.Count; i++)
             {
                 var f = foes[i];
                 if (f.dead || (f.Pos - pos).magnitude > radius) continue;
-                if (g.Damage(src, f, mult) > 0f) hits++;
-                f.Stun(stun);
+                if (g.Damage(src, f, mult) > 0f) hitsTotal++;
+                // L'étourdissement passe par Control : la Brume collante l'allonge ; avec le Collet (un aspect),
+                // un boss est ébranlé au lieu d'être étourdi.
+                f.Control(src, Actor.CtlStun, stun, 0.5f, bursts > 1);
             }
             Fx.Ring(pos, radius, new Color(1f, 0.8f, 0.3f, 0.5f), 0.35f);
-            if (skill >= 0) src.AwardUse(skill, hits, false);
+            done++;
+            if (done < bursts)
+            {
+                wait = every;
+                return;
+            }
+            // XP donnée une fois, à la dernière explosion.
+            if (skill >= 0) src.AwardUse(skill, hitsTotal, false);
             Destroy(gameObject);
         }
     }
