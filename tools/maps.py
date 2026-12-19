@@ -6,10 +6,19 @@
 # Les objets à toucher (balises, coffres, pages : MapDef.props et PropAt) sont vérifiés comme les PNJ.
 #
 # Lancer depuis la racine du projet : python3 tools/maps.py
+#   python3 tools/maps.py --out /tmp/MapData.cs   écrit le fichier ailleurs (vérifier sans toucher Assets/Scripts)
+#   python3 tools/maps.py --check                 vérifie seulement, n'écrit rien
 # Le script vérifie, avec le vrai rayon du corps du héros (Actor.BodyRadius) et la vraie portée de dialogue
 # (Game.TalkRange), qu'on atteint à pied, sur chaque carte, tous les PNJ et objets à toucher, toutes les sorties,
-# toutes les meutes de la carte et les boss.
+# toutes les meutes de la carte et les boss ; que chaque sortie mène à une case d'arrivée qui existe sur la carte
+# d'en face ; que les arènes déclarées (ARENAS) sont libres ; que les salles à entrée obligatoire (ENTRIES) n'ont
+# pas d'autre accès.
 # MapData.cs n'est écrit que si tout passe.
+#
+# Chapitre 1 (specs/chapitre1.md, specs/chapitre1-cartes.md) : trois grilles de plus (BrumevalNuit, Galerie, Oeil)
+# et la porte du sceau du Puits. Tant que Database.cs ne les déclare pas, leurs PNJ, objets, meutes, boss et sorties
+# sont lus dans PLANNED (plus bas) : le script les vérifie comme les autres et liste ce qu'il reste à reporter dans
+# Database.cs. Quand une donnée est déclarée dans Database.cs, c'est Database.cs qui fait foi.
 import os
 import re
 import sys
@@ -60,6 +69,30 @@ VILLAGE = [
     "################################",  # 17
 ]
 
+
+# ---------------- Brumeval de nuit (chapitre 1, acte III : la nuit bleue)
+# Même image recadrée au pixel près (carte_brumeval_nuit.png = retouche de nuit de carte_brumeval.png) : les
+# collisions sont donc EXACTEMENT celles du village. La grille est fabriquée à partir de VILLAGE, jamais recopiée à
+# la main : un recalage du village se reporte tout seul sur la nuit.
+# Les villageois sont rentrés chez eux : toutes les lettres de PNJ redeviennent du sol, sauf Orso (o), qui reste
+# à la sortie est. Le Passeur noyé (x) attend sur la rive nord de l'étang (22,10), au bout du grand chemin : il sort
+# de l'eau quand les 3 meutes sont vaincues et se bat sur le grand chemin et la place.
+# Meutes (Database.cs, voir PLANNED) : de la plus facile à la plus dure en s'éloignant d'Orso (arrivée « > » 30,8) :
+# la place du puits (7 cases d'Orso), l'auberge (15 cases), la forge (23 cases). Au moins 5 cases entre deux meutes.
+# Sortie « 1 » vers la Lisière fermée par la brume pendant la nuit (ExitDef.cond).
+def _night(rows):
+    keep = set("#~.@<>12o")
+    out = []
+    for y, r in enumerate(rows):
+        r = "".join(c if c in keep else "." for c in r)
+        if y == 10:
+            r = r[:22] + "x" + r[23:]
+        out.append(r)
+    return out
+
+
+VILLAGE_NUIT = _night(VILLAGE)
+
 # ---------------- Lisière des Saules
 # Repères de la peinture : entrée à l'ouest (sentier en 0-2, 3-5, sous le portique à lanterne), sentier qui
 # serpente vers l'est (lanternes 8,3-4, 13,6-8 et 19,9-10), gros rocher (4-5, 5-6), saule et étang au sud-ouest,
@@ -75,6 +108,8 @@ VILLAGE = [
 # droite sur les lignes 10-11) : sortie « 2 » en 31,10-11, arrivée « > » en 28,10 quand on revient du Marais. Tant
 # que « Le Cerf blanc » n'est pas rendue, la brume ferme les cases 29-30, 9-12 (ExitDef.gate dans Database.cs) :
 # l'arène reste donc fermée pendant le combat.
+# Chapitre 1 (PLANNED) : 1re page d'Ancel au bout du tronc couché du nord (14,3), gardée par le trio de champignons ;
+# lanterne de papier de Lison au pied de la pierre levée du sud-est (26,13), visible depuis l'arène.
 LISIERE = [
     "################################",  # 0
     "################################",  # 1
@@ -101,6 +136,8 @@ LISIERE = [
 # 19-30, 0-3 (porte 24-25, 3) ; parvis 19-29, 4-6 ; îlot est 25-30, 8-14 ; îlot du milieu (secret) 15-18, 7-9 ;
 # pierres plates 11-14, 9-10 ; îlot sud-ouest 8-12, 11-15 ; îlot sud 16-22, 11-15.
 # Lettres : n = Oriane, j q y = balises, z = coffres (îlot nord et îlot secret).
+# Chapitre 1 (PLANNED) : 2e page d'Ancel sous la vieille cape posée sur la pierre de l'îlot secret (15,8, la cape
+# est peinte là), à 2 cases du coffre du passeur.
 MARAIS = [
     "################################",  # 0
     "################################",  # 1
@@ -151,6 +188,10 @@ CHAPELLE = [
 # Palier de l'escalier 1-5, 6-11 ; galerie à colonnes 6-13, 7-10 ; salle ronde 14-28, 2-15 (arène libre de
 # 13 x 10 cases, bassins dans les angles) ; porte scellée dans le mur est.
 # Lettres : x = l'Avaleuse de lueurs, j = feu de veille, g = sceau du Guetteur, z = coffre du boss.
+# Chapitre 1 : la porte du sceau s'ouvre. Sortie « 2 » en 29,8-9 (le seuil de la porte peinte, colonnes 28,5 à 30,5
+# sur l'image), vers la Galerie des Veilleurs ; fermée par la brume tant que « La nuit bleue » n'est pas rendue (ses
+# cases font alors mur, au ras du mur peint : aucun renfoncement). Arrivée « > » en 27,8 quand on revient de la
+# Galerie. Le sceau (g, 28,9) reste devant la porte, touchable dans les deux états.
 CRYPTE = [
     "################################",  # 0
     "################################",  # 1
@@ -160,8 +201,8 @@ CRYPTE = [
     "##############...............###",  # 5
     "#.....########...............###",  # 6
     "1.......#..#.................###",  # 7
-    "1.<..................x.......###",  # 8
-    "#...........................g###",  # 9
+    "1.<..................x.....>.2##",  # 8
+    "#...........................g2##",  # 9
     "#..j....#..#.................###",  # 10
     "#.....########...............###",  # 11
     "##############...............###",  # 12
@@ -172,8 +213,144 @@ CRYPTE = [
     "################################",  # 17
 ]
 
-# Nom du tableau C# (Map<Nom>) -> grille. L'identifiant de la carte dans Database.cs est ce nom en minuscules.
-MAPS = {"Brumeval": VILLAGE, "Lisiere": LISIERE, "Marais": MARAIS, "Chapelle": CHAPELLE, "Crypte": CRYPTE}
+# ---------------------------------------------------------------- Galerie des Veilleurs (donjon de l'acte III)
+# L'ossuaire des anciens Veilleurs, en trois lacets superposés reliés par deux montées de 3 cases :
+#   allée basse de l'ossuaire 1-28, 13-15 (entrée à l'ouest, vestibule 1-5, 12-15) ; montée est 22-24, 11-12 ;
+#   nef des statues 6-25, 7-10 (deux piliers-statues contre le mur nord en 11,7 et 20,7) ; montée ouest 6-8, 5-6 ;
+#   allée haute des bannières 2-28, 2-4, qui finit sur la grille de fer (sortie « 2 » en 29,3-4).
+# Parcours principal d'environ 70 cases, sans retour en arrière ; deux détours courts et visibles depuis le chemin :
+# le bout est de l'allée basse (coffre z, 28,14), la salle du lutrin au bout ouest de l'allée haute (page g, 2,4).
+# Lanternes de Veilleurs (objets à toucher, comme les balises) : j vestibule (4,12), q allée basse (13,15),
+# y nef (16,7), n allée haute (20,2), la 4e, gardée par le Porte-Bannière. Chaque statue est peinte dans le mur,
+# juste derrière la case de sa lanterne (4,11 · 13,16 · 16,6 · 20,1).
+# Sortie « 1 » en 0,13-14 vers le Puits (arrivée « > ») ; arrivée « < » en 2,13 ; arrivée « > » en 28,3 en revenant
+# de la Salle de l'Œil (à 6 cases des derniers monstres). La grille (29,3-4) fait mur tant que les 4 lanternes ne
+# sont pas rallumées.
+GALERIE = [
+    "################################",  # 0
+    "################################",  # 1
+    "##..................n........###",  # 2
+    "##..........................>2##",  # 3
+    "##g..........................2##",  # 4
+    "######...#######################",  # 5
+    "######...#######################",  # 6
+    "######.....#....y...#.....######",  # 7
+    "######....................######",  # 8
+    "######....................######",  # 9
+    "######....................######",  # 10
+    "######################...#######",  # 11
+    "#...j.################...#######",  # 12
+    "1.<..........................###",  # 13
+    "1...........................z###",  # 14
+    "#............q...............###",  # 15
+    "################################",  # 16
+    "################################",  # 17
+]
+
+# ---------------------------------------------------------------- Salle de l'Œil (arène finale, Ancel)
+# Antichambre 1-11, 6-11 (quatre colonnes contre les murs en 5,6 · 8,6 · 5,11 · 8,11), feu de veille j (3,10) :
+# point de retour après une défaite (MapDef.restFlag / restMap = « oeil », arrivée « < » 2,8). Une meute de 5
+# Éteignoirs devant la porte (vite battue, on la refait après chaque défaite si la carte se repeuple).
+# Porte de l'arène 12-14, 8-9 : SEUL accès (vérifié par ENTRIES). Ancel s'éveille quand un héros passe la colonne 16
+# (MonsterDef.wakeX = 16, comme l'Avaleuse).
+# Arène ronde (octogone) 15-29, 2-15 : 15 x 10 cases libres (15-29, 4-13), Ancel au centre (x, 22,8) ; quatre
+# brasiers dans les pans coupés (a 16,3 · b 28,3 · c 16,14 · d 28,14), hors du rectangle libre, touchables depuis
+# l'arène ; l'œil gravé sur le mur du fond (colonne 30, lignes 7-10). Au nord, passage noyé de brume « vers le nord »
+# (sortie « 2 » en 21-23,1, fermée pendant tout le chapitre 1). Sortie « 1 » en 0,8-9 vers la Galerie (arrivée « > »).
+OEIL = [
+    "################################",  # 0
+    "#####################222########",  # 1
+    "###################.......######",  # 2
+    "################a...........b###",  # 3
+    "###############...............##",  # 4
+    "###############...............##",  # 5
+    "#....#..#...###...............##",  # 6
+    "#...........###...............##",  # 7
+    "1.<...................x.......##",  # 8
+    "1.............................##",  # 9
+    "#..j........###...............##",  # 10
+    "#....#..#...###...............##",  # 11
+    "###############...............##",  # 12
+    "###############...............##",  # 13
+    "################c...........d###",  # 14
+    "###################.......######",  # 15
+    "################################",  # 16
+    "################################",  # 17
+]
+
+# Nom du tableau C# (Map<Nom>) -> grille. L'identifiant de la carte dans Database.cs est ce nom en minuscules, avec
+# un « _ » devant chaque majuscule intérieure : BrumevalNuit -> brumeval_nuit.
+MAPS = {"Brumeval": VILLAGE, "BrumevalNuit": VILLAGE_NUIT, "Lisiere": LISIERE, "Marais": MARAIS,
+        "Chapelle": CHAPELLE, "Crypte": CRYPTE, "Galerie": GALERIE, "Oeil": OEIL}
+
+# ------------------------------------------------------------------ données prévues, pas encore dans Database.cs
+# Par identifiant de carte. « props » : lettre -> objet ; « prop_cells » : (colonne, ligne, objet) ; « npcs » :
+# lettre -> PNJ ; « mobs » : lettre -> monstre (boss) ; « packs » : (monstre, [(colonne, ligne), …], note) ;
+# « exits » : lettre -> (carte, case d'arrivée). Le code C# à reporter est dans specs/chapitre1-cartes.md.
+PLANNED = {
+    "lisiere": {
+        "prop_cells": [(14, 3, "page_ancel_1"), (26, 13, "lanterne_lison")],
+    },
+    "marais": {
+        "prop_cells": [(15, 8, "page_ancel_2")],
+    },
+    "crypte": {
+        "exits": {"2": ("galerie", "<")},
+    },
+    "brumeval_nuit": {
+        "npcs": {"o": "orso"},
+        "mobs": {"x": "passeur"},
+        "exits": {"1": ("lisiere", "<")},
+        "packs": [
+            ("eteignoir", [(21, 8), (22, 8), (22, 9), (23, 9), (23, 10)], "place du puits"),
+            ("eteignoir", [(11, 5), (12, 5), (13, 6)], "auberge"),
+            ("echassier", [(14, 5), (15, 6)], "auberge, noyés"),
+            ("tourbier", [(7, 9)], "forge"),
+            ("crapaud", [(4, 10), (10, 10)], "forge"),
+        ],
+    },
+    "galerie": {
+        "props": {"j": "lanterne_vestibule", "q": "lanterne_ossuaire", "y": "lanterne_nef",
+                  "n": "lanterne_bannieres", "g": "page_ancel_4", "z": "coffre_galerie"},
+        "exits": {"1": ("crypte", ">"), "2": ("oeil", "<")},
+        "packs": [
+            ("eteignoir", [(9, 13), (10, 14), (9, 15), (11, 13)], "allée basse"),
+            ("armure_veille", [(16, 13), (17, 15)], "allée basse, après la 2e lanterne"),
+            ("oeil_brume", [(25, 15), (27, 13)], "sentinelles au pied de la montée est, devant le coffre"),
+            ("cirier", [(17, 8), (16, 10), (18, 10)], "nef"),
+            ("eteignoir", [(8, 8), (9, 9), (7, 10), (9, 10)], "nef, sous la montée ouest"),
+            ("armure_veille", [(13, 3)], "allée haute"),
+            ("oeil_brume", [(2, 2)], "élite L'Œil-Sentinelle, salle du lutrin (6,4 cases de la nef : son rayon ne la traverse pas)"),
+            ("armure_veille", [(19, 3)], "élite Le Porte-Bannière, devant la 4e lanterne"),
+            ("cirier", [(22, 2), (22, 4)], "derrière le Porte-Bannière"),
+        ],
+    },
+    "oeil": {
+        "props": {"j": "feu_oeil", "a": "brasier_no", "b": "brasier_ne", "c": "brasier_so", "d": "brasier_se"},
+        "mobs": {"x": "ancel"},
+        "exits": {"1": ("galerie", ">"), "2": ("nord", "<")},   # « 2 » : vers le nord, chapitre 2 (carte à venir, fermée)
+        "packs": [
+            ("eteignoir", [(9, 8), (10, 9), (9, 10), (11, 8), (11, 10)], "antichambre, devant la porte"),
+        ],
+    },
+}
+
+# Arènes de boss : rectangle (col1, ligne1, col2, ligne2) qui doit être entièrement libre (sans obstacle ni eau).
+ARENAS = {
+    "chapelle": (11, 2, 20, 8),     # 10 x 7, le Sonneur
+    "crypte": (15, 4, 27, 13),      # 13 x 10, l'Avaleuse
+    "oeil": (15, 4, 29, 13),        # 15 x 10, Ancel (13 x 10 au moins demandé)
+}
+# Salles à entrée obligatoire : (colonne c, lignes) = les seules lignes où l'on passe de la colonne c-1 à la colonne c.
+# Toute case praticable à partir de la colonne c n'est atteinte que par là (le boss s'éveille en wakeX).
+ENTRIES = {
+    "crypte": (14, [7, 8, 9, 10]),  # l'Avaleuse, wakeX = 14
+    "oeil": (15, [8, 9]),           # Ancel, wakeX = 16 : on entre par la porte de l'ouest, rien d'autre
+}
+
+
+def map_id(name):
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
 
 
 # ------------------------------------------------------------------ lecture des réglages du jeu
@@ -218,14 +395,70 @@ PROP_CELLS = {}
 for var, x, y in re.findall(r'(\w+)\.PropAt\((\d+), (\d+),', DB):
     if var in MAP_VARS:
         PROP_CELLS.setdefault(MAP_VARS[var], []).append((int(x), int(y)))
+EXITS = {}
+for var, ch, dest, spawn in re.findall(r"(\w+)\.exits\['(\w)'\] = new ExitDef\s*\{\s*map = \"(\w+)\", spawn = '(.)'", DB, re.S):
+    if var in MAP_VARS:
+        EXITS.setdefault(MAP_VARS[var], {})[ch] = (dest, spawn)
+
+# Ce qui reste à reporter dans Database.cs (rempli par merge_planned).
+TODO = []
+
+
+def merge_planned():
+    """Ajoute les données de PLANNED qui ne sont pas encore dans Database.cs."""
+    for mid, p in PLANNED.items():
+        declared = mid in MAP_VARS.values()
+        if not declared:
+            TODO.append(f"{mid} : carte à déclarer dans BuildMaps (MapDef, rows = Map{''.join(w.title() for w in mid.split('_'))})")
+        for kind, table in (("npcs", NPC_LETTERS), ("props", PROP_LETTERS), ("mobs", MOB_LETTERS)):
+            for letter, what in p.get(kind, {}).items():
+                if letter not in table.get(mid, []):
+                    table.setdefault(mid, []).append(letter)
+                    TODO.append(f"{mid} : {kind}['{letter}'] = \"{what}\"")
+        for x, y, what in p.get("prop_cells", []):
+            if (x, y) not in PROP_CELLS.get(mid, []):
+                PROP_CELLS.setdefault(mid, []).append((x, y))
+                TODO.append(f"{mid} : PropAt({x}, {y}, \"{what}\")")
+        for ch, (dest, spawn) in p.get("exits", {}).items():
+            if ch not in EXITS.get(mid, {}):
+                EXITS.setdefault(mid, {})[ch] = (dest, spawn)
+                TODO.append(f"{mid} : exits['{ch}'] vers {dest} (arrivée '{spawn}')")
+        if p.get("packs") and mid not in PACKS:
+            PACKS[mid] = [(mob, cells) for mob, cells, _ in p["packs"]]
+            TODO.append(f"{mid} : {len(p['packs'])} PackDef ({sum(len(c) for _, c, _ in p['packs'])} monstres)")
+
+
+merge_planned()
+GRIDS = {map_id(n): rows for n, rows in MAPS.items()}
+
+
+def largest_free_rect(blocked):
+    """Plus grand rectangle sans obstacle (aire), renvoie (largeur, hauteur, col, ligne)."""
+    best = (0, 0, 0, 0)
+    heights = [0] * W
+    for y in range(H):
+        for x in range(W):
+            heights[x] = 0 if blocked[y][x] else heights[x] + 1
+        for x in range(W):
+            h = heights[x]
+            if not h:
+                continue
+            mh = h
+            for x2 in range(x, W):
+                mh = min(mh, heights[x2])
+                if not mh:
+                    break
+                if (x2 - x + 1) * mh > best[0] * best[1]:
+                    best = (x2 - x + 1, mh, x, y - mh + 1)
+    return best
 
 
 # ------------------------------------------------------------------ vérifications
 def check(name, rows):
     """Renvoie la liste des problèmes de la carte (vide si tout va bien)."""
     problems = []
-    mid = name.lower()          # identifiant de la carte dans Database.cs
-    if mid not in MAP_VARS.values():
+    mid = map_id(name)          # identifiant de la carte dans Database.cs
+    if mid not in MAP_VARS.values() and mid not in PLANNED:
         problems.append(f"{name} : aucune carte « {mid} » dans Database.cs (BuildMaps)")
     if len(rows) != H or any(len(r) != W for r in rows):
         return [f"{name} : la grille doit faire {W} x {H} cases"], [], []
@@ -314,7 +547,36 @@ def check(name, rows):
                 problems.append(f"{name} : meute {k + 1} ({mob}) en {x},{y} inatteignable")
         report.append(f"meute {k + 1} {mob} x{len(cells)} {cells}")
 
-    # 3. Passages d'une seule case (le corps y passe, mais il faut être aligné au doigt près).
+    # 3. Sorties : chaque lettre de sortie de la grille est déclarée, et mène à une case d'arrivée qui existe sur la
+    #    carte d'en face (on peut toujours revenir en arrière, aucune sortie ne mène dans un mur).
+    for c in sorted(set(flat) & set("12")):
+        if c not in EXITS.get(mid, {}):
+            problems.append(f"{name} : la sortie « {c} » n'est déclarée ni dans Database.cs ni dans PLANNED")
+    for c, (dest, spawn) in EXITS.get(mid, {}).items():
+        if c not in flat:
+            problems.append(f"{name} : la sortie « {c} » (vers {dest}) n'est pas dans la grille")
+        if dest in GRIDS and spawn not in "".join(GRIDS[dest]):
+            problems.append(f"{name} : la sortie « {c} » mène à « {spawn} » sur {dest}, absent de sa grille")
+        report.append(f"sortie {c} -> {dest} '{spawn}'")
+
+    # 4. Arène libre et entrée obligatoire.
+    if mid in ARENAS:
+        x1, y1, x2, y2 = ARENAS[mid]
+        bad = [(x, y) for y in range(y1, y2 + 1) for x in range(x1, x2 + 1) if blocked[y][x]]
+        report.append(f"arène {x2 - x1 + 1} x {y2 - y1 + 1} ({x1}-{x2}, {y1}-{y2}) {'libre' if not bad else 'ENCOMBRÉE'}")
+        if bad:
+            problems.append(f"{name} : arène encombrée en {bad}")
+    if mid in ENTRIES:
+        col, rows_ok = ENTRIES[mid]
+        links = [y for y in range(H) if not blocked[y][col - 1] and not blocked[y][col]]
+        report.append(f"entrée de la salle (colonne {col}) : lignes {links}")
+        if sorted(links) != sorted(rows_ok):
+            problems.append(f"{name} : on entre dans la salle par les lignes {links}, attendu {rows_ok}")
+    if MOB_LETTERS.get(mid) and any(c in flat for c in MOB_LETTERS[mid]):
+        w, h, x, y = largest_free_rect(blocked)
+        report.append(f"plus grand rectangle libre : {w} x {h} en {x},{y}")
+
+    # 5. Passages d'une seule case (le corps y passe, mais il faut être aligné au doigt près).
     narrow = []
     for y in range(H):
         for x in range(W):
@@ -328,6 +590,11 @@ def check(name, rows):
 
 
 def main():
+    args = sys.argv[1:]
+    out_path = os.path.join(ROOT, "Assets/Scripts/MapData.cs")
+    write = "--check" not in args
+    if "--out" in args:
+        out_path = os.path.abspath(args[args.index("--out") + 1])
     out = ["// Fichier généré par tools/maps.py — ne pas modifier à la main.",
            "// Grilles calées sur les cartes peintes (32 x 18 cases).",
            "namespace Brumeval", "{", "    public static partial class Database", "    {"]
@@ -336,7 +603,7 @@ def main():
     for name, rows in MAPS.items():
         problems, report, narrow = check(name, rows)
         counts = Counter(c for r in rows for c in r if c not in BLOCK and c != ".")
-        print(f"\n{name} : {dict(counts)}")
+        print(f"\n{name} ({map_id(name)}) : {dict(counts)}")
         print("\n".join(rows))
         for line in report:
             print("  " + line)
@@ -347,14 +614,20 @@ def main():
         out += [f'            "{r}",' for r in rows]
         out.append("        };")
     out += ["    }", "}"]
+    if TODO:
+        print("\nÀ REPORTER DANS Database.cs (lu dans PLANNED, code proposé dans specs/chapitre1-cartes.md) :")
+        print("\n".join("  - " + t for t in TODO))
     if all_problems:
         print("\nPROBLÈMES :")
         print("\n".join("  - " + p for p in all_problems))
         print("MapData.cs NON écrit")
         sys.exit(1)
-    with open(os.path.join(ROOT, "Assets/Scripts/MapData.cs"), "w", encoding="utf-8") as f:
+    if not write:
+        print("\nAucun problème (vérification seule, rien d'écrit)")
+        return
+    with open(out_path, "w", encoding="utf-8") as f:
         f.write("\n".join(out) + "\n")
-    print("\nAucun problème. MapData.cs écrit")
+    print(f"\nAucun problème. {out_path} écrit")
 
 
 if __name__ == "__main__":
