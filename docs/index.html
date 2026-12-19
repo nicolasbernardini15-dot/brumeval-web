@@ -5,6 +5,9 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Brumeval">
+    <link rel="manifest" href="manifest.json">
+    <link rel="apple-touch-icon" href="icone_180.png">
+    <meta name="theme-color" content="#18192c">
 
     <meta charset="utf-8">
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
@@ -108,7 +111,7 @@
 
         var meta = document.createElement('meta');
         meta.name = 'viewport';
-        meta.content = 'width=device-width, height=device-height, initial-scale=1.0, user-scalable=no, shrink-to-fit=yes';
+        meta.content = 'width=device-width, height=device-height, initial-scale=1.0, user-scalable=no, shrink-to-fit=yes, viewport-fit=cover';
         document.getElementsByTagName('head')[0].appendChild(meta);
         document.querySelector("#unity-container").className = "unity-mobile";
         canvas.className = "unity-mobile";
@@ -149,6 +152,20 @@
             };
 
       document.body.appendChild(script);
+
+      // iPhone : le plein écran n'existe que pour le jeu ajouté à l'écran d'accueil. Petit mot une fois, si on
+      // joue dans le navigateur.
+      (function () {
+        var standalone = window.navigator.standalone === true || window.matchMedia('(display-mode: fullscreen)').matches || window.matchMedia('(display-mode: standalone)').matches;
+        if (!/iPhone|iPod/i.test(navigator.userAgent) || standalone) return;
+        try { if (localStorage.getItem('brumeval_astuce_accueil') === '1') return; } catch (e) {}
+        var d = document.createElement('div');
+        d.style.cssText = 'position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:9;max-width:88%;padding:10px 14px;border-radius:10px;background:rgba(18,19,32,0.88);color:#f0e2c0;font:15px -apple-system,Helvetica,sans-serif;text-align:center;border:1px solid rgba(214,170,90,0.6)';
+        d.innerHTML = 'Plein écran : touche <b>Partager</b> puis <b>Sur l\'écran d\'accueil</b>, et lance Brumeval depuis son icône. <span style="opacity:.7;margin-left:8px">✕</span>';
+        d.onclick = function () { d.remove(); try { localStorage.setItem('brumeval_astuce_accueil', '1'); } catch (e) {} };
+        document.body.appendChild(d);
+        setTimeout(function () { if (d.parentNode) d.remove(); }, 12000);
+      })();
 
     </script>
   </body>

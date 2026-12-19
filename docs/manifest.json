@@ -1,0 +1,14 @@
+{
+  "name": "Les Veilleurs de Brumeval",
+  "short_name": "Brumeval",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#18192c",
+  "theme_color": "#18192c",
+  "icons": [
+    { "src": "icone_180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "icone_512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
