@@ -366,6 +366,7 @@ namespace Brumeval
         GUIStyle sBtn, sBtnBig, sTab, sParch, sParchName, sBossName, sNote, sNoteSide, sValue;
         GUIStyle sPickName, sPickSkill, sPickDesc, sPickNum;
         GUIStyle sSkName, sSkInfo, sSkTag, sSkLv;
+        GUIStyle sWNameFit;                         // copie de sWName, police réduite pour les noms longs
         GUIStyle sWTitleC, sWName, sWRow, sWLine, sWNum, sWText, sWSmall, sWSmallC, sWBtn, sWTab, sQty, sCellName;
         GUIStyle bxPanel, bxDark, bxGold, bxParch;
         Texture2D texDisc, texRing, texGlow, texDiamond, texTitle, texEnd, texVignette;
@@ -2898,8 +2899,27 @@ namespace Brumeval
             const float lineH = 19f;
             float x = r.x, w = r.width, y = r.y;
             GUI.color = kRarity[Database.Rar(d)];
-            GUI.Label(new Rect(x, y, w - headReserve, 26f), d.name, sWName);
-            y += 26f;
+            // Nom long (légendaires : « Bottes ferrées des Ricochets ») : la police rétrécit pour tenir sur la
+            // ligne, jusqu'à 15 px ; au-delà, le nom passe sur deux lignes au lieu d'être coupé.
+            float nameW = w - headReserve;
+            var nameSt = sWName;
+            float nameH = 26f;
+            float needW = sWName.CalcSize(new GUIContent(d.name)).x;
+            if (needW > nameW && needW > 1f)
+            {
+                if (sWNameFit == null || sWNameFit.font != sWName.font) sWNameFit = new GUIStyle(sWName);
+                int fs = Mathf.Max(15, Mathf.FloorToInt(sWName.fontSize * nameW / needW));
+                sWNameFit.fontSize = fs;
+                sWNameFit.wordWrap = false;
+                nameSt = sWNameFit;
+                if (sWNameFit.CalcSize(new GUIContent(d.name)).x > nameW)
+                {
+                    sWNameFit.wordWrap = true;
+                    nameH = 44f;
+                }
+            }
+            GUI.Label(new Rect(x, y, nameW, nameH), d.name, nameSt);
+            y += nameH;
             GUI.color = kDim;
             GUI.Label(new Rect(x, y, w - headReserve, 20f), itType, sWLine);
             y += 24f;

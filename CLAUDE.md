@@ -24,7 +24,7 @@ Bêta web : https://nicolasbernardini15-dot.github.io/brumeval-web/ (jouée sur 
   - `Feel.cs` : toutes les valeurs du ressenti des combats (arrêt sur image, secousses, recul, flash, chiffres, poses, morts). Régler ici, pas dans `Actor`.
   - `Marchands.cs` (suite de `Game`) : boutiques, vitrines magiques, rachat, amélioration, récupération, identification, ré-enchantement, sacs fermés. `HudShop.cs` (suite de `Hud`) : la fenêtre des marchands.
   - `Rig.cs` / `RigProfils.cs` : squelettes d'animation (maillage déformé par des os, par profil de silhouette), option « Animations détaillées ». `specs/squelettes.md`.
-  - `DebugCheats.cs` : raccourcis de test, éditeur seulement (F5 XP, F6 Marais, F7 Chapelle, F8 Puits, F9 Lisière).
+  - `DebugCheats.cs` : raccourcis de test, éditeur seulement (F5 XP, F6 Marais, F7 Chapelle, F8 Puits, F9 Lisière, F10 un légendaire, F11 recueil complet).
 - Fenêtre de menu : 5 onglets (Sac, Compétences, Quêtes, Encyclopédie, Réglages). En jeu, 4 icônes rondes en haut à droite (Sac, Compétences, Quêtes, Réglages) ; l'Encyclopédie n'a pas d'icône : l'icône Sac la rouvre quand c'est le dernier onglet consulté. L'écran Sac réunit l'inventaire et l'équipement (le héros et ses 6 emplacements à gauche, la grille à droite, une bulle à côté de l'objet touché).
 - Touches : I ou C = Sac, K = Compétences, L = Encyclopédie, Échap = Réglages, T = portail, Tab = changer de héros, Espace = attaque, Maj = mobilité, 1 2 3 = compétences, R = potion, E = parler.
 - Sauvegarde : `SaveData.fileVer` vaut 6 depuis la bêta 0.13 (une sauvegarde plus ancienne est convertie une fois au chargement).
