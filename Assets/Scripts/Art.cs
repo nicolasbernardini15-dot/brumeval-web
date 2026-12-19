@@ -146,6 +146,31 @@ namespace Brumeval
             return s;
         }
 
+        /// Planche d'effets 2x2 (fx_coups : croissant fin, grand croissant, éclat en étoile, onde ronde), dans
+        /// l'ordre haut-gauche, haut-droite, bas-gauche, bas-droite. Chaque case fait 1 unité de haut, pivot au
+        /// centre : on la met à l'échelle au moment de l'utiliser. Null si l'image n'existe pas.
+        public static Sprite[] Quad(string id)
+        {
+            string key = id + "@quad";
+            Sprite[] q;
+            if (sheets.TryGetValue(key, out q)) return q;
+            var t = Tex(id);
+            if (t != null)
+            {
+                float w = t.width * 0.5f, h = t.height * 0.5f;
+                var piv = new Vector2(0.5f, 0.5f);
+                q = new[]
+                {
+                    Sprite.Create(t, new Rect(0, h, w, h), piv, h),
+                    Sprite.Create(t, new Rect(w, h, w, h), piv, h),
+                    Sprite.Create(t, new Rect(0, 0, w, h), piv, h),
+                    Sprite.Create(t, new Rect(w, 0, w, h), piv, h)
+                };
+            }
+            sheets[key] = q;
+            return q;
+        }
+
         /// Image unique (PNJ, monstre) ramenée à « units » unités de haut. Null si absente.
         public static Sprite Single(string id, float units)
         {
@@ -376,6 +401,21 @@ namespace Brumeval
                     float d = Mathf.Sqrt((x - 64f) * (x - 64f) + (y - 64f) * (y - 64f)) / 64f;
                     float a = Mathf.Clamp01(1f - d);
                     return new Color(1f, 1f, 1f, a * a);
+                });
+            }
+        }
+
+        /// Voile blanc transparent au centre et plein sur les bords (bords de l'écran rougis quand le héros
+        /// prend un gros coup). On le teinte et on l'étire sur tout l'écran.
+        public static Texture2D UiVignette
+        {
+            get
+            {
+                return UiTex("ui_vignette", 64, (x, y) =>
+                {
+                    float dx = (x - 32f) / 32f, dy = (y - 32f) / 32f;
+                    float d = Mathf.Sqrt(dx * dx + dy * dy);
+                    return new Color(1f, 1f, 1f, Mathf.Clamp01((d - 0.6f) / 0.6f));
                 });
             }
         }

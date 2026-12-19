@@ -1,16 +1,82 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Brumeval
 {
-    /// Petits effets : textes flottants, ondes de choc, annonces d'attaque au sol, pièces, projectiles, pièges.
+    /// Petits effets : textes flottants, chiffres de dégâts, ondes de choc, traces de lame, particules,
+    /// annonces d'attaque au sol, pièces, projectiles, pièges.
+    /// Bêta 0.10 : les effets courts (ondes, traits, poussières, particules, éclats) et les chiffres de dégâts
+    /// passent par une réserve d'objets réutilisés : rien n'est créé ni détruit à chaque coup (version web sur
+    /// iPhone). Les particules ont un plafond (Feel.FxBudget) ; les traces, éclats, chiffres et annonces
+    /// passent toujours.
     public static class Fx
     {
         public const int GroundOrder = 5;   // au-dessus de la carte peinte, sous les personnages
+        const int TelegraphOrder = 7;       // les annonces au sol passent devant les particules de sol
+        const int AirOrder = 5500;          // au-dessus des personnages
         // Couleurs des annonces des sorts du groupe (les annonces rouges sont celles des monstres).
         static readonly Color AllyEdge = new Color(1f, 0.85f, 0.4f, 0.9f);
         static readonly Color AllyFill = new Color(1f, 0.8f, 0.35f, 0.4f);
-        const int SlashSegs = 11;           // petits traits du croissant d'un coup de mêlée
+        const int SlashSegs = 11;           // petits traits du croissant d'un coup de mêlée (sans la planche d'effets)
         const float SlashLife = 0.22f;
+        const string SheetId = "fx_coups";  // planche d'effets peinte : croissant, grand croissant, étoile, onde
+
+        static readonly Stack<FxBit> pool = new Stack<FxBit>();
+        static readonly Stack<DmgNumber> numPool = new Stack<DmgNumber>();
+        static readonly List<DmgNumber> numLive = new List<DmgNumber>();
+        static readonly string[] ints = new string[1000];
+        static int particles;               // particules comptées dans le budget, en ce moment à l'écran
+
+        // ------------------------------------------------------------------ réserve d'objets
+
+        /// Sort un objet d'effet de la réserve (ou en fabrique un), prêt à être réglé puis lancé par Play.
+        static FxBit Bit(Sprite sprite, Vector2 pos, Color c, int order)
+        {
+            FxBit b = null;
+            // Un objet détruit entre-temps (cas rare) est simplement ignoré.
+            while (pool.Count > 0 && b == null) b = pool.Pop();
+            if (b == null)
+            {
+                var go = new GameObject("fx");
+                b = go.AddComponent<FxBit>();
+                b.sr = go.AddComponent<SpriteRenderer>();
+            }
+            else b.gameObject.SetActive(true);
+            var tr = b.transform;
+            tr.position = new Vector3(pos.x, pos.y, 0f);
+            tr.rotation = Quaternion.identity;
+            tr.localScale = Vector3.one;
+            b.sr.sprite = sprite;
+            b.sr.color = c;
+            b.sr.sortingOrder = order;
+            b.sr.flipX = false;
+            b.sr.flipY = false;
+            b.counted = false;
+            return b;
+        }
+
+        /// Rend un objet d'effet à la réserve (appelé par FxBit à la fin de sa vie).
+        public static void Release(FxBit b)
+        {
+            if (b == null) return;
+            if (b.counted)
+            {
+                b.counted = false;
+                particles = Mathf.Max(0, particles - 1);
+            }
+            b.gameObject.SetActive(false);
+            pool.Push(b);
+        }
+
+        /// Vrai s'il reste de la place pour une particule de plus (budget d'effets, réduit par l'option Effets).
+        static bool Room()
+        {
+            return particles < (Settings.fxLow ? Feel.FxBudgetLow : Feel.FxBudget);
+        }
+
+        static Sprite Halo { get { return Art.Get("fx_halo", Shape.Glow, Color.white); } }
+
+        // ------------------------------------------------------------------ textes et chiffres
 
         public static void Text(Vector2 pos, string s, Color c, float size = 0.36f)
         {
@@ -18,16 +84,82 @@ namespace Brumeval
             tm.gameObject.AddComponent<Floater>();
         }
 
+        /// Nombre entier en texte, sans rien fabriquer pour les valeurs courantes.
+        static string IntText(int n)
+        {
+            if (n < 0 || n >= ints.Length) return n.ToString();
+            if (ints[n] == null) ints[n] = n.ToString();
+            return ints[n];
+        }
+
+        /// Chiffre de dégâts sur « tgt ». « style » : Feel.NumLead, NumHeavy, NumCrit, NumAlly ou NumHurt (dégâts
+        /// reçus par un héros). « away » : direction opposée à celui qui frappe (le chiffre part un peu de ce
+        /// côté). Plusieurs coups sur la même cible en moins de 0,25 s ne font qu'un chiffre, qui grossit.
+        public static void Number(Actor tgt, float dmg, int style, Vector2 away)
+        {
+            if (tgt == null) return;
+            var cur = tgt.dmgNum;
+            if (cur != null && cur.isActiveAndEnabled && ReferenceEquals(cur.owner, tgt) && style != Feel.NumHurt
+                && cur.style != Feel.NumHurt && Time.time - cur.lastAdd < Feel.NumMerge)
+            {
+                cur.Add(dmg, style);
+                return;
+            }
+            // Plafond : on retire d'abord le plus ancien chiffre d'un compagnon, sinon le plus ancien tout court.
+            if (numLive.Count >= Feel.MaxNumbers)
+            {
+                int drop = 0;
+                for (int i = 0; i < numLive.Count; i++)
+                    if (numLive[i].style == Feel.NumAlly) { drop = i; break; }
+                Release(numLive[drop]);
+            }
+            DmgNumber n = null;
+            while (numPool.Count > 0 && n == null) n = numPool.Pop();
+            if (n == null)
+            {
+                var tm = Art.WorldText(null, "", Color.white, 0.4f, Vector3.zero);
+                n = tm.gameObject.AddComponent<DmgNumber>();
+                n.main = tm;
+                // Ombre sombre décalée : c'est elle qui rend les chiffres lisibles sur la carte peinte.
+                n.shade = Art.WorldText(tm.transform, "", Color.black, 0.4f, new Vector3(Feel.NumShadow, -Feel.NumShadow, 0f));
+                var mr = n.shade.GetComponent<MeshRenderer>();
+                if (mr != null) mr.sortingOrder = 5999;
+            }
+            else n.gameObject.SetActive(true);
+            numLive.Add(n);
+            tgt.dmgNum = n;
+            n.Show(tgt, dmg, style, away);
+        }
+
+        /// Rend un chiffre à la réserve (fin de vie, ou plafond atteint).
+        public static void Release(DmgNumber n)
+        {
+            if (n == null) return;
+            numLive.Remove(n);
+            if (n.owner != null && ReferenceEquals(n.owner.dmgNum, n)) n.owner.dmgNum = null;
+            n.owner = null;
+            n.gameObject.SetActive(false);
+            numPool.Push(n);
+        }
+
+        /// Texte d'un total de dégâts (appelé par DmgNumber).
+        public static string DamageText(float total) { return IntText(Mathf.Max(1, Mathf.RoundToInt(total))); }
+
+        // ------------------------------------------------------------------ ondes, traits, éclats
+
         public static void Ring(Vector2 pos, float radius, Color c, float life)
         {
-            var go = new GameObject("onde");
-            go.transform.position = pos;
-            go.transform.localScale = new Vector3(radius * 2f, radius * 2f, 1f);
-            var sr = go.AddComponent<SpriteRenderer>();
-            sr.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
-            sr.color = c;
-            sr.sortingOrder = GroundOrder;
-            go.AddComponent<Fader>().life = life;
+            var b = Bit(Halo, pos, c, GroundOrder);
+            b.transform.localScale = new Vector3(radius * 2f, radius * 2f, 1f);
+            b.Play(life, Vector2.zero, 0f, false, 1f);
+        }
+
+        /// Tache au sol aplatie qui s'efface (flaque d'un slime, lueur d'une lanterne), sous les annonces.
+        public static void Puddle(Vector2 pos, float width, float height, Color c, float life)
+        {
+            var b = Bit(Halo, pos, c, GroundOrder - 1);
+            b.transform.localScale = new Vector3(width, height, 1f);
+            b.Play(life, Vector2.zero, 0f, false, 1f);
         }
 
         /// Annonce d'une attaque de zone : contour à la taille réelle du coup, qui se remplit depuis le centre
@@ -45,14 +177,14 @@ namespace Brumeval
             var er = edge.AddComponent<SpriteRenderer>();
             er.sprite = Art.Get("fx_anneau", Shape.Ring, Color.white);
             er.color = ally ? AllyEdge : new Color(1f, 0.25f, 0.15f, 0.9f);
-            er.sortingOrder = GroundOrder + 1;
+            er.sortingOrder = TelegraphOrder + 1;
 
             var fill = new GameObject("remplissage");
             fill.transform.SetParent(go.transform, false);
             var fr = fill.AddComponent<SpriteRenderer>();
-            fr.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
+            fr.sprite = Halo;
             fr.color = ally ? AllyFill : new Color(1f, 0.2f, 0.1f, 0.6f);
-            fr.sortingOrder = GroundOrder;
+            fr.sortingOrder = TelegraphOrder;
 
             var t = go.AddComponent<Telegraph>();
             t.life = life;
@@ -73,7 +205,7 @@ namespace Brumeval
             var sr = go.AddComponent<SpriteRenderer>();
             sr.sprite = Art.White;
             sr.color = ally ? AllyFill : new Color(1f, 0.2f, 0.12f, 0.55f);
-            sr.sortingOrder = GroundOrder;
+            sr.sortingOrder = TelegraphOrder;
             var t = go.AddComponent<Telegraph>();
             t.life = life;
             t.pulse = sr;
@@ -84,34 +216,24 @@ namespace Brumeval
         {
             Vector2 d = to - from;
             if (d.sqrMagnitude < 0.0001f) return;
-            var go = new GameObject("rayon");
-            go.transform.position = (from + to) * 0.5f;
-            go.transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg);
-            go.transform.localScale = new Vector3(d.magnitude, width, 1f);
-            var sr = go.AddComponent<SpriteRenderer>();
-            sr.sprite = Art.White;
-            sr.color = c;
-            sr.sortingOrder = 5500;
-            go.AddComponent<Fader>().life = life;
+            var b = Bit(Art.White, (from + to) * 0.5f, c, AirOrder);
+            b.transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg);
+            b.transform.localScale = new Vector3(d.magnitude, width, 1f);
+            b.Play(life, Vector2.zero, 0f, false, 1f);
         }
 
         /// Image fantôme d'une lame : une barre fine, tournée de « angle » degrés, qui s'efface en « life » secondes.
         public static void Ghost(Vector2 pos, float angle, float length, float width, Color c, float life, int order)
         {
-            var go = new GameObject("fantome");
-            go.transform.position = pos;
-            go.transform.rotation = Quaternion.Euler(0f, 0f, angle);
-            go.transform.localScale = new Vector3(length, width, 1f);
-            var sr = go.AddComponent<SpriteRenderer>();
-            sr.sprite = Art.White;
-            sr.color = c;
-            sr.sortingOrder = order;
-            go.AddComponent<Fader>().life = life;
+            var b = Bit(Art.White, pos, c, order);
+            b.transform.rotation = Quaternion.Euler(0f, 0f, angle);
+            b.transform.localScale = new Vector3(length, width, 1f);
+            b.Play(life, Vector2.zero, 0f, false, 1f);
         }
 
-        /// Trace d'un coup de mêlée : un croissant lumineux sur l'arc du coup, fait de petits traits tangents. Le
-        /// début de l'arc s'efface plus vite que la fin, ce qui donne l'impression d'un balayage rapide de la lame.
-        /// On la voit même quand le coup part dans le vide.
+        /// Trace d'un coup de mêlée, version de secours (sans la planche d'effets) : un croissant lumineux sur
+        /// l'arc du coup, fait de petits traits tangents. Le début de l'arc s'efface plus vite que la fin, ce qui
+        /// donne l'impression d'un balayage rapide de la lame.
         public static void Slash(Vector2 pos, Vector2 dir, float reach, float arcDeg, Color c)
         {
             float mid = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
@@ -127,33 +249,134 @@ namespace Brumeval
                 float width = 0.07f + 0.13f * bell;
                 float life = SlashLife * (0.55f + 0.9f * k);
                 // Halo de la couleur de la classe, puis cœur blanc plus fin par-dessus.
-                Ghost(pos + o * r, ang + 90f, segLen, width * 1.9f, new Color(c.r, c.g, c.b, 0.45f + 0.3f * bell), life, 5500);
-                Ghost(pos + o * r, ang + 90f, segLen, width, new Color(1f, 1f, 1f, 0.7f + 0.3f * bell), life, 5501);
+                Ghost(pos + o * r, ang + 90f, segLen, width * 1.9f, new Color(c.r, c.g, c.b, (0.45f + 0.3f * bell) * c.a), life, AirOrder);
+                Ghost(pos + o * r, ang + 90f, segLen, width, new Color(1f, 1f, 1f, (0.7f + 0.3f * bell) * c.a), life, AirOrder + 1);
             }
-            // Éclat au bout de la lame.
-            float endRad = (mid + arcDeg * 0.5f) * Mathf.Deg2Rad;
-            Vector2 tip = pos + new Vector2(Mathf.Cos(endRad), Mathf.Sin(endRad)) * r;
-            var go = new GameObject("eclat");
-            go.transform.position = tip;
-            go.transform.localScale = Vector3.one * 0.55f;
-            var sr = go.AddComponent<SpriteRenderer>();
-            sr.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
-            sr.color = new Color(1f, 1f, 1f, 0.8f);
-            sr.sortingOrder = 5502;
-            go.AddComponent<Fader>().life = SlashLife;
         }
 
-        /// Grain de poussière projeté : il file dans la direction « vel » en s'effaçant.
+        /// Trace d'un coup de mêlée : le croissant peint de la planche d'effets (fin pour les coups 1 et 2, grand
+        /// et épais pour le coup 3), teinté, posé sur l'arc du coup, plus une lame lumineuse qui balaie l'arc en
+        /// laissant quelques images fantômes. « reverse » : balayage dans l'autre sens (coup 2). « order » :
+        /// ordre de dessin (derrière le héros pour un coup vers le haut). « alpha » et « scale » : atténuation
+        /// pour un compagnon. Sans la planche : la trace faite de petits traits.
+        public static void SlashArc(Vector2 pos, Vector2 dir, float reach, float arcDeg, Color c, bool heavy, bool reverse, int order, float alpha, float scale)
+        {
+            float mid = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
+            float r = reach * 0.78f * scale;
+            var sheet = Art.Quad(SheetId);
+            if (sheet != null)
+            {
+                // Le croissant couvre la corde de l'arc ; au-delà de 180°, il ne s'élargit plus.
+                float chord = 2f * r * Mathf.Sin(Mathf.Min(arcDeg, 180f) * 0.5f * Mathf.Deg2Rad);
+                var b = Bit(sheet[heavy ? 1 : 0], pos + dir * (r * 0.72f), new Color(c.r, c.g, c.b, alpha), order);
+                b.transform.rotation = Quaternion.Euler(0f, 0f, mid + Feel.SlashArtAngle);
+                float size = Mathf.Max(0.6f, chord * Feel.SlashFill);
+                b.transform.localScale = new Vector3(size, size, 1f);
+                b.sr.flipY = reverse;
+                b.Play(Feel.SlashLife * (heavy ? 1.3f : 1f), Vector2.zero, 0f, false, 1.12f);
+            }
+            else Slash(pos, dir, reach * scale, arcDeg, new Color(c.r, c.g, c.b, alpha));
+
+            // Lame lumineuse : quelques barres du centre du héros jusqu'à la portée, réparties sur l'arc ; celles
+            // de la fin du balayage durent plus longtemps, ce qui donne le sens du coup.
+            float sweep = heavy ? Feel.BladeSweepHeavy : Feel.BladeSweep;
+            float len = reach * scale;
+            for (int i = 0; i < Feel.BladeGhosts; i++)
+            {
+                float k = i / (float)(Feel.BladeGhosts - 1);
+                float ang = mid + (reverse ? 0.5f - k : k - 0.5f) * arcDeg;
+                float rad = ang * Mathf.Deg2Rad;
+                Vector2 o = new Vector2(Mathf.Cos(rad), Mathf.Sin(rad));
+                Ghost(pos + o * (len * 0.5f), ang, len, Feel.BladeWidth * (heavy ? 1.5f : 1f),
+                    new Color(1f, 0.97f, 0.85f, (0.25f + 0.5f * k) * alpha), sweep + 0.08f * k, order);
+            }
+        }
+
+        /// Éclat au point de contact d'un coup qui porte : l'étoile de la planche d'effets, ou un halo.
+        public static void Spark(Vector2 at, float size, Color c, float life)
+        {
+            var sheet = Art.Quad(SheetId);
+            var b = Bit(sheet != null ? sheet[2] : Halo, at, c, AirOrder + 2);
+            b.transform.rotation = Quaternion.Euler(0f, 0f, Random.Range(0f, 360f));
+            b.transform.localScale = new Vector3(size, size, 1f);
+            b.Play(life, Vector2.zero, 0f, false, 1.3f);
+        }
+
+        /// Onde de choc ronde (coup 3, mort par éclatement) : l'onde de la planche d'effets, ou un halo.
+        public static void Wave(Vector2 at, float size, Color c, float life)
+        {
+            var sheet = Art.Quad(SheetId);
+            var b = Bit(sheet != null ? sheet[3] : Halo, at, c, GroundOrder + 1);
+            b.transform.localScale = new Vector3(size * 0.5f, size * 0.5f, 1f);
+            b.Play(life, Vector2.zero, 0f, false, 2f);
+        }
+
+        /// Grain de poussière projeté : il file dans la direction « vel » en ralentissant et s'efface.
         public static void Dust(Vector2 pos, Vector2 vel, Color c)
         {
-            var go = new GameObject("poussiere");
-            go.transform.position = pos;
-            go.transform.localScale = Vector3.one * 0.22f;
-            var sr = go.AddComponent<SpriteRenderer>();
-            sr.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
-            sr.color = c;
-            sr.sortingOrder = GroundOrder + 1;
-            go.AddComponent<Drift>().vel = vel;
+            if (!Room()) return;
+            var b = Bit(Halo, pos, c, GroundOrder + 1);
+            b.transform.localScale = Vector3.one * 0.22f;
+            b.counted = true;
+            particles++;
+            b.Play(0.3f, vel, 0f, true, 1f);
+        }
+
+        /// Une particule : petit point de couleur lancé à la vitesse « vel », soumis à la gravité « gravity ».
+        public static void Particle(Vector2 pos, Vector2 vel, Color c, float size, float life, float gravity)
+        {
+            if (!Room()) return;
+            var b = Bit(Halo, pos, c, AirOrder - 1);
+            b.transform.localScale = Vector3.one * size;
+            b.counted = true;
+            particles++;
+            b.Play(life, vel, gravity, false, 1f);
+        }
+
+        /// Particules de matière au contact d'un coup (rien de gore : de petites gouttes sombres, des éclats,
+        /// des gouttelettes, des spores). « dir » : sens du coup. Avec l'option Effets réduits : moitié moins.
+        public static void Matter(int mat, Vector2 at, Vector2 dir, int count)
+        {
+            if (count <= 0) return;
+            if (Settings.fxLow) count = (count + 1) / 2;
+            mat = Mathf.Clamp(mat, 0, Feel.MatCount - 1);
+            Color c = Feel.MatColor[mat];
+            for (int i = 0; i < count; i++)
+            {
+                Vector2 jitter = Random.insideUnitCircle;
+                switch (mat)
+                {
+                    case Feel.MatGelee:
+                        // Gouttelettes : elles jaillissent vers le haut et retombent.
+                        Particle(at, new Vector2(jitter.x * 1.4f + dir.x, Random.Range(2.4f, 4f)), c, 0.16f, 0.4f, 12f);
+                        break;
+                    case Feel.MatChampignon:
+                    case Feel.MatBrume:
+                        // Spores, volutes : elles montent lentement en flottant.
+                        Particle(at + jitter * 0.2f, new Vector2(jitter.x * 0.5f, Random.Range(0.5f, 1.1f)), i % 2 == 0 ? c : Color.white, 0.14f, 0.6f, 0f);
+                        break;
+                    case Feel.MatChair:
+                        // Petites gouttes sombres et touffes de poils, projetées dans le sens du coup.
+                        Particle(at, dir * Random.Range(1.6f, 3f) + jitter * 1.1f + Vector2.up * 1.2f, i % 2 == 0 ? c : Feel.FurColor, 0.12f, 0.3f, 9f);
+                        break;
+                    default:
+                        // Éclats (os, tourbe) : projetés, ils retombent.
+                        Particle(at, dir * Random.Range(1.8f, 3.2f) + jitter * 1.2f + Vector2.up * 1.5f, c, 0.13f, 0.3f, 10f);
+                        break;
+                }
+            }
+        }
+
+        /// Éclats projetés en étoile (mort par éclatement, tombe d'un monstre projeté).
+        public static void Burst(Vector2 at, Color c, int count, float speed, float size, float life, float gravity)
+        {
+            if (Settings.fxLow) count = (count + 1) / 2;
+            for (int i = 0; i < count; i++)
+            {
+                float ang = (i + Random.value) * (2f * Mathf.PI / Mathf.Max(1, count));
+                Vector2 o = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang));
+                Particle(at + o * 0.1f, o * speed * Random.Range(0.7f, 1.2f), c, size, life, gravity);
+            }
         }
 
         /// Vrai si « p » est sur la bande qui part de « from » dans la direction « dir » (normalisée), longue de
@@ -182,6 +405,130 @@ namespace Brumeval
         }
     }
 
+    /// Objet d'effet réutilisé : une image qui s'efface en « life » secondes, en se déplaçant (vitesse,
+    /// gravité, ralentissement) et en changeant de taille. À la fin, il retourne dans la réserve de Fx.
+    public class FxBit : MonoBehaviour
+    {
+        public SpriteRenderer sr;
+        public bool counted;            // particule comptée dans le budget d'effets
+        float life = 0.3f, t, a0, gravity, growTo = 1f;
+        bool slowing;                   // la vitesse s'éteint avec la vie (poussière)
+        Vector2 vel;
+        Vector3 scale0;
+
+        /// Lance l'effet. À appeler après avoir réglé la position, l'échelle et la couleur de départ.
+        public void Play(float lifeTime, Vector2 velocity, float grav, bool slowDown, float growEnd)
+        {
+            life = Mathf.Max(0.01f, lifeTime);
+            t = 0f;
+            vel = velocity;
+            gravity = grav;
+            slowing = slowDown;
+            growTo = growEnd;
+            a0 = sr.color.a;
+            scale0 = transform.localScale;
+        }
+
+        void Update()
+        {
+            float dt = Time.deltaTime;
+            t += dt;
+            float k = Mathf.Clamp01(t / life);
+            if (gravity != 0f) vel.y -= gravity * dt;
+            if (vel.x != 0f || vel.y != 0f)
+                transform.position += new Vector3(vel.x, vel.y, 0f) * (slowing ? dt * (1f - k) : dt);
+            if (growTo != 1f) transform.localScale = scale0 * Mathf.Lerp(1f, growTo, k);
+            var c = sr.color;
+            c.a = a0 * (1f - k);
+            sr.color = c;
+            if (t >= life) Fx.Release(this);
+        }
+    }
+
+    /// Chiffre de dégâts réutilisé : il apparaît en grossissant, monte en ralentissant (ou descend, pour les
+    /// dégâts reçus par un héros), part un peu du côté opposé à celui qui frappe, et s'efface. Plusieurs coups
+    /// rapprochés sur la même cible s'additionnent dans le même chiffre.
+    public class DmgNumber : MonoBehaviour
+    {
+        public TextMesh main, shade;
+        public Actor owner;             // celui sur qui le chiffre est posé (pour le cumul)
+        public int style;
+        public float lastAdd;
+        float t, life, total, bump, side;
+        Vector3 origin;
+        Color color;
+
+        public void Show(Actor tgt, float dmg, int numStyle, Vector2 away)
+        {
+            owner = tgt;
+            style = Mathf.Clamp(numStyle, 0, Feel.NumSize.Length - 1);
+            total = dmg;
+            bump = 1f;
+            t = 0f;
+            lastAdd = Time.time;
+            side = away.x > 0.1f ? 1f : (away.x < -0.1f ? -1f : Random.Range(-1f, 1f));
+            Vector2 p = tgt.Pos;
+            origin = new Vector3(p.x + Random.Range(-0.12f, 0.12f), p.y + 0.6f, 0f);
+            Dress();
+            Place();
+        }
+
+        /// Un autre coup sur la même cible, juste après : le chiffre s'additionne et grossit de 10 %.
+        public void Add(float dmg, int numStyle)
+        {
+            total += dmg;
+            lastAdd = Time.time;
+            bump = Mathf.Min(Feel.NumMergeMax, bump + Feel.NumMergeGrow);
+            // Un critique dans le lot passe tout le chiffre en or ; un coup appuyé l'emporte sur un coup ordinaire.
+            if (numStyle == Feel.NumCrit || (numStyle == Feel.NumHeavy && style == Feel.NumLead)) style = numStyle;
+            t = Mathf.Min(t, Feel.NumPopTime);
+            Dress();
+        }
+
+        void Dress()
+        {
+            color = Feel.NumColor[style];
+            life = Feel.NumLife + (style == Feel.NumCrit ? Feel.NumCritHold : 0f);
+            string s = Fx.DamageText(total);
+            float size = Feel.NumSize[style] * bump * 10f / 64f;
+            main.text = s;
+            main.characterSize = size;
+            shade.text = s;
+            shade.characterSize = size;
+        }
+
+        void Place()
+        {
+            float k = Mathf.Clamp01(t / life);
+            float ease = 1f - (1f - k) * (1f - k);          // départ rapide, arrivée douce
+            float pop = 1f;
+            if (style == Feel.NumCrit) pop = Mathf.Lerp(Feel.NumCritPop, 1f, Mathf.Clamp01(t / Feel.NumCritPopTime));
+            else if (style != Feel.NumAlly && style != Feel.NumHurt) pop = Mathf.Lerp(Feel.NumPop, 1f, Mathf.Clamp01(t / Feel.NumPopTime));
+            Vector3 p = origin;
+            if (style == Feel.NumHurt) p.y -= Feel.NumDown * ease;
+            else
+            {
+                p.y += Feel.NumRise * ease;
+                p.x += side * Feel.NumSide * ease;
+            }
+            // Critique : petit tremblement au tout début.
+            if (style == Feel.NumCrit && t < Feel.NumCritPopTime)
+                p += new Vector3(Random.Range(-Feel.NumShake, Feel.NumShake), Random.Range(-Feel.NumShake, Feel.NumShake), 0f);
+            transform.position = p;
+            transform.localScale = new Vector3(pop, pop, 1f);
+            float a = color.a * Mathf.Clamp01((1f - k) / 0.3f);
+            main.color = new Color(color.r, color.g, color.b, a);
+            shade.color = new Color(0f, 0f, 0f, a * Feel.NumShadowAlpha);
+        }
+
+        void Update()
+        {
+            t += Time.deltaTime;
+            if (t >= life) { Fx.Release(this); return; }
+            Place();
+        }
+    }
+
     public class Floater : MonoBehaviour
     {
         float t;
@@ -197,24 +544,6 @@ namespace Brumeval
             c.a = Mathf.Clamp01(1.6f - t * 2f);
             tm.color = c;
             if (t > 0.8f) Destroy(gameObject);
-        }
-    }
-
-    public class Fader : MonoBehaviour
-    {
-        public float life = 0.3f;
-        float t, a0 = -1f;
-        SpriteRenderer sr;
-
-        void Update()
-        {
-            if (sr == null) sr = GetComponent<SpriteRenderer>();
-            if (a0 < 0f) a0 = sr.color.a;
-            t += Time.deltaTime;
-            var c = sr.color;
-            c.a = a0 * Mathf.Clamp01(1f - t / life);
-            sr.color = c;
-            if (t >= life) Destroy(gameObject);
         }
     }
 
@@ -242,28 +571,6 @@ namespace Brumeval
                 pulse.color = c;
             }
             if (t >= life) Destroy(gameObject);
-        }
-    }
-
-    /// Grain de poussière : avance tout droit en ralentissant et s'efface.
-    public class Drift : MonoBehaviour
-    {
-        public Vector2 vel;
-        const float Life = 0.3f;
-        float t, a0 = -1f;
-        SpriteRenderer sr;
-
-        void Update()
-        {
-            if (sr == null) sr = GetComponent<SpriteRenderer>();
-            if (a0 < 0f) a0 = sr.color.a;
-            t += Time.deltaTime;
-            float k = Mathf.Clamp01(1f - t / Life);
-            transform.position += new Vector3(vel.x, vel.y, 0f) * (Time.deltaTime * k);
-            var c = sr.color;
-            c.a = a0 * k;
-            sr.color = c;
-            if (t >= Life) Destroy(gameObject);
         }
     }
 
@@ -361,7 +668,7 @@ namespace Brumeval
             if (to.magnitude <= step + 0.2f)
             {
                 Vector2 hit = tgt.Pos;
-                float dealt = g.Damage(src, tgt, mult, hitSfx);
+                float dealt = g.Damage(src, tgt, mult, hitSfx, false, Feel.KindShot);
                 int hits = dealt > 0f ? 1 : 0;
                 if (slow > 0f) tgt.Slow(slow);
                 if (explode > 0f || pierce > 0)
@@ -565,8 +872,10 @@ namespace Brumeval
             {
                 var f = foes[i];
                 if (f == null || f.dead || (f.Pos - pos).magnitude > radius) continue;
-                if (g.Damage(src, f, power) > 0f) hits++;
+                if (g.Damage(src, f, power, Database.SfxHit, false, Feel.KindUlt) > 0f) hits++;
             }
+            // Son de l'impact (« comp_chute_etoile_impact ») ; repli : le son marqué des critiques.
+            if (skill >= 0 && src.cls != null && skill < src.cls.skills.Length) g.CombatSfx(src.cls.skills[skill].sfx + "_impact", Database.SfxCrit, src);
             Fx.Ring(pos, radius, new Color(1f, 0.85f, 0.5f, 0.7f), 0.45f);
             Fx.Ring(pos, radius * 0.5f, new Color(1f, 1f, 1f, 0.8f), 0.2f);
             g.Shake(0.22f);

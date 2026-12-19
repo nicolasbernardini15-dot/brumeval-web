@@ -323,7 +323,7 @@ namespace Brumeval
         GUIStyle sSkName, sSkInfo, sSkTag, sSkLv;
         GUIStyle sWTitleC, sWName, sWRow, sWLine, sWNum, sWText, sWSmall, sWSmallC, sWBtn, sWTab, sQty, sCellName;
         GUIStyle bxPanel, bxDark, bxGold, bxParch;
-        Texture2D texDisc, texRing, texGlow, texDiamond, texTitle, texEnd;
+        Texture2D texDisc, texRing, texGlow, texDiamond, texTitle, texEnd, texVignette;
         readonly Texture2D[] texArrows = new Texture2D[Art.ArrowSteps];
         bool stylesReady;
 
@@ -418,6 +418,7 @@ namespace Brumeval
         {
             if (Time.frameCount == menuClosedFrame) return;      // la touche qui vient de fermer le menu ne le rouvre pas
             SetMode(Mode.Menu);
+            g.Sfx(Feel.SfxUiOpen, "ui");
             if (tab >= 0) menuTab = tab;
             menuTab = Mathf.Clamp(menuTab, 0, Tabs.Length - 1);
             menuHero = Mathf.Clamp(g.leaderIdx, 0, Mathf.Max(0, g.party.Count - 1));
@@ -433,6 +434,7 @@ namespace Brumeval
         public void OpenShop()
         {
             SetMode(Mode.Shop);
+            g.Sfx(Feel.SfxUiOpen, "ui");
             sellArmed = false;
             ResetList();
             joyId = NoPointer;
@@ -443,6 +445,7 @@ namespace Brumeval
         {
             if (Time.frameCount == menuClosedFrame) return;     // la touche qui vient de fermer la fenêtre ne la rouvre pas
             SetMode(Mode.Stash);
+            g.Sfx(Feel.SfxUiOpen, "ui");
             stashNote = "";
             stashHover = null;
             ResetList();
@@ -530,6 +533,7 @@ namespace Brumeval
         void CloseOverlay()
         {
             SetMode(Mode.Play);
+            g.Sfx(Feel.SfxUiClose, null);
             menuClosedFrame = Time.frameCount;
             nextQuestRefresh = 0f;
         }
@@ -691,6 +695,7 @@ namespace Brumeval
         void SwitchTab(int tab)
         {
             menuTab = Mathf.Clamp(tab, 0, Tabs.Length - 1);
+            g.Sfx(Feel.SfxUiTab, null);
             dropArmed = false;
             ResetList();
         }
@@ -840,8 +845,8 @@ namespace Brumeval
                 {
                     int hero = PortraitAt(q);
                     if (hero >= 0) { g.Sfx("ui"); TakeControl(hero); continue; }
-                    if (Grow(rMenu, 6f).Contains(q)) { g.Sfx("ui"); OpenMenu(); return; }
-                    if (questLine.Length > 0 && rQuest.Contains(q)) { g.Sfx("ui"); OpenMenu(TabQuests); return; }
+                    if (Grow(rMenu, 6f).Contains(q)) { OpenMenu(); return; }
+                    if (questLine.Length > 0 && rQuest.Contains(q)) { OpenMenu(TabQuests); return; }
                     bool used = false;
                     for (int i = 0; i < 3; i++)
                     {
@@ -867,7 +872,7 @@ namespace Brumeval
                     // Toucher le coffre : on l'ouvre si le héros est à côté.
                     if (!InDisc(rAttack, q) && ChestAt(q))
                     {
-                        if (g.ChestNear()) { g.Sfx("ui"); OpenStash(); joyId = NoPointer; return; }
+                        if (g.ChestNear()) { OpenStash(); joyId = NoPointer; return; }
                         Toast("Approche-toi du coffre");
                         continue;
                     }
@@ -1715,6 +1720,7 @@ namespace Brumeval
 
             DrawPortalCast(L);
             DrawRevive();
+            DrawImpactVeils();
 
             // Manette
             if (joyId != NoPointer)
@@ -1796,6 +1802,21 @@ namespace Brumeval
             var br = new Rect(c.x - 70f, c.y - 7f, 140f, 14f);
             Bar(br, g.PortalCast01, PortalColor);
             Shadow(new Rect(br.x - 40f, br.y - 26f, br.width + 80f, 24f), "Portail…", sBarNum);
+        }
+
+        /// Bords de l'écran rougis un instant quand le héros contrôlé prend un gros coup, et écran blanchi un
+        /// instant à la mort d'un boss. Avec l'option Effets réduits : moitié moins forts.
+        void DrawImpactVeils()
+        {
+            float soft = Settings.fxLow ? 0.5f : 1f;
+            float hurt = 1f - (Time.unscaledTime - g.hurtAt) / Feel.HurtEdgeTime;
+            if (hurt > 0f)
+            {
+                if (texVignette == null) texVignette = Art.UiVignette;
+                Tint(texVignette, full, new Color(0.85f, 0.05f, 0.05f, Feel.HurtEdgeAlpha * hurt * soft));
+            }
+            float white = 1f - (Time.unscaledTime - g.whiteAt) / Feel.WhiteFlashTime;
+            if (white > 0f) Panel(full, new Color(1f, 1f, 1f, Feel.WhiteFlashAlpha * white * soft));
         }
 
         /// Héros K.O. : jauge circulaire autour de sa pierre tombale (des points qui s'allument un à un pendant
@@ -3217,7 +3238,9 @@ namespace Brumeval
             switch (sk.kind)
             {
                 case SkillKind.Basic:
-                    num = "Dégâts : " + power.ToString("0.00") + " x ATQ (environ " + Mathf.RoundToInt(h.atk * power) + "). +" + Mathf.RoundToInt(sk.pmHit) + " PM par coup qui touche.";
+                    num = h.cls.ranged
+                        ? "Dégâts : " + (power * h.cls.combo[0].power).ToString("0.00") + " x ATQ par tir (environ " + Mathf.RoundToInt(h.atk * power * h.cls.combo[0].power) + "). +" + (sk.pmHit * h.cls.combo[0].power).ToString("0.0") + " PM par tir qui touche."
+                        : "Coups 1 et 2 : " + (power * h.cls.combo[0].power).ToString("0.00") + " x ATQ. Coup 3 : " + (power * h.cls.combo[h.cls.combo.Length - 1].power).ToString("0.00") + " x ATQ (environ " + Mathf.RoundToInt(h.atk * power * h.cls.combo[h.cls.combo.Length - 1].power) + "), il repousse. PM rendus : " + Mathf.RoundToInt(sk.pmHit) + " x la puissance du coup.";
                     break;
                 case SkillKind.Whirl:
                     int hits = sk.hits + (lv >= Database.SkillStep1 ? Database.TourbillonExtraHits : 0);
@@ -3428,10 +3451,11 @@ namespace Brumeval
             DrawOptions(new Rect(vw * 0.5f - w * 0.5f, 110, w, VH - 130), false);
         }
 
-        /// Réglages : volumes, manette, secousses. En jeu s'y ajoutent la sauvegarde et le retour à l'écran titre.
+        /// Réglages : volumes, manette, et le confort des combats (secousses, arrêt sur image, effets, chiffres de
+        /// dégâts : tout se coupe ou s'atténue). En jeu s'y ajoutent la sauvegarde et le retour à l'écran titre.
         void DrawOptions(Rect a, bool inGame)
         {
-            const float rowH = 66f, gap = 12f;
+            const float rowH = 52f, gap = 8f;
             float y = a.y;
             float m = VolumeRow(new Rect(a.x, y, a.width, rowH), "Musique", Settings.music, tVolMusic);
             y += rowH + gap;
@@ -3442,32 +3466,53 @@ namespace Brumeval
             Settings.sfx = e;
 
             float half = (a.width - gap) * 0.5f;
-            if (Btn(new Rect(a.x, y, half, rowH), Settings.joyFixed ? "Manette : fixe" : "Manette : flottante"))
+            float x2 = a.x + half + gap;
+            if (Btn(new Rect(a.x, y, half, rowH), Settings.joyFixed ? "Manette : fixe" : "Manette : flottante", sTab))
             {
                 Settings.joyFixed = !Settings.joyFixed;
                 changed = true;
             }
-            if (Btn(new Rect(a.x + half + gap, y, half, rowH), Settings.shake ? "Secousses d'écran : oui" : "Secousses d'écran : non"))
+            if (Btn(new Rect(x2, y, half, rowH), Settings.ShakeNames[Mathf.Clamp(Settings.shakeMode, 0, 2)], sTab))
             {
-                Settings.shake = !Settings.shake;
+                // Non, douces (amplitudes divisées par deux), normales.
+                Settings.shakeMode = (Settings.shakeMode + 1) % 3;
                 changed = true;
             }
             y += rowH + gap;
-            GUI.Label(new Rect(a.x, y, a.width, 30), Settings.joyFixed
-                ? "Manette fixe : elle reste en bas à gauche."
-                : "Manette flottante : elle apparaît là où tu poses le pouce, dans la moitié gauche de l'écran.", sSmall);
-            y += 40f;
+            if (Btn(new Rect(a.x, y, half, rowH), Settings.hitStop ? "Arrêt sur image : oui" : "Arrêt sur image : non", sTab))
+            {
+                Settings.hitStop = !Settings.hitStop;
+                changed = true;
+            }
+            if (Btn(new Rect(x2, y, half, rowH), Settings.fxLow ? "Effets : réduits" : "Effets : complets", sTab))
+            {
+                Settings.fxLow = !Settings.fxLow;
+                changed = true;
+            }
+            y += rowH + gap;
+            if (Btn(new Rect(a.x, y, half, rowH), Settings.NumberNames[Mathf.Clamp(Settings.numbers, 0, 2)], sTab))
+            {
+                Settings.numbers = (Settings.numbers + 1) % 3;
+                changed = true;
+            }
             if (changed) Settings.Save();
 
-            if (!inGame) return;
-            if (Btn(new Rect(a.x, y, half, rowH), "Sauvegarder"))
+            if (!inGame)
+            {
+                y += rowH + gap;
+                GUI.Label(new Rect(a.x, y, a.width, 30), Settings.joyFixed
+                    ? "Manette fixe : elle reste en bas à gauche."
+                    : "Manette flottante : elle apparaît là où tu poses le pouce, dans la moitié gauche de l'écran.", sSmall);
+                return;
+            }
+            if (Btn(new Rect(x2, y, half, rowH), "Sauvegarder", sTab))
             {
                 g.Save();
                 Toast("Partie sauvegardée");
             }
-            if (Btn(new Rect(a.x + half + gap, y, half, rowH), "Écran titre (sauvegarde)")) g.ToTitle();
             y += rowH + gap;
-            GUI.Label(new Rect(a.x, y, a.width, 60), "La partie se sauvegarde toute seule : à chaque changement de carte, toutes les minutes hors combat, et à l'auberge.   " + Database.Version + " — " + Database.ChapterLabel + " : " + Database.ChapterName, sSmall);
+            if (Btn(new Rect(a.x, y, half, rowH), "Écran titre (sauvegarde)", sTab)) g.ToTitle();
+            GUI.Label(new Rect(x2, y, half, rowH), "Sauvegarde automatique : changement de carte, chaque minute hors combat, auberge.   " + Database.Version, sSmall);
         }
 
         /// Ligne de volume : gros boutons - et + (plus sûrs au pouce qu'une glissière), jauge et pourcentage.

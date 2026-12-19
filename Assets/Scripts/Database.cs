@@ -18,6 +18,9 @@ namespace Brumeval
     // retiennent l'id des objets, jamais ce type : la liste peut changer sans rien casser.
     public enum ItemKind { Potion, Arme, Torse, Quest, Key, Tete, Mains, Pieds, Bijou, Parchemin }
     public enum QuestType { Talk, Kill, Collect }
+    /// Façon de mourir d'un monstre (bêta 0.10) : fondu simple, projeté sur le flanc, aplati, éclaboussure,
+    /// dissolution (boss), éclatement (coup énorme, élites).
+    public enum DeathStyle { Fondu, Projete, Pouf, Eclabousse, Dissolution, Eclatement }
 
     public class SkillDef
     {
@@ -61,6 +64,20 @@ namespace Brumeval
         public string icon;
     }
 
+    /// Un coup de l'attaque de base d'une classe (bêta 0.10, specs/coups-0.10.md § 3). En mêlée ils vont par
+    /// trois (deux coups vifs, puis un troisième plus lent, plus large, qui repousse) ; un tireur n'en a qu'un.
+    public class HitDef
+    {
+        public float windup;                    // préparation : pose « armé », héros immobile
+        public float recover;                   // récupération : délai avant le coup suivant
+        public float power = 1f;                // part de la puissance de l'attaque de base
+        public float arc = 100f;                // arc frontal touché, en degrés (mêlée)
+        public float reachBonus;                // portée en plus, en cases
+        public float lunge;                     // élan réel vers l'avant au contact, en cases
+        public float moveCancel = 0.12f;        // après ce délai, pousser la manette coupe la récupération
+        public bool heavy;                      // coup 3 : recul, secousse, grande trace
+    }
+
     public class ClassDef
     {
         public string id, name, role;
@@ -81,6 +98,11 @@ namespace Brumeval
         // Bruitages de l'attaque de base : « attaque_<id> » au départ du coup ou du tir,
         // « impact_<id> » quand un projectile touche. Remplis au démarrage (voir BuildClasses).
         public string sfxAttack, sfxImpact;
+        // Bêta 0.10 : les coups de l'attaque de base (3 en mêlée, 1 pour un tireur), et le son du départ de
+        // chacun (« attaque_<id> », « attaque_<id>_2 », « attaque_<id>_3 » ; repli sur le premier).
+        public HitDef[] combo;
+        public string[] sfxSwing;
+        public float comboTime = 1f;            // durée moyenne d'un coup (vitesse d'attaque affichée)
 
         public int Index(string skillId)
         {
@@ -100,8 +122,20 @@ namespace Brumeval
         public bool boss;
         public bool fem;                        // nom féminin : accord de l'adjectif d'une élite (« enragée »)
 
-        // Annonce avant l'attaque de base : le monstre recule pendant « windup » secondes puis bondit (0 = coup direct).
+        // Annonce avant l'attaque de base : le monstre se ramasse pendant « windup » secondes puis bondit
+        // (0 = coup direct). « windBack » : vitesse du recul pendant l'annonce ; « lunge » : longueur du bond ;
+        // « windSx, windSy » : déformation pendant l'annonce ; « windPulses » : gonflements par à-coups (slime).
         public float windup;
+        public float windBack, lunge = 0.9f, windSx = 1f, windSy = 1f;
+        public int windPulses;
+        // --- Réactions aux coups (bêta 0.10, specs/coups-0.10.md § 2)
+        public float weight = 1f;               // poids : le recul est divisé par lui (0 = jamais repoussé)
+        public int matter;                      // matière (Feel.Mat…) : son d'impact et particules
+        public float squash = 1f;               // force de l'écrasement à l'impact
+        public Color flash = Color.white;       // couleur du flash (rouge pâle sur le Cerf, qui est blanc)
+        public float flashAlpha = 1f;
+        public DeathStyle death = DeathStyle.Fondu;
+        public string sfxDeath, sfxAnnounce;    // « mort_<id> », « annonce_<id> » (préparés dans BuildMonsters)
 
         // --- Réglages des boss (ignorés pour les monstres ordinaires)
         public float slamRadius = 2.4f, slamDelay = 0.9f, slamMult = 1.7f;                              // piétinement
@@ -254,7 +288,7 @@ namespace Brumeval
         public const string PortalRefused = "Le portail refuse de s'ouvrir ici";
 
         // --- Chapitre en cours et textes d'habillage
-        public const string Version = "Bêta 0.9";
+        public const string Version = "Bêta 0.10";
         public const string GameTitle = "Les Veilleurs de Brumeval";
         public const string GameSubtitle = "Quand la lanterne s'éteint, quelque chose remonte de la crypte.";
         public const string ChapterLabel = "Chapitre 1";
@@ -296,10 +330,8 @@ namespace Brumeval
         // --- Effets de base des bonus (+5 % par niveau de la compétence)
         public const float CriAtk = 0.25f, BenedictionCrit = 0.2f, FaiblesseVuln = 0.3f;
         // --- Paliers 5 des compétences du lot 1 (l'effet est codé par id dans Actor)
-        public const int TailleArcEvery = 3;                // Taille : 1 coup sur 3 frappe en arc
-        public const float TailleArcRange = 1.4f, TailleArcDot = 0.5f;      // arc de 120° devant le héros
-        public const int EcuStunEvery = 4;                  // Coup d'écu : 1 coup sur 4 étourdit
-        public const float EcuStun = 0.5f;
+        // Bêta 0.10 : Taille et Coup d'écu agissent sur le 3e coup du combo (arc et portée : Feel.TailleArcP5).
+        public const float EcuStun = 0.5f;                  // Coup d'écu : le 3e coup étourdit
         public const float LamesDoubleChance = 0.1f;        // Lames jumelles : chance de frapper 2 fois
         public const int CarreauPierceEvery = 4;            // Carreau : 1 tir sur 4 traverse
         public const float TraitHealShare = 0.2f;           // Trait lumineux : soin = 20 % des dégâts
@@ -461,6 +493,26 @@ namespace Brumeval
             return s;
         }
 
+        /// Combo de mêlée : deux coups identiques (préparation, récupération, puissance, arc, élan) puis un
+        /// troisième coup appuyé (les mêmes réglages, plus sa portée en plus). « cancel » : délai avant que la
+        /// manette puisse couper la récupération.
+        static HitDef[] Combo(float windup, float recover, float power, float arc, float lunge,
+            float windup3, float recover3, float power3, float arc3, float reach3, float lunge3, float cancel)
+        {
+            return new[]
+            {
+                new HitDef { windup = windup, recover = recover, power = power, arc = arc, lunge = lunge, moveCancel = cancel },
+                new HitDef { windup = windup, recover = recover, power = power, arc = arc, lunge = lunge, moveCancel = cancel },
+                new HitDef { windup = windup3, recover = recover3, power = power3, arc = arc3, reachBonus = reach3, lunge = lunge3, moveCancel = cancel, heavy = true }
+            };
+        }
+
+        /// Tir d'un tireur : un seul coup, sans combo. Il marche librement dès que le tir est parti.
+        static HitDef[] Shot(float windup, float recover, float power)
+        {
+            return new[] { new HitDef { windup = windup, recover = recover, power = power, moveCancel = 0f } };
+        }
+
         static Database()
         {
             BuildClasses();
@@ -482,8 +534,8 @@ namespace Brumeval
             esquive.sfx = SfxDodge;
 
             // --- Barbare
-            var taille = Basic("taille", "Taille", 3, "Coup de hache. Chaque coup qui touche rend 3 PM.",
-                "1 coup sur 3 frappe en arc tous les ennemis devant", "+1 PM par coup");
+            var taille = Basic("taille", "Taille", 3, "Coups de hache par trois : deux vifs, puis un grand coup qui repousse. Chaque coup qui touche rend des PM.",
+                "Le 3e coup frappe sur 220° et 0,5 case plus loin", "+1 PM par coup");
             // Toupie : 0,9 s de rotation, 3 coups (un toutes les 0,3 s) à 0,6 x la puissance, en se déplaçant à 80 %.
             var tourbillon = S("tourbillon", "Tourbillon", SkillCat.Competence, SkillKind.Whirl, 8, 5, 1.4f,
                 "Tourne sur lui-même en avançant : 3 coups sur tous les ennemis autour.",
@@ -515,14 +567,15 @@ namespace Brumeval
                 id = "barbare", name = "Barbare", role = "Dégâts de zone, résistant", pitch = "Fonce dans la mêlée et frappe tout ce qui l'entoure. Simple et solide.", color = new Color(0.78f, 0.36f, 0.24f),
                 hp = 130, mp = 30, atk = 13, def = 5, hpLv = 16, mpLv = 3, atkLv = 2.6f, defLv = 1.0f,
                 range = 1.2f, interval = 1.0f, crit = 0.08f,
+                combo = Combo(0.08f, 0.52f, 0.6f, 100f, 0.15f, 0.16f, 0.69f, 0.95f, 170f, 0.4f, 0.35f, 0.12f),
                 skills = new[] { taille, bond, esquive, tourbillon, cri, colosse, rage },
                 legacy = new[] { "tourbillon", "cri_guerre", "rage" },
                 defaultBar = new[] { "taille", "bond", "tourbillon", "cri_guerre", "", "rage" }
             });
 
             // --- Templier
-            var coupEcu = Basic("coup_ecu", "Coup d'écu", 2, "Coup de masse et d'écu. Chaque coup qui touche rend 2 PM.",
-                "1 coup sur 4 étourdit 0,5 s", "+1 PM par coup");
+            var coupEcu = Basic("coup_ecu", "Coup d'écu", 2, "Deux coups d'épée, puis un coup d'écu qui repousse. Chaque coup qui touche rend des PM.",
+                "Le 3e coup étourdit 0,5 s", "+1 PM par coup");
             var justice = S("coup_justice", "Coup de justice", SkillCat.Competence, SkillKind.MeleeSingle, 8, 6, 1.8f,
                 "Coup puissant qui étourdit la cible.",
                 "Étourdit aussi les ennemis à 1,5 case (0,8 s)", "+6 PM si la cible préparait une attaque");
@@ -544,13 +597,14 @@ namespace Brumeval
                 id = "templier", name = "Templier", role = "Tank, protège le groupe", pitch = "Encaisse à la place des autres, étourdit, et soigne quand ça tourne mal.", color = new Color(0.86f, 0.78f, 0.45f),
                 hp = 150, mp = 40, atk = 10, def = 8, hpLv = 18, mpLv = 4, atkLv = 2.0f, defLv = 1.5f,
                 range = 1.1f, interval = 1.1f, crit = 0.05f,
+                combo = Combo(0.09f, 0.56f, 0.6f, 100f, 0.15f, 0.18f, 0.72f, 0.9f, 150f, 0.3f, 0.35f, 0.12f),
                 skills = new[] { coupEcu, esquive, justice, provoc, priere, rempart },
                 legacy = new[] { "coup_justice", "provocation", "priere_lumiere" },
                 defaultBar = new[] { "coup_ecu", "esquive", "coup_justice", "provocation", "priere_lumiere", "" }
             });
 
             // --- Voleur
-            var lames = Basic("lames_jumelles", "Lames jumelles", 2, "Coups de dague rapides. Chaque coup qui touche rend 2 PM.",
+            var lames = Basic("lames_jumelles", "Lames jumelles", 2, "Deux coups de dague éclair, puis une entaille appuyée. Chaque coup qui touche rend des PM.",
                 "10 % de chances de frapper 2 fois", "+1 PM par coup");
             var doubleFrappe = S("double_frappe", "Double frappe", SkillCat.Competence, SkillKind.MeleeSingle, 7, 4, 2.2f,
                 "Deux coups de dague en un instant.",
@@ -575,6 +629,7 @@ namespace Brumeval
                 id = "voleur", name = "Voleur", role = "Gros dégâts sur une cible", pitch = "Rapide mais fragile. Surgit dans le dos de l'ennemi et frappe fort.", color = new Color(0.55f, 0.42f, 0.72f),
                 hp = 95, mp = 35, atk = 14, def = 4, hpLv = 11, mpLv = 3, atkLv = 3.0f, defLv = 0.8f,
                 range = 1.0f, interval = 0.7f, crit = 0.15f,
+                combo = Combo(0.05f, 0.35f, 0.6f, 90f, 0.10f, 0.10f, 0.50f, 0.9f, 140f, 0.3f, 0.40f, 0.08f),
                 skills = new[] { lames, pasOmbre, esquive, doubleFrappe, entailles, critiques },
                 legacy = new[] { "double_frappe", "pas_ombre", "coups_critiques" },
                 defaultBar = new[] { "lames_jumelles", "pas_ombre", "double_frappe", "", "", "coups_critiques" }
@@ -605,6 +660,7 @@ namespace Brumeval
                 id = "chasseur", name = "Chasseur de l'ombre", role = "Distance, affaiblit l'ennemi", pitch = "Tire de loin, pose des pièges et rend sa proie vulnérable.", color = new Color(0.30f, 0.62f, 0.50f),
                 hp = 100, mp = 40, atk = 12, def = 4, hpLv = 12, mpLv = 4, atkLv = 2.6f, defLv = 0.8f,
                 range = 5f, interval = 1.1f, crit = 0.10f, ranged = true,
+                combo = Shot(0.08f, 0.82f, 0.82f),
                 skills = new[] { carreau, esquive, tir, piege, faiblesse, lanterne },
                 legacy = new[] { "tir_perforant", "faiblesse", "piege" },
                 defaultBar = new[] { "carreau", "esquive", "tir_perforant", "piege", "faiblesse", "" }
@@ -633,6 +689,7 @@ namespace Brumeval
                 id = "pretre", name = "Prêtre", role = "Soins et bénédictions", pitch = "Garde le groupe debout : soins, bénédictions et traits de lumière.", color = new Color(0.85f, 0.85f, 0.95f),
                 hp = 90, mp = 70, atk = 9, def = 3, hpLv = 10, mpLv = 7, atkLv = 1.8f, defLv = 0.7f,
                 range = 4.5f, interval = 1.3f, crit = 0.05f, ranged = true, support = true,
+                combo = Shot(0.12f, 0.98f, 0.85f),
                 skills = new[] { trait, esquive, soin, lumiere, benediction, aube },
                 legacy = new[] { "soin", "benediction", "lumiere_sacree" },
                 defaultBar = new[] { "trait_lumineux", "esquive", "soin", "lumiere_sacree", "benediction", "" }
@@ -662,6 +719,7 @@ namespace Brumeval
                 id = "archimage", name = "Archimage", role = "Magie de zone", pitch = "Feu et givre sur toute une zone. Dévastateur, mais à protéger.", color = new Color(0.30f, 0.50f, 0.90f),
                 hp = 80, mp = 80, atk = 13, def = 2, hpLv = 9, mpLv = 8, atkLv = 2.8f, defLv = 0.6f,
                 range = 5f, interval = 1.3f, crit = 0.06f, ranged = true,
+                combo = Shot(0.12f, 0.98f, 0.85f),
                 skills = new[] { etincelle, esquive, feu, givre, bouclier, etoile },
                 legacy = new[] { "boule_feu", "pluie_givre", "bouclier_mana" },
                 defaultBar = new[] { "etincelle", "esquive", "boule_feu", "pluie_givre", "bouclier_mana", "" }
@@ -672,6 +730,16 @@ namespace Brumeval
                 // Noms des bruitages d'attaque, préparés une fois pour toutes.
                 c.sfxAttack = "attaque_" + c.id;
                 c.sfxImpact = "impact_" + c.id;
+                // Un son de départ par coup du combo, et la durée moyenne d'un coup (vitesse d'attaque affichée).
+                if (c.combo == null || c.combo.Length == 0) c.combo = Shot(0.1f, Mathf.Max(0.1f, c.interval - 0.1f), 1f);
+                c.sfxSwing = new string[c.combo.Length];
+                float comboSum = 0f;
+                for (int n = 0; n < c.combo.Length; n++)
+                {
+                    c.sfxSwing[n] = n == 0 ? c.sfxAttack : c.sfxAttack + "_" + (n + 1);
+                    comboSum += c.combo[n].windup + c.combo[n].recover;
+                }
+                c.comboTime = comboSum / c.combo.Length;
                 foreach (var s in c.skills) s.lockText = "Niveau " + s.unlock + " requis";
                 // Choix du héros : 3 compétences à montrer. D'abord celles de la barre de départ, puis la mobilité
                 // si elle est propre à la classe (le Bond, le Pas de l'ombre), puis le passif.
@@ -693,14 +761,20 @@ namespace Brumeval
             // Bêta 0.6 : les monstres ordinaires vivent en meutes (voir BuildMaps). Pour compenser le nombre :
             // PV -30 %, attaque -20 % (avant : loup 42 / 9, champignon 30 / 7, slime 55 / 8), et XP et or par tête
             // réduits pour garder le même total sur la zone (avant : XP 12 / 9 / 14, 18 monstres ; maintenant 23).
-            Monsters["loup"] = new MonsterDef { id = "loup", level = 2, name = "Loup gris", color = new Color(0.50f, 0.52f, 0.58f), hp = 29, atk = 7.2f, def = 2, speed = 3.0f, aggro = 4.5f, xp = 9, goldMin = 1, goldMax = 4, windup = 0.25f };
-            Monsters["champignon"] = new MonsterDef { id = "champignon", level = 1, name = "Champignon rôdeur", color = new Color(0.72f, 0.30f, 0.42f), hp = 21, atk = 5.6f, def = 1, speed = 1.8f, aggro = 3.5f, xp = 9, goldMin = 1, goldMax = 3, scale = 0.8f };
-            Monsters["slime"] = new MonsterDef { id = "slime", level = 3, name = "Slime de mousse", color = new Color(0.36f, 0.66f, 0.30f), hp = 38, atk = 6.4f, def = 4, speed = 1.6f, aggro = 3.5f, xp = 10, goldMin = 1, goldMax = 5 };
+            Monsters["loup"] = new MonsterDef { id = "loup", level = 2, name = "Loup gris", color = new Color(0.50f, 0.52f, 0.58f), hp = 29, atk = 7.2f, def = 2, speed = 3.0f, aggro = 4.5f, xp = 9, goldMin = 1, goldMax = 4, windup = 0.3f, windBack = 1.6f, lunge = 0.9f, windSx = 1.08f, windSy = 0.92f, weight = 1f, matter = Feel.MatChair, death = DeathStyle.Projete };
+            Monsters["champignon"] = new MonsterDef { id = "champignon", level = 1, name = "Champignon rôdeur", color = new Color(0.72f, 0.30f, 0.42f), hp = 21, atk = 5.6f, def = 1, speed = 1.8f, aggro = 3.5f, xp = 9, goldMin = 1, goldMax = 3, scale = 0.8f, windup = 0.35f, lunge = 0.3f, windSx = 1.1f, windSy = 0.85f, weight = 0.7f, matter = Feel.MatChampignon, squash = 1.2f, death = DeathStyle.Pouf };
+            Monsters["slime"] = new MonsterDef { id = "slime", level = 3, name = "Slime de mousse", color = new Color(0.36f, 0.66f, 0.30f), hp = 38, atk = 6.4f, def = 4, speed = 1.6f, aggro = 3.5f, xp = 10, goldMin = 1, goldMax = 5, windup = 0.4f, lunge = 0.4f, windSx = 1.12f, windSy = 1.12f, windPulses = 2, weight = 1.4f, matter = Feel.MatGelee, squash = 1.6f, death = DeathStyle.Eclabousse };
             // Bêta 0.7 : 520 -> 8 000 PV. Avec les PM rendus par l'attaque de base, les compétences qui montent et
             // les ultimes, un groupe de 3 de niveau 6 fait environ 125 à 155 dégâts par seconde (70 % du temps passé
             // à frapper, calcul dans STUDIO.md) : le combat dure à peu près 55 à 65 s sur le papier, un peu plus avec
             // des compagnons qui ne lancent pas tout dès que c'est prêt. À 520 PV, il tombait en 5 s.
-            Monsters["cerf"] = new MonsterDef { id = "cerf", level = 6, name = "Grand Cerf blanc", color = new Color(0.92f, 0.93f, 0.98f), hp = 8000, atk = 20, def = 6, speed = 3.2f, range = 1.5f, interval = 1.4f, aggro = 6f, xp = 220, goldMin = 60, goldMax = 90, boss = true, scale = 1.6f, phase2Msg = "Le Cerf se cabre !" };
+            Monsters["cerf"] = new MonsterDef { id = "cerf", level = 6, name = "Grand Cerf blanc", color = new Color(0.92f, 0.93f, 0.98f), hp = 8000, atk = 20, def = 6, speed = 3.2f, range = 1.5f, interval = 1.4f, aggro = 6f, xp = 220, goldMin = 60, goldMax = 90, boss = true, scale = 1.6f, phase2Msg = "Le Cerf se cabre !", weight = 0f, matter = Feel.MatOs, squash = 0.4f, flash = new Color(1f, 0.6f, 0.6f), flashAlpha = 0.7f, death = DeathStyle.Dissolution };
+            // Noms des bruitages de chaque monstre, préparés une fois (replis dans Game : « mort_monstre », rien).
+            foreach (var kv in Monsters)
+            {
+                kv.Value.sfxDeath = "mort_" + kv.Key;
+                kv.Value.sfxAnnounce = "annonce_" + kv.Key;
+            }
         }
 
         static void BuildItems()

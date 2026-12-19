@@ -59,7 +59,13 @@ namespace Brumeval
     {
         public static float music = 0.8f, sfx = 0.8f;      // volumes de 0 à 1
         public static bool joyFixed;                       // manette fixe (sinon flottante)
-        public static bool shake = true;                   // secousses d'écran
+        // Bêta 0.10 : confort (specs/coups-0.10.md § 8). Tout se coupe ou s'atténue.
+        public static int shakeMode = 2;                   // secousses d'écran : 0 = non, 1 = douces, 2 = normales
+        public static bool hitStop = true;                 // arrêt sur image à l'impact
+        public static bool fxLow;                          // effets réduits (moitié moins de particules)
+        public static int numbers;                         // chiffres de dégâts : 0 = tous, 1 = les miens, 2 = aucun
+        public static readonly string[] ShakeNames = { "Secousses : non", "Secousses : douces", "Secousses : normales" };
+        public static readonly string[] NumberNames = { "Chiffres de dégâts : tous", "Chiffres de dégâts : les miens", "Chiffres de dégâts : aucun" };
 
         const string Prefix = "brumeval_opt_";
 
@@ -68,7 +74,12 @@ namespace Brumeval
             music = Mathf.Clamp01(PlayerPrefs.GetFloat(Prefix + "musique", 0.8f));
             sfx = Mathf.Clamp01(PlayerPrefs.GetFloat(Prefix + "effets", 0.8f));
             joyFixed = PlayerPrefs.GetInt(Prefix + "manette_fixe", 0) == 1;
-            shake = PlayerPrefs.GetInt(Prefix + "secousses", 1) == 1;
+            // L'ancien réglage « secousses » oui / non devient Normales / Non.
+            int oldShake = PlayerPrefs.GetInt(Prefix + "secousses", 1);
+            shakeMode = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "secousses_force", oldShake == 1 ? 2 : 0), 0, 2);
+            hitStop = PlayerPrefs.GetInt(Prefix + "arret_image", 1) == 1;
+            fxLow = PlayerPrefs.GetInt(Prefix + "effets_reduits", 0) == 1;
+            numbers = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "chiffres", 0), 0, 2);
         }
 
         public static void Save()
@@ -76,7 +87,11 @@ namespace Brumeval
             PlayerPrefs.SetFloat(Prefix + "musique", music);
             PlayerPrefs.SetFloat(Prefix + "effets", sfx);
             PlayerPrefs.SetInt(Prefix + "manette_fixe", joyFixed ? 1 : 0);
-            PlayerPrefs.SetInt(Prefix + "secousses", shake ? 1 : 0);
+            PlayerPrefs.SetInt(Prefix + "secousses", shakeMode > 0 ? 1 : 0);
+            PlayerPrefs.SetInt(Prefix + "secousses_force", shakeMode);
+            PlayerPrefs.SetInt(Prefix + "arret_image", hitStop ? 1 : 0);
+            PlayerPrefs.SetInt(Prefix + "effets_reduits", fxLow ? 1 : 0);
+            PlayerPrefs.SetInt(Prefix + "chiffres", numbers);
             PlayerPrefs.Save();
         }
 
@@ -119,6 +134,15 @@ namespace Brumeval
         public bool busy;                   // fondu en cours (changement de carte, chargement, défaite) : le jeu attend
         public float freezeUntil;
         float shake;
+        // Secousse dirigée (bêta 0.10) : l'écran oscille dans le sens du coup, en s'amortissant.
+        Vector2 shakeAxis;
+        float shakeAmp, shakeDur = 0.1f, shakeT = 10f;
+        // Heure (temps réel) du dernier gros coup reçu par le héros contrôlé et de la mort d'un boss : l'interface
+        // rougit les bords de l'écran, ou le blanchit un instant.
+        public float hurtAt = -10f, whiteAt = -10f;
+        // Mobilité demandée pendant un arrêt sur image : elle part à la fin de l'arrêt.
+        bool mobWanted;
+        Vector2 mobDir;
         public string mapId = "brumeval";
         public int gold;
         public int leaderIdx;
@@ -188,10 +212,9 @@ namespace Brumeval
         const float MusicBase = 0.6f;       // volume de la musique quand le réglage est à 100 %
         const float MusicFade = 1f;         // fondu enchaîné entre deux morceaux
         const float TalkRange = 1.7f;
-        const float HitStop = 0.045f, HitStopCrit = 0.09f;
         const float CamOverLeft = 1.5f, CamOverRight = 3f, CamOverBottom = 2f;   // dépassement de la caméra, en cases
         const float WipeDelay = 1.4f;       // temps laissé au message de défaite avant le fondu
-        const int CombatVoices = 3;         // pistes des sons de combat
+        const int CombatVoices = 6;         // pistes des sons de combat (un coup = jusqu'à 3 couches)
         const float PitchMin = 0.93f, PitchMax = 1.07f;   // variation de hauteur des sons de combat
         const float CompanionSfx = 0.55f;   // volume des sons des compagnons (non contrôlés), pour ne pas saturer
         const float SfxRepeatGap = 0.05f;   // un même son de combat ne repart pas deux fois dans cet intervalle
@@ -452,6 +475,12 @@ namespace Brumeval
             if (L == null) return;
             if (L.dead) { SwitchToNextAlive(); L = Leader; }
             TickRevive();
+            if (mobWanted && Time.time >= freezeUntil)
+            {
+                // Mobilité demandée pendant l'arrêt sur image : elle part maintenant.
+                mobWanted = false;
+                L.UseSlot(Database.SlotMove, mobDir);
+            }
 
             if (InputBridge.Down(GKey.Switch)) CycleLeader();
             // Clavier : Espace attaque (voir Actor.LeaderThink), Maj mobilité, 1 et 2 compétences, 3 ultime.
@@ -715,7 +744,7 @@ namespace Brumeval
         {
             busy = true;
             portalCasting = false;
-            Sfx(Database.SfxPortal, "quete");
+            Sfx(Feel.SfxPortalPass, "quete");
             yield return hud.Fade(1f);
             if (toTown)
             {
@@ -800,7 +829,15 @@ namespace Brumeval
         {
             var L = Leader;
             if (L == null) return;
-            L.UseSlot(Database.SlotMove, hud.joyAim + InputBridge.KeyboardMove());
+            Vector2 dir = hud.joyAim + InputBridge.KeyboardMove();
+            if (Time.time < freezeUntil)
+            {
+                // En plein arrêt sur image : l'appui est gardé et servi dès la fin de l'arrêt (voir Update).
+                mobWanted = true;
+                mobDir = dir;
+                return;
+            }
+            L.UseSlot(Database.SlotMove, dir);
         }
 
         /// Vrai si un ennemi debout se trouve à moins de « dist » cases du héros contrôlé.
@@ -810,10 +847,46 @@ namespace Brumeval
             return L != null && Nearest(L, dist) != null;
         }
 
+        /// Force des secousses selon l'option : 0 (aucune), 0,5 (douces) ou 1 (normales).
+        static float ShakeScale
+        {
+            get { return Settings.shakeMode <= 0 ? 0f : (Settings.shakeMode == 1 ? Feel.ShakeSoft : 1f); }
+        }
+
+        /// Secousse aléatoire (onde au sol : piétinement, atterrissage d'un bond, changement de phase).
         public void Shake(float amount)
         {
-            if (!Settings.shake) return;
-            shake = Mathf.Max(shake, amount);
+            float k = ShakeScale;
+            if (k <= 0f) return;
+            shake = Mathf.Max(shake, amount * k);
+        }
+
+        /// Secousse dirigée : l'écran bouge dans le sens du coup (« dir »), d'une amplitude « amp » (en cases),
+        /// en oscillation amortie pendant « time » secondes. La plus forte en cours l'emporte.
+        public void ShakeDir(Vector2 dir, float amp, float time)
+        {
+            float k = ShakeScale;
+            if (k <= 0f || amp <= 0f) return;
+            amp *= k;
+            float running = shakeT < shakeDur ? shakeAmp * (1f - shakeT / shakeDur) : 0f;
+            if (amp < running) return;
+            shakeAxis = dir.sqrMagnitude > 0.0001f ? dir.normalized : Vector2.right;
+            shakeAmp = amp;
+            shakeDur = Mathf.Max(0.02f, time);
+            shakeT = 0f;
+        }
+
+        /// Arrêt sur image à l'impact. Le plus long l'emporte (on n'additionne pas). Juste après un arrêt, aucun
+        /// autre ne commence pendant un court instant, sauf s'il est long (critique, ultime) : sans cela, un
+        /// tourbillon dans une meute transforme le combat en diaporama.
+        public void HitStop(float seconds)
+        {
+            if (!Settings.hitStop || seconds <= 0f) return;
+            // À 30 images par seconde, l'arrêt dure au moins 2 images.
+            seconds = Mathf.Max(seconds, 2f * Mathf.Min(Time.deltaTime, 0.04f));
+            float now = Time.time;
+            if (now >= freezeUntil && now - freezeUntil < Feel.StopGap && seconds < Feel.StopLong) return;
+            freezeUntil = Mathf.Max(freezeUntil, now + seconds);
         }
 
         void LateUpdate()
@@ -837,7 +910,14 @@ namespace Brumeval
             {
                 Vector2 o = Random.insideUnitCircle * shake;
                 cam.transform.position += new Vector3(o.x, o.y, 0f);
-                shake = Mathf.MoveTowards(shake, 0f, Time.deltaTime * 0.9f);
+                shake = Mathf.MoveTowards(shake, 0f, Time.deltaTime * Feel.ShakeRandomDecay);
+            }
+            if (shakeT < shakeDur)
+            {
+                // Secousse dirigée : décalage = sens x amplitude x sinus x amortissement.
+                shakeT += Time.deltaTime;
+                float swing = shakeAmp * Mathf.Sin(2f * Mathf.PI * Feel.ShakeHz * shakeT) * Mathf.Max(0f, 1f - shakeT / shakeDur);
+                cam.transform.position += new Vector3(shakeAxis.x * swing, shakeAxis.y * swing, 0f);
             }
         }
 
@@ -856,6 +936,7 @@ namespace Brumeval
             }
             snapCam = true;
             shake = 0f;
+            shakeT = shakeDur;
         }
 
         // ------------------------------------------------------------------ groupe
@@ -937,10 +1018,10 @@ namespace Brumeval
         // ------------------------------------------------------------------ combat
 
         /// Inflige « mult » x l'attaque de « src » à « tgt ». Renvoie les dégâts du coup s'il a porté, 0 s'il a été
-        /// esquivé ou n'a pas eu lieu. « hitSfx » : bruitage de l'impact (par défaut le coup générique) ; un
-        /// critique a toujours son propre son. « quiet » : dégâts sur la durée (brûlure, sol brûlant) : pas de
-        /// critique, pas de défense, ni son, ni arrêt sur image, ni recul.
-        public float Damage(Actor src, Actor tgt, float mult, string hitSfx = Database.SfxHit, bool quiet = false)
+        /// esquivé ou n'a pas eu lieu. « hitSfx » : bruitage sec de l'arme (celui de la classe) ; « quiet » :
+        /// dégâts sur la durée (brûlure, sol brûlant) : pas de critique, pas de défense, ni son, ni arrêt sur
+        /// image, ni recul. « kind » : nature du coup (Feel.Kind…), qui règle tout le ressenti de l'impact.
+        public float Damage(Actor src, Actor tgt, float mult, string hitSfx = Database.SfxHit, bool quiet = false, int kind = Feel.KindNormal)
         {
             if (src == null || tgt == null || tgt.dead) return 0f;
             float a = src.atk * mult;
@@ -960,6 +1041,12 @@ namespace Brumeval
             }
             if (Time.time < tgt.vulnUntil) a *= 1f + tgt.vulnK;                // Faiblesse exposée
             float d = Mathf.Max(1f, a * Random.Range(0.9f, 1.1f) - (quiet ? 0f : tgt.def * 0.6f));
+            // Sens du coup : de celui qui frappe vers la cible. La cible le retient avant d'encaisser : il sert
+            // au chiffre de dégâts, à sa réaction et, si elle meurt, à sa façon de mourir.
+            Vector2 dir = tgt.Pos - src.Pos;
+            dir = dir.sqrMagnitude > 0.0001f ? dir.normalized : Vector2.down;
+            bool lead = src == Leader;
+            tgt.NoteHit(dir, kind, crit, lead);
             if (!tgt.TakeDamage(d, src, crit)) return 0f;       // esquivé : aucun effet d'impact
             // Élite « Vampirique » : elle se soigne d'une part des dégâts qu'elle inflige.
             if (!quiet && src.elite && src.eliteTrait == Database.TraitVampire && !src.dead) src.Heal(d * Database.EliteVampShare);
@@ -972,20 +1059,44 @@ namespace Brumeval
             }
             if (quiet) return d;
 
-            CombatSfx(crit ? Database.SfxCrit : hitSfx, Database.SfxHit, src);
-
-            // Sensation d'impact : arrêt sur image et secousse pour les coups du héros contrôlé, recul des monstres.
-            if (src.team == Team.Party)
+            if (src.team == Team.Party && tgt.team == Team.Enemy)
             {
-                if (src == Leader)
+                // --- Le son du coup, en trois couches : l'arme (héros contrôlé), le corps frappé (sa matière),
+                // et la queue du coup (critique, ou coup lourd). Un compagnon ne joue que le corps, moins fort.
+                if (lead && hitSfx != Database.SfxHit) CombatSfx(hitSfx, null, src, Feel.LayerDry);
+                int mat = tgt.mob != null ? Mathf.Clamp(tgt.mob.matter, 0, Feel.MatCount - 1) : 0;
+                CombatSfx(Random.value < 0.5f ? Feel.MatSfxA[mat] : Feel.MatSfxB[mat], Database.SfxHit, src, Feel.LayerBody);
+                if (lead)
                 {
-                    freezeUntil = Time.time + (crit ? HitStopCrit : HitStop);
-                    if (crit || mult >= 1.5f) Shake(crit ? 0.16f : 0.09f);
+                    if (crit) CombatSfx(Database.SfxCrit, null, src, Feel.LayerTail);
+                    else if (kind == Feel.KindHeavy) CombatSfx(Feel.SfxHeavyTail, null, src, Feel.LayerTail);
+                    // --- Arrêt sur image et secousse dirigée : pour les coups du héros contrôlé seulement.
+                    HitStop(Feel.Stop(kind, crit) + (tgt.dead ? Feel.StopKill : 0f));
+                    if (kind == Feel.KindUlt) ShakeDir(dir, Feel.ShakeUltAmp, Feel.ShakeUltTime);
+                    else if (crit) ShakeDir(dir, Feel.ShakeCritAmp, Feel.ShakeCritTime);
+                    else if (kind == Feel.KindHeavy) ShakeDir(dir, Feel.ShakeHeavyAmp, Feel.ShakeHeavyTime);
                 }
-                if (!tgt.dead && tgt.mob != null && !tgt.mob.boss)
-                    tgt.knock = (tgt.Pos - src.Pos).normalized * (crit ? 7f : 4f);
+                else if (kind == Feel.KindUlt) ShakeDir(dir, Feel.ShakeUltAmp * Feel.ShakeAllyUlt, Feel.ShakeUltTime);
+                // --- La cible accuse le coup : flash, écrasement, recul selon son poids, éclat, particules.
+                tgt.React(dir, kind, crit, lead);
             }
-            else if (tgt == Leader) Shake(0.1f);
+            else if (src.team == Team.Enemy && tgt.team == Team.Party)
+            {
+                // --- Coup d'un monstre sur un héros : petit recul, jamais d'interruption. Seul un boss fige
+                // l'image et secoue l'écran. Un gros coup sur le héros contrôlé rougit les bords de l'écran.
+                bool bossHit = src.mob != null && src.mob.boss;
+                CombatSfx(crit ? Database.SfxCrit : Feel.SfxHeroHit, Database.SfxHit, src);
+                if (!tgt.dead && !tgt.Leaping) tgt.knock = dir * ((bossHit ? Feel.HeroKnockBoss : Feel.HeroKnock) * Feel.KnockDecay);
+                if (tgt == Leader)
+                {
+                    if (bossHit)
+                    {
+                        HitStop(Feel.StopBossHit);
+                        ShakeDir(dir, Feel.ShakeBossHitAmp, Feel.ShakeBossHitTime);
+                    }
+                    if (d >= tgt.maxHp * Feel.HurtEdgeAt) hurtAt = Time.unscaledTime;
+                }
+            }
             return d;
         }
 
@@ -1089,7 +1200,9 @@ namespace Brumeval
         {
             var md = m.mob;
             kills++;
-            CombatSfx(Database.SfxKill, null, null);
+            // Chaque monstre a sa mort et son bruit (repli : le son de mort générique).
+            CombatSfx(m.burst ? Feel.SfxBurst : md.sfxDeath, Database.SfxKill, null);
+            if (m.elite) Sfx(Feel.SfxEliteDie, null);
             // Chaque ennemi tué par le groupe avance la recharge des ultimes d'une seconde.
             foreach (var p in party) p.UltKill(Database.UltKillCdr);
             int xpGain = md.xp * (m.elite ? Database.EliteXpMult : 1);
@@ -1109,13 +1222,17 @@ namespace Brumeval
                 AddItem("chapeau", 1);
                 hud.Toast("Chapeau de champignon : " + Count("chapeau") + "/4");
             }
-            DropLoot(m);
+            StartCoroutine(DropLootLater(m));       // le butin jaillit un instant après le début de la mort
             if (m.elite) hud.Toast(m.displayName + " est vaincu : regarde ce qu'il a laissé");
             if (md.boss)
             {
                 bosses.Add(md.id);
                 PlayJingle();
-                Shake(0.25f);
+                // La mort d'un boss est un moment : l'image se fige, l'écran blanchit un instant et tremble.
+                bool keepStop = Settings.hitStop;
+                if (keepStop) freezeUntil = Mathf.Max(freezeUntil, Time.time + Feel.StopBossDeath);
+                whiteAt = Time.unscaledTime;
+                ShakeDir(m.HitDir, Feel.ShakeBossDeathAmp, Feel.ShakeBossDeathTime);
                 hud.Toast("Victoire : " + md.name + " est vaincu !");
             }
             RefreshMarkers();
@@ -1127,10 +1244,26 @@ namespace Brumeval
         /// Butin d'un monstre vaincu : il tombe au sol autour de lui (voir GroundLoot). Un monstre ordinaire ne
         /// lâche le plus souvent rien, ou de l'or ; une élite et un boss lâchent toujours, plus et mieux.
         /// Tous les chiffres sont dans Loot.cs (Database.Drop…, Rarity…).
-        void DropLoot(Actor m)
+        /// Le butin attend la fin de l'arrêt sur image, puis un court instant : il jaillit pendant la mort du
+        /// monstre, pas avant. Si le groupe a changé de carte entre-temps, il est perdu avec elle.
+        IEnumerator DropLootLater(Actor m)
+        {
+            int mySession = session;
+            string map = mapId;
+            Vector2 at = m.Pos;
+            float waited = 0f;
+            while (waited < Feel.LootDelay)
+            {
+                if (Time.time >= freezeUntil && !modal) waited += Time.deltaTime;
+                yield return null;
+            }
+            if (mySession != session || map != mapId || m == null) yield break;
+            DropLoot(m, at);
+        }
+
+        void DropLoot(Actor m, Vector2 at)
         {
             var md = m.mob;
-            Vector2 at = m.Pos;
             bool boss = md.boss, elite = m.elite;
 
             // --- Or : un tas pour un monstre ordinaire, plusieurs pour une élite ou un boss.
@@ -1207,7 +1340,7 @@ namespace Brumeval
                 AddItem(d.id, 1);
                 if (d.rarity >= Database.RarRare) hud.ToastGold("Butin " + Database.RarityNames[Database.Rar(d)].ToLowerInvariant() + " : " + d.name + " !", Database.LootToast);
                 else hud.Toast("Ramassé : " + d.name);
-                Sfx("ui");
+                Sfx(Feel.SfxPick, "ui");
             }
             ground.Remove(l);
             Destroy(l.gameObject);
@@ -1425,6 +1558,7 @@ namespace Brumeval
                 if (!string.IsNullOrEmpty(old)) AddItem(old, 1);
                 hero.gear[slot] = id;
                 hero.Recompute(false);
+                Sfx(Feel.SfxUiEquip, null);
                 hud.Toast(hero.displayName + " équipe " + d.name);
                 return true;
             }
@@ -1457,10 +1591,11 @@ namespace Brumeval
         {
             var d = Database.Item(id);
             if (d == null) return;
-            if (gold < d.price) { hud.Toast("Pas assez d'or"); return; }
-            if (!CanTake(id)) { hud.Toast("Le sac est plein"); return; }
+            if (gold < d.price) { Sfx(Feel.SfxUiNo, null); hud.Toast("Pas assez d'or"); return; }
+            if (!CanTake(id)) { Sfx(Feel.SfxUiNo, null); hud.Toast("Le sac est plein"); return; }
             gold -= d.price;
             AddItem(id, 1);
+            Sfx(Feel.SfxUiBuy, null);
             hud.Toast("Acheté : " + d.name);
         }
 
@@ -2175,7 +2310,7 @@ namespace Brumeval
         /// pour que deux coups de suite ne sonnent pas pareil. « src » = celui qui agit : un compagnon que l'on
         /// ne contrôle pas joue moins fort. Un même son ne repart pas deux fois dans le même instant
         /// (tourbillon sur cinq monstres = un seul impact, pas cinq empilés).
-        public void CombatSfx(string id, string fallback, Actor src)
+        public void CombatSfx(string id, string fallback, Actor src, float volume = 1f)
         {
             if (Settings.sfx <= 0.001f || combatSrc[0] == null) return;
             string played = id;
@@ -2191,10 +2326,10 @@ namespace Brumeval
             if (sfxLast.TryGetValue(played, out last) && now - last < SfxRepeatGap) return;
             sfxLast[played] = now;
 
-            float vol = Settings.sfx;
+            float vol = Settings.sfx * Mathf.Clamp01(volume);
             if (src != null && src.team == Team.Party && src != Leader) vol *= CompanionSfx;
             // La hauteur se règle par piste : en changer sur une piste modifie aussi le son qu'elle joue encore.
-            // Avec trois pistes à tour de rôle, ce son-là est presque toujours terminé.
+            // Avec six pistes à tour de rôle, ce son-là est presque toujours terminé.
             var a = combatSrc[combatNext];
             combatNext = (combatNext + 1) % combatSrc.Length;
             a.pitch = Random.Range(PitchMin, PitchMax);

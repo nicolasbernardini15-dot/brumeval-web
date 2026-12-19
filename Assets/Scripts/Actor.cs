@@ -11,14 +11,12 @@ namespace Brumeval
     {
         // --- Réglages du ressenti des combats (durées en secondes, vitesses en cases par seconde)
         const float DodgeSpeed = 11f;               // durée et recharge de la roulade : SkillDef « esquive » (Database)
-        const float FlashTime = 0.1f;               // flash de la cible touchée
-        const float DeathTime = 0.4f;               // fondu des monstres vaincus
         const float RespawnDelay = 25f;             // retour des monstres ordinaires
         const float BossRespawnHold = 8f;           // pas de retour de monstre pendant un combat de boss
-        const float LungeTime = 0.12f, LungeSpeed = 7.5f, WindupBackSpeed = 1.6f;   // morsure annoncée (loups)
+        const float LungeTime = 0.12f;              // durée du bond d'un monstre après son annonce (longueur : MonsterDef.lunge)
         const float SlamRecover = 0.35f, ChargeRecover = 0.6f;                      // récupération du boss après une attaque
         const float BodyRadius = 0.28f;
-        const float KnockDecay = 12f;               // amortissement du recul : une vitesse v fait reculer de v / 12 case
+        const float KnockDecay = Feel.KnockDecay;   // amortissement du recul : une vitesse v fait reculer de v / 12 case
         // --- Bond (les réglages chiffrés du sort sont dans Database : SkillDef du « bond »)
         const float LeapHeight = 1.1f;              // hauteur du saut au sommet, en cases (l'image monte, l'ombre reste au sol)
         const float LeapGrow = 0.15f;               // agrandissement de l'image au sommet
@@ -32,12 +30,15 @@ namespace Brumeval
         const float GhostEvery = 0.025f, GhostLife = 0.14f;   // images fantômes de la lame, qui s'estompent
         const float DustEvery = 0.07f, DustSpeed = 3.2f;      // poussière projetée vers l'extérieur
         const float TrailTurn = 0.5f;               // l'anneau de sillage tourne plus lentement que la lame
-        // --- Coup de base du héros contrôlé (façon hack'n'slash : chaque appui donne un coup, même dans le vide)
-        const float SwingReach = 0.5f;              // le coup vise et touche jusqu'à portée + 0,5 case
-        const float SwingArc = 100f;                // arc frontal d'un coup de mêlée, en degrés
-        const float SwingDot = 0.643f;              // cosinus de la moitié de cet arc (50°)
-        const float SwingClose = 0.35f;             // un ennemi collé au héros est toujours dans l'arc
-        const float SwingBuffer = 0.2f;             // un appui bref donné pendant la recharge du coup n'est pas perdu
+        // --- Coup de base des héros (bêta 0.10) : chaque appui donne un coup, même dans le vide, en trois temps :
+        // préparation (pose « armé »), contact (pose « frappe », dégâts, trace), récupération. Les réglages
+        // chiffrés sont dans Feel et dans les « combo » des classes (Database).
+        const int AtkNone = 0, AtkWindup = 1, AtkRecover = 2;
+        const int PoseNone = 0, PoseArmed = 1, PoseStrike = 2;
+        const float DeformSpeed = 18f;              // vitesse à laquelle un monstre prend sa pose d'annonce
+        static readonly Color LilacMote = new Color(0.82f, 0.72f, 1f, 0.9f);
+        static readonly Color AmberGlow = new Color(1f, 0.75f, 0.35f, 0.6f);
+        static readonly Color SlimePuddle = new Color(0.45f, 0.8f, 0.35f, 0.55f);
         const float ExitAssist = 1.2f;              // aide aux sorties : à moins de 1,2 case d'une case de sortie…
         const float ExitAssistDot = 0.3f;           // …si la manette pousse à peu près vers elle…
         const float ExitAssistPull = 0.6f;          // …le héros est tiré vers elle à 60 % de sa vitesse
@@ -181,6 +182,37 @@ namespace Brumeval
         float spinT, spinMove = 1f;
         SpriteRenderer blade, trail, blur;
         float attackWanted;           // le joueur a demandé un coup de base (heure limite de la demande)
+        // Coup de base en cours : état, numéro du coup dans le combo, temps écoulé et durée de l'état.
+        int atkState, atkStep, comboStep;
+        float atkT, atkDur, atkLock, comboUntil;
+        Vector2 atkDir = Vector2.down;
+        float lungeLeft;              // élan réel au contact : temps restant et vitesse
+        Vector2 lungeVel;
+        float basicXpRest;            // XP de l'attaque de base : reste à virgule
+        Sprite[] atkSheet;            // poses d'attaque (armé de face, frappe de face, armé de profil, frappe de profil), ou null
+        int poseKind;                 // pose tenue après un contact ou un sort
+        float poseT, poseHold, poseK = 1f;
+        // Dernier coup reçu : sens, nature, critique, donné par le héros contrôlé, dégâts.
+        Vector2 hitDir = Vector2.down;
+        int hitKind;
+        bool hitCrit, hitLead;
+        float hitDmg;
+        // Réaction au coup : écrasement et inclinaison brefs, flash (plein puis fondu).
+        float reactT = 10f, reactSx = 1f, reactSy = 1f, reactTilt;
+        float flashT = 10f, flashFull, flashFade, flashA = 1f;
+        float lastRot;
+        // Mort d'un monstre : sa façon de mourir, le sens du dernier coup, l'endroit.
+        DeathStyle deathStyle;
+        Vector2 deathDir, deathFrom;
+        int deathMotes;
+        public bool burst;            // mort par éclatement (coup énorme, élite)
+        // Annonce d'un monstre : déformation visée pendant la préparation, et interruption possible.
+        float castSx = 1f, castSy = 1f, castTilt;
+        float deformX = 1f, deformY = 1f, deformTilt;
+        bool winding;                 // en pleine préparation de son coup : un coup fort peut l'interrompre
+        float staggerSafeUntil;       // après une interruption, il ne peut plus être interrompu pendant un moment
+        bool eliteSeen;
+        public DmgNumber dmgNum;      // chiffre de dégâts posé sur lui en ce moment (pour le cumul)
         // Compagnon en train de rattraper le héros contrôlé
         bool catchUp;
         float catchUpSince;
@@ -210,6 +242,9 @@ namespace Brumeval
         }
 
         public bool Leaping { get { return leaping; } }
+
+        /// Sens du dernier coup reçu (de celui qui frappait vers ce combattant).
+        public Vector2 HitDir { get { return hitDir; } }
 
         // ------------------------------------------------------------------ création
 
@@ -275,6 +310,8 @@ namespace Brumeval
                 // Images de marche : chargées seulement pour les héros du groupe (mémoire de l'iPhone).
                 a.walk1 = Art.Sheet("heros_" + c.id + "_marche1", HeroUnits);
                 a.walk2 = Art.Sheet("heros_" + c.id + "_marche2", HeroUnits);
+                // Poses d'attaque (facultatives) : sans la feuille, les mêmes déformations se font sur l'image de repos.
+                a.atkSheet = Art.Sheet("heros_" + c.id + "_attaque", HeroUnits);
                 // Une seule des deux existe : on alterne simplement repos et cette image.
                 if (a.walk1 == null) { a.walk1 = a.walk2; a.walk2 = null; }
             }
@@ -473,6 +510,9 @@ namespace Brumeval
                 {
                     charges[i]++;
                     chargeAt[i] += cd;
+                    // L'ultime du héros contrôlé est de nouveau prêt : un petit carillon.
+                    var gm = Game.I;
+                    if (gm != null && gm.started && cls.skills[i].cat == SkillCat.Ultime && gm.Leader == this) gm.SfxOnce(Feel.SfxUltReady, "ui");
                 }
             }
         }
@@ -768,7 +808,8 @@ namespace Brumeval
                 crit = cls.crit + gearCrit + (cl > 0 ? Database.CritBase + Database.CritPerLv * (cl - 1) : 0f);
                 speed = cls.speed * (1f + gearMove); range = cls.range;
                 // Vitesse d'attaque de l'équipement : +10 % = des coups 10 % plus rapprochés.
-                interval = cls.interval / (1f + Mathf.Max(0f, gearAspd));
+                // Bêta 0.10 : durée moyenne d'un coup du combo (les vraies durées sont celles de cls.combo).
+                interval = cls.comboTime / (1f + Mathf.Max(0f, gearAspd));
             }
             else
             {
@@ -824,13 +865,20 @@ namespace Brumeval
             }
 
             if (team == Team.Party) mp = Mathf.Min(maxMp, mp + maxMp * 0.012f * Time.deltaTime);
-            // Recul après un coup reçu
+            if (Time.time < g.freezeUntil) return;          // arrêt sur image à l'impact
+            // Recul après un coup reçu : il part à la fin de l'arrêt sur image (pendant l'arrêt, le coup paraîtrait mou).
             if (knock.sqrMagnitude > 0.02f)
             {
                 Push(knock * Time.deltaTime);
                 knock = Vector2.Lerp(knock, Vector2.zero, KnockDecay * Time.deltaTime);
             }
-            if (Time.time < g.freezeUntil) return;          // arrêt sur image à l'impact
+            if (lungeLeft > 0f)
+            {
+                // Élan réel d'un coup de mêlée : le héros avance vraiment (les murs l'arrêtent).
+                float lungeStep = Mathf.Min(Time.deltaTime, lungeLeft);
+                lungeLeft -= lungeStep;
+                Push(lungeVel * lungeStep);
+            }
             if (Time.time < burnUntil && Time.time >= burnTickAt)
             {
                 // Brûlure : petits dégâts réguliers, sans arrêt sur image ni recul.
@@ -846,6 +894,7 @@ namespace Brumeval
                 AwardUse(mi, 0, g.Nearest(this, Database.MobXpRange) != null);
             }
             if (Time.time < dodgeUntil) { Push(dodgeDir * DodgeSpeed * Time.deltaTime); return; }
+            if (cls != null && atkState != AtkNone) TickSwing();
             if (Time.time < stunUntil || casting || leaping) return;    // en l'air ou en pleine action : rien d'autre
 
             if (team == Team.Enemy) EnemyThink();
@@ -1014,7 +1063,7 @@ namespace Brumeval
                 if (f == null || f.dead) continue;
                 Vector2 away = f.Pos - c;
                 if (away.magnitude > s.radius) continue;
-                if (g.Damage(this, f, power) > 0f) hits++;
+                if (g.Damage(this, f, power, Database.SfxHit, false, Feel.KindHeavy) > 0f) hits++;
                 if (f.dead || f.mob == null || f.mob.boss) continue;
                 if (s.slow > 0f) f.Slow(s.slow);
                 if (stuns) f.Stun(Database.BondStun);
@@ -1024,7 +1073,7 @@ namespace Brumeval
             }
             punch = 0.14f;
             Fx.Ring(c, s.radius, DustColor, 0.35f);
-            Fx.Ring(c, s.radius * 0.6f, new Color(1f, 1f, 1f, 0.6f), 0.15f);
+            Fx.Wave(c, s.radius * 2f, new Color(1f, 1f, 1f, 0.6f), 0.2f);
             g.Shake(0.12f);
             // XP de mobilité : le bond a servi s'il touche, ou s'il finit près d'un ennemi.
             if (idx >= 0) AwardUse(idx, hits, g.Nearest(this, Database.MobXpRange) != null);
@@ -1034,6 +1083,9 @@ namespace Brumeval
         /// compagnon qui réapparaît près du meneur). Réservé aux héros.
         public void CancelMotion()
         {
+            atkState = AtkNone;
+            poseKind = PoseNone;
+            lungeLeft = 0f;
             if (!leaping && !spinning && !flurry && !casting) return;
             StopAllCoroutines();
             EndLeap();
@@ -1044,15 +1096,98 @@ namespace Brumeval
 
         void LateUpdate()
         {
+            // Pose d'attaque d'un héros : « armé » pendant la préparation d'un coup (ou une visée), « frappe » un
+            // court instant après le contact. « poseAmount » = intensité des déformations (plus forte au coup 3).
+            int pose = PoseNone;
+            float poseAmount = 1f, poseAge = 0f;
+            bool halted = Halted;
+            if (cls != null && !dead && !leaping && !spinning)
+            {
+                if (atkState == AtkWindup)
+                {
+                    pose = PoseArmed;
+                    poseAmount = cls.ranged ? Feel.PoseShot / Feel.PoseSquash : (cls.combo[atkStep].heavy ? Feel.HeavyK : 1f);
+                }
+                else if (poseKind != PoseNone)
+                {
+                    // Pendant un arrêt sur image, le héros reste figé sur la pose « frappe », étirée.
+                    if (!halted) poseT += Time.deltaTime;
+                    if (poseT >= poseHold) poseKind = PoseNone;
+                    else
+                    {
+                        pose = poseKind;
+                        poseAmount = poseK;
+                        poseAge = poseT;
+                    }
+                }
+                else if (casting && !flurry) pose = PoseArmed;      // visée d'un ultime
+            }
+
             if (dying)
             {
-                // Monstre vaincu : il s'efface en rétrécissant un peu.
+                // Monstre vaincu : chacun meurt à sa façon (voir Die). Rien ne reste au sol.
                 deathT += Time.deltaTime;
-                float k = Mathf.Clamp01(deathT / DeathTime);
-                float sc = baseScale * (1f - 0.35f * k);
-                transform.localScale = new Vector3(sc, sc, 1f);
-                sr.color = new Color(1f, 1f, 1f, 1f - k);
-                if (k >= 1f) { dying = false; sr.enabled = false; }
+                float alpha = 1f, dsx = baseScale, dsy = baseScale, drot = 0f;
+                bool gone = false;
+                switch (deathStyle)
+                {
+                    case DeathStyle.Projete:
+                        // Il glisse dans le sens du coup, bascule sur le flanc, puis s'efface.
+                        float slide = Mathf.Clamp01(deathT / Feel.ThrowTime);
+                        if (deathT < Feel.ThrowTime) Push(deathDir * (Feel.ThrowDist / Feel.ThrowTime * Time.deltaTime));
+                        drot = Feel.ThrowTilt * slide * (deathDir.x >= 0f ? -1f : 1f);
+                        alpha = 1f - Mathf.Clamp01((deathT - Feel.ThrowTime) / (Feel.ThrowLife - Feel.ThrowTime));
+                        gone = deathT >= Feel.ThrowLife;
+                        break;
+                    case DeathStyle.Pouf:
+                        // Il s'aplatit, puis s'efface.
+                        float flat = Mathf.Clamp01(deathT / Feel.PoufTime);
+                        dsx *= Mathf.Lerp(1f, Feel.PoufWide, flat);
+                        dsy *= Mathf.Lerp(1f, Feel.PoufSquash, flat);
+                        alpha = 1f - Mathf.Clamp01((deathT - Feel.PoufTime) / (Feel.PoufLife - Feel.PoufTime));
+                        gone = deathT >= Feel.PoufLife;
+                        break;
+                    case DeathStyle.Eclabousse:
+                        // Il gonfle et disparaît d'un coup (les gouttelettes et la flaque sont lancées par Die).
+                        float puff = Mathf.Lerp(1f, Feel.SplashGrow, Mathf.Clamp01(deathT / Feel.SplashTime));
+                        dsx *= puff;
+                        dsy *= puff;
+                        gone = deathT >= Feel.SplashTime;
+                        break;
+                    case DeathStyle.Eclatement:
+                        alpha = 1f - Mathf.Clamp01(deathT / Feel.BurstLife);
+                        gone = deathT >= Feel.BurstLife;
+                        break;
+                    case DeathStyle.Dissolution:
+                        // Boss : il monte doucement et s'efface en grandissant, des lueurs s'en échappent.
+                        float melt = Mathf.Clamp01(deathT / Feel.DissolveLife);
+                        transform.position = new Vector3(deathFrom.x, deathFrom.y + Feel.DissolveRise * melt, 0f);
+                        dsx *= 1f + Feel.DissolveGrow * melt;
+                        dsy *= 1f + Feel.DissolveGrow * melt;
+                        alpha = 1f - melt;
+                        int motesWanted = Mathf.FloorToInt(melt * Feel.DissolveMotes);
+                        while (deathMotes < motesWanted)
+                        {
+                            deathMotes++;
+                            Vector2 moteAt = deathFrom + Random.insideUnitCircle * halfH;
+                            Fx.Particle(moteAt, new Vector2(Random.Range(-0.3f, 0.3f), Random.Range(0.8f, 1.6f)), deathMotes % 2 == 0 ? LilacMote : Color.white, 0.18f, 0.9f, 0f);
+                        }
+                        gone = melt >= 1f;
+                        break;
+                    default:
+                        // Fondu simple : il s'efface en rétrécissant un peu.
+                        float fade = Mathf.Clamp01(deathT / Feel.DeathFade);
+                        dsx *= 1f - 0.35f * fade;
+                        dsy *= 1f - 0.35f * fade;
+                        alpha = 1f - fade;
+                        gone = fade >= 1f;
+                        break;
+                }
+                transform.localScale = new Vector3(dsx, dsy, 1f);
+                transform.localRotation = Quaternion.Euler(0f, 0f, drot);
+                lastRot = drot;
+                sr.color = new Color(1f, 1f, 1f, Mathf.Clamp01(alpha));
+                if (gone) { dying = false; sr.enabled = false; }
             }
             else if (!dead)
             {
@@ -1064,6 +1199,47 @@ namespace Brumeval
                 if (walk1 != null) StepWalk(moving, moved);
                 punch = Mathf.MoveTowards(punch, 0f, Time.deltaTime * 1.2f);
                 float sx = baseScale * (1f + punch * 0.5f), sy = baseScale * (1f + bob + punch);
+                float rot = 0f;
+
+                // Pose d'attaque d'un héros : écrasé en se préparant, étiré au contact, penché de profil.
+                bool profile = Mathf.Abs(facing.x) > Mathf.Abs(facing.y);
+                float side = facing.x >= 0f ? 1f : -1f;
+                if (pose == PoseArmed)
+                {
+                    sx *= 1f + Feel.PoseSquash * poseAmount;
+                    sy *= 1f - Feel.PoseSquash * poseAmount;
+                    if (profile) rot += side * Feel.PoseTiltBack * poseAmount;
+                }
+                else if (pose == PoseStrike)
+                {
+                    float stretch = Feel.PoseStretch * poseAmount * (1f - Mathf.Clamp01(poseAge / Feel.PoseScaleBack));
+                    sx *= 1f - stretch;
+                    sy *= 1f + stretch;
+                    if (profile) rot -= side * Feel.PoseTiltFwd * poseAmount * (1f - Mathf.Clamp01(poseAge / Feel.PoseTiltReturn));
+                }
+
+                // Réaction à un coup reçu : écrasement et inclinaison à l'opposé du coup, qui reviennent vite.
+                if (reactT < Feel.ReactTime)
+                {
+                    if (!halted) reactT += Time.deltaTime;
+                    float back = 1f - Mathf.Clamp01(reactT / Feel.ReactTime);
+                    sx *= Mathf.Lerp(1f, reactSx, back);
+                    sy *= Mathf.Lerp(1f, reactSy, back);
+                    rot += reactTilt * back;
+                }
+
+                // Annonce d'un monstre : il se ramasse, gonfle ou se cabre pendant qu'il prépare son coup.
+                if (mob != null)
+                {
+                    float ease = 1f - Mathf.Exp(-DeformSpeed * Time.deltaTime);
+                    deformX = Mathf.Lerp(deformX, casting ? castSx : 1f, ease);
+                    deformY = Mathf.Lerp(deformY, casting ? castSy : 1f, ease);
+                    deformTilt = Mathf.Lerp(deformTilt, casting ? castTilt * (facing.x > 0.05f ? 1f : -1f) : 0f, ease);
+                    sx *= deformX;
+                    sy *= deformY;
+                    rot += deformTilt;
+                }
+
                 if (leaping)
                 {
                     // Trajectoire en cloche : l'image monte puis redescend, un peu agrandie au sommet.
@@ -1081,12 +1257,21 @@ namespace Brumeval
                     }
                 }
                 transform.localScale = new Vector3(sx, sy, 1f);
+                if (Mathf.Abs(rot - lastRot) > 0.01f)
+                {
+                    // L'image penche ; la barre de vie et le nom, eux, restent droits.
+                    lastRot = rot;
+                    transform.localRotation = Quaternion.Euler(0f, 0f, rot);
+                    var upright = Quaternion.Euler(0f, 0f, -rot);
+                    hpBar.transform.localRotation = upright;
+                    if (label != null) label.transform.localRotation = upright;
+                }
             }
             lastPos = Pos;
 
             sr.sortingOrder = 2000 - Mathf.RoundToInt(Pos.y * 10f);
-            // En plein bond, le héros garde la direction de son saut.
-            if (!casting && !leaping && target != null && !target.dead && (target.Pos - Pos).sqrMagnitude < range * range * 1.6f) facing = (target.Pos - Pos).normalized;
+            // En plein bond ou en plein coup, le héros garde sa direction.
+            if (!casting && !leaping && atkState == AtkNone && target != null && !target.dead && (target.Pos - Pos).sqrMagnitude < range * range * 1.6f) facing = (target.Pos - Pos).normalized;
             if (dirSprites != null)
             {
                 int d = Mathf.Abs(facing.x) > Mathf.Abs(facing.y) ? (facing.x < 0 ? 2 : 3) : (facing.y > 0 ? 1 : 0);
@@ -1099,7 +1284,18 @@ namespace Brumeval
                     d = SpinOrder[step % 4];
                     prev = SpinOrder[(step + 3) % 4];
                 }
-                sr.sprite = WalkSheet()[d];
+                Sprite img = WalkSheet()[d];
+                bool mirror = false;
+                if (pose != PoseNone && atkSheet != null && d != 1)
+                {
+                    // Feuille d'attaque : armé puis frappe, de face (ligne du haut) et de profil droit (ligne du
+                    // bas). Le profil gauche est le droit en miroir ; de dos, l'image de repos suffit (l'arme est
+                    // cachée par le corps, la trace de lame fait le coup).
+                    img = atkSheet[(d == 0 ? 0 : 2) + (pose == PoseStrike ? 1 : 0)];
+                    mirror = d == 2;
+                }
+                sr.sprite = img;
+                if (sr.flipX != mirror) sr.flipX = mirror;
                 bool blurOn = spinning && !dead;
                 if (blurOn && blur == null)
                 {
@@ -1142,17 +1338,23 @@ namespace Brumeval
             bool hit = !dead && Time.time < flashUntil;
             if (!dead)
             {
-                // Teinte : rouge bref sur un héros touché ; pour un monstre, le flash blanc passe par-dessus.
+                // Teinte : rouge bref sur un héros touché ; pour un monstre, le flash passe par-dessus.
                 Color c = casting ? castTint : tint;
                 if (hit && (team == Team.Party || flash == null)) c = HeroHurt;
                 sr.color = c;
             }
             if (flash != null)
             {
-                bool on = hit && team == Team.Enemy;
+                // Flash du monstre touché : sa silhouette à la couleur du flash (blanc, rouge pâle sur le Cerf),
+                // pleine un instant puis en fondu. À la mort : un flash plein, très bref.
+                bool on = team == Team.Enemy && flashT < flashFull + flashFade && (!dead || dying);
                 if (flash.enabled != on) flash.enabled = on;
                 if (on)
                 {
+                    if (!halted) flashT += Time.deltaTime;
+                    float fa = flashT <= flashFull ? 1f : 1f - (flashT - flashFull) / Mathf.Max(0.01f, flashFade);
+                    Color fc = mob.flash;
+                    flash.color = new Color(fc.r, fc.g, fc.b, flashA * Mathf.Clamp01(fa));
                     flash.sprite = sr.sprite;
                     flash.flipX = sr.flipX;
                     flash.sortingOrder = sr.sortingOrder + 1;
@@ -1254,22 +1456,30 @@ namespace Brumeval
             var g = Game.I;
             Vector2 m = g.hud.joy + InputBridge.KeyboardMove();
             float mv = MoveMult;                            // ralenti pendant un tourbillon
-            Vector2 beforeStep = Pos;
-            Move(m, mv);
-            CornerSlide(m, beforeStep, mv);
-            // Aide aux sorties : près d'un couloir de sortie, si la manette pousse vers lui, le héros y glisse
-            // (au téléphone, viser un couloir étroit au pixel près est pénible).
-            Vector2 exitCell;
-            if (m.sqrMagnitude > 0.04f && World.ExitNear(Pos, ExitAssist, out exitCell))
+            // Pendant la préparation d'un coup, et au tout début de la récupération d'un coup de mêlée, le héros
+            // ne se déplace pas. Ensuite, pousser la manette coupe la récupération : il repart aussitôt.
+            if (!SwingLocked)
             {
-                Vector2 toExit = exitCell - Pos;
-                if (toExit.sqrMagnitude > 0.01f && Vector2.Dot(toExit.normalized, m.normalized) > ExitAssistDot) MoveToward(exitCell, ExitAssistPull * mv);
+                if (atkState == AtkRecover && !cls.ranged && m.sqrMagnitude > 0.04f) EndSwing();
+                Vector2 beforeStep = Pos;
+                Move(m, mv);
+                CornerSlide(m, beforeStep, mv);
+                // Aide aux sorties : près d'un couloir de sortie, si la manette pousse vers lui, le héros y glisse
+                // (au téléphone, viser un couloir étroit au pixel près est pénible).
+                Vector2 exitCell;
+                if (m.sqrMagnitude > 0.04f && World.ExitNear(Pos, ExitAssist, out exitCell))
+                {
+                    Vector2 toExit = exitCell - Pos;
+                    if (toExit.sqrMagnitude > 0.01f && Vector2.Dot(toExit.normalized, m.normalized) > ExitAssistDot) MoveToward(exitCell, ExitAssistPull * mv);
+                }
             }
             target = g.Nearest(this, SkillTargetRange);
             // Près d'un PNJ, du coffre ou d'un allié à relever (et sans ennemi proche), le gros bouton ne frappe pas.
             if (g.hud.ActionMode != Hud.ActAttack) { attackWanted = 0f; return; }
-            if (g.hud.attackHeld || InputBridge.Held(GKey.Attack)) attackWanted = Time.time + SwingBuffer;
+            if (g.hud.attackHeld || InputBridge.Held(GKey.Attack)) attackWanted = Time.time + Feel.SwingBuffer;
             if (Time.time >= attackWanted) return;
+            // Un coup est déjà en cours : l'appui est gardé en mémoire et servi dès qu'il finit.
+            if (atkState != AtkNone) return;
             // Chaque appui donne un coup, au rythme de la vitesse d'attaque, qu'il y ait une cible ou non.
             // Manette au repos et ennemi à moins de 4 cases, mais hors de portée : le héros s'approche d'abord.
             if (m.sqrMagnitude < 0.01f && target != null)
@@ -1278,6 +1488,52 @@ namespace Brumeval
                 if (d > range + 0.2f && d <= AutoApproach) { MoveToward(target.Pos, mv); return; }
             }
             if (Swing(m)) attackWanted = 0f;        // coup donné : la demande est servie (le maintien la renouvelle)
+        }
+
+        /// Vrai tant qu'un coup de base retient le héros sur place : pendant toute la préparation, et pendant le
+        /// court début de la récupération d'un coup de mêlée (un tireur, lui, marche dès que le tir est parti).
+        bool SwingLocked
+        {
+            get { return atkState == AtkWindup || (atkState == AtkRecover && !cls.ranged && atkT < atkLock); }
+        }
+
+        /// Vitesse d'attaque du moment : équipement, et Colosse (+25 %). Les durées d'un coup sont divisées par elle.
+        float Haste
+        {
+            get { return (1f + Mathf.Max(0f, gearAspd)) * (Time.time < colossusUntil ? Database.ColosseHaste : 1f); }
+        }
+
+        /// Fait avancer le coup de base en cours : la préparation mène au contact, la récupération à la fin.
+        /// Un étourdissement ou une autre action le coupe.
+        void TickSwing()
+        {
+            if (Time.time < stunUntil || casting || leaping || spinning || flurry) { EndSwing(); return; }
+            atkT += Time.deltaTime;
+            if (atkState == AtkWindup)
+            {
+                if (atkT >= atkDur) SwingContact();
+            }
+            else if (atkT >= atkDur) EndSwing();
+        }
+
+        /// Fin d'un coup de base, ou coupure (manette, mobilité, compétence, étourdissement). Le combo reste
+        /// ouvert un court instant : il ne repart du premier coup que par le temps.
+        void EndSwing()
+        {
+            if (atkState == AtkNone) return;
+            atkState = AtkNone;
+            poseKind = PoseNone;
+            comboUntil = Mathf.Max(Time.time, nextAttack) + Feel.ComboWindow;
+        }
+
+        /// Montre une pose d'attaque (« kind » : PoseArmed ou PoseStrike) pendant « hold » secondes, avec des
+        /// déformations d'intensité « k ».
+        void ShowPose(int kind, float k, float hold)
+        {
+            poseKind = kind;
+            poseK = k;
+            poseT = 0f;
+            poseHold = hold;
         }
 
         /// Aide aux passages étroits. Le héros a un rayon de 0,28 case : devant un passage d'une seule case, il
@@ -1324,6 +1580,7 @@ namespace Brumeval
         {
             var g = Game.I;
             var leader = g.Leader;
+            if (SwingLocked) return;                        // en plein coup : il ne bouge pas
             float dl = (leader.Pos - Pos).magnitude;
             // Le héros contrôlé peut bondir loin : trop distancé, le compagnon lâche tout et court le rejoindre ;
             // vraiment trop loin (ou coincé derrière un obstacle), il réapparaît à côté de lui.
@@ -1550,6 +1807,11 @@ namespace Brumeval
                 // Le boss laisse le temps d'engager le combat avant sa première attaque spéciale.
                 if (target != null && mob.boss) nextSpecial = Mathf.Max(nextSpecial, Time.time + 2.5f);
                 if (target != null) AlertPack(target);      // un membre a repéré quelqu'un : toute la meute attaque
+                if (target != null && elite && !eliteSeen)
+                {
+                    eliteSeen = true;
+                    g.Sfx(Feel.SfxEliteShow, null);
+                }
             }
 
             if (target == null)
@@ -1659,37 +1921,55 @@ namespace Brumeval
             }
         }
 
-        /// Morsure annoncée (loups) : petit recul, puis bond. Le coup ne porte que si la cible est encore
-        /// à portée à la fin du bond : on peut l'éviter en s'écartant ou en esquivant.
+        /// Coup annoncé d'un monstre ordinaire : il se ramasse (ou gonfle, ou recule) pendant « windup » secondes,
+        /// teinté d'ambre, puis bondit. Le coup ne porte que si la cible est encore à portée à la fin du bond :
+        /// on peut l'éviter en s'écartant ou en esquivant. Un coup fort du héros contrôlé pendant la préparation
+        /// l'interrompt (voir TryInterrupt).
         IEnumerator Bite(Actor t)
         {
             casting = true;
+            winding = true;
             castTint = WindupTint;
+            castSx = mob.windSx;
+            castSy = mob.windSy;
+            castTilt = 0f;
             nextAttack = Time.time + MobInterval() + mob.windup;
             Vector2 dir = (t.Pos - Pos).normalized;
             if (dir.sqrMagnitude < 0.01f) dir = Vector2.down;
             facing = dir;
+            Game.I.CombatSfx(mob.sfxAnnounce, null, null);
 
             float e = 0f;
             while (e < mob.windup)
             {
                 if (!Halted)
                 {
-                    if (Time.time < stunUntil) { casting = false; yield break; }     // étourdi : la morsure est annulée
-                    Push(-dir * WindupBackSpeed * Time.deltaTime);
+                    if (Time.time < stunUntil) { casting = false; winding = false; yield break; }     // étourdi : le coup est annulé
+                    if (mob.windBack > 0f) Push(-dir * mob.windBack * Time.deltaTime);
+                    if (mob.windPulses > 0)
+                    {
+                        // Il gonfle par à-coups (slime).
+                        float beat = Mathf.Abs(Mathf.Sin(e / mob.windup * Mathf.PI * mob.windPulses));
+                        castSx = Mathf.Lerp(1f, mob.windSx, beat);
+                        castSy = Mathf.Lerp(1f, mob.windSy, beat);
+                    }
                     e += Time.deltaTime;
                 }
                 yield return null;
             }
 
+            winding = false;
+            castSx = 1f;
+            castSy = 1f;
             punch = 0.14f;
             e = 0f;
+            float jump = mob.lunge / LungeTime;
             while (e < LungeTime)
             {
                 if (!Halted)
                 {
                     if (Time.time < stunUntil) { casting = false; yield break; }
-                    Push(dir * LungeSpeed * Time.deltaTime);
+                    Push(dir * jump * Time.deltaTime);
                     e += Time.deltaTime;
                 }
                 yield return null;
@@ -1697,6 +1977,17 @@ namespace Brumeval
 
             if (t != null && !t.dead && (t.Pos - Pos).magnitude <= range + 0.3f) Game.I.Damage(this, t, 1f);
             casting = false;
+        }
+
+        /// Un coup 3 ou un critique du héros contrôlé, pendant la préparation d'un monstre ordinaire, annule son
+        /// attaque : il vacille un instant (petite étoile au-dessus de lui). Ensuite il ne peut plus être
+        /// interrompu pendant 2 s. Jamais un boss.
+        void TryInterrupt()
+        {
+            if (!winding || dead || mob == null || mob.boss || Time.time < staggerSafeUntil) return;
+            staggerSafeUntil = Time.time + Feel.InterruptStun + Feel.InterruptImmune;
+            Stun(Feel.InterruptStun);
+            Fx.Spark(Pos + Vector2.up * (halfH + 0.3f), 0.5f, Color.white, 0.2f);
         }
 
         // ------------------------------------------------------------------ boss
@@ -1739,8 +2030,19 @@ namespace Brumeval
         {
             casting = true;
             castTint = BossCastTint;
+            // Il se cabre pendant l'annonce (penché en arrière, étiré), puis retombe.
+            castSx = 1f;
+            castSy = 1f + Feel.CerfRearStretch;
+            castTilt = Feel.CerfRearTilt;
+            Game.I.CombatSfx(mob.sfxAnnounce, null, null);
             Fx.Zone(Pos, mob.slamRadius, mob.slamDelay);
             yield return Wait(mob.slamDelay);
+            castSy = 1f;
+            castTilt = 0f;
+            reactSx = 1.1f;
+            reactSy = 0.9f;
+            reactTilt = 0f;
+            reactT = 0f;
             SlamHit(mob.slamRadius, mob.slamMult);
             if (phase2)
             {
@@ -1780,7 +2082,25 @@ namespace Brumeval
             float len = 0f;
             while (len < mob.chargeLength && World.Walkable(Pos + dir * (len + 0.25f), BodyRadius)) len += 0.25f;
             Fx.Line(Pos, Pos + dir * (len + 0.4f), mob.chargeWidth * 1.6f, mob.chargeDelay);
-            yield return Wait(mob.chargeDelay);
+            // Tête baissée pendant l'annonce, de la poussière aux sabots.
+            castSx = 1f;
+            castSy = 1f;
+            castTilt = -Feel.CerfHeadTilt;
+            float waited = 0f, dustAt = 0f;
+            while (waited < mob.chargeDelay)
+            {
+                if (!Halted)
+                {
+                    waited += Time.deltaTime;
+                    if (waited >= dustAt)
+                    {
+                        dustAt += Feel.CerfDustEvery;
+                        Fx.Dust(Pos + Vector2.down * (halfH * 0.7f), -dir * 1.5f + Vector2.up * 0.4f, DustColor);
+                    }
+                }
+                yield return null;
+            }
+            castTilt = 0f;
 
             for (int i = 0; i < chargeHit.Length; i++) chargeHit[i] = false;
             var g = Game.I;
@@ -1893,57 +2213,113 @@ namespace Brumeval
             Game.I.Damage(this, t, 1f);
         }
 
-        /// Ennemi que vise le coup de base d'un héros : le plus proche à portée + 0,5 case (null s'il n'y en a pas).
-        Actor SwingTarget()
+        /// Ennemi que vise le coup de base d'un héros : le plus proche à portée + 0,5 case (plus la portée en
+        /// plus du coup), ou null s'il n'y en a pas.
+        Actor SwingTarget(float extra)
         {
-            return Game.I.Nearest(this, range + SwingReach);
+            return Game.I.Nearest(this, range + Feel.SwingReach + extra);
         }
 
-        /// Coup (ou tir) de base d'un héros : il part TOUJOURS, qu'il y ait une cible ou non (animation, trace de
-        /// lame, son de la classe). Il vise l'ennemi le plus proche à portée ; sinon la direction « dir » (manette),
-        /// sinon droit devant. Mêlée : tous les ennemis dans un arc frontal d'environ 100° sont touchés.
-        /// Distance : un tir part dans la direction visée. C'est la compétence de l'emplacement Attaque : elle rend
-        /// des PM quand elle touche et gagne de l'XP comme les autres. Renvoie faux si le coup n'est pas encore prêt.
+        /// Coup (ou tir) de base d'un héros : il part TOUJOURS, qu'il y ait une cible ou non (pose, trace de lame,
+        /// son de la classe), et il fait avancer le combo. La pose « armé » apparaît tout de suite ; les dégâts
+        /// tombent au contact, à la fin de la courte préparation (voir SwingContact). Il vise l'ennemi le plus
+        /// proche à portée ; sinon la direction « dir » (manette), sinon droit devant. C'est la compétence de
+        /// l'emplacement Attaque. Renvoie faux si le coup ne peut pas partir maintenant.
         public bool Swing(Vector2 dir)
         {
             if (cls == null || dead || spinning || leaping || flurry || casting) return false;    // la toupie remplace les coups
+            if (atkState != AtkNone) return false;
             if (Time.time < nextAttack || Time.time < stunUntil || Time.time < dodgeUntil) return false;
             var g = Game.I;
-            // Colosse : +25 % de vitesse d'attaque.
-            nextAttack = Time.time + interval / (Time.time < colossusUntil ? Database.ColosseHaste : 1f);
-            punch = 0.12f;
+            // En mêlée les coups vont par trois ; après un temps sans frapper, on repart du premier.
+            if (Time.time > comboUntil || comboStep >= cls.combo.Length) comboStep = 0;
+            atkStep = comboStep;
+            comboStep = (comboStep + 1) % cls.combo.Length;
+            var hit = cls.combo[atkStep];
 
-            Actor t = SwingTarget();
+            Actor t = SwingTarget(hit.reachBonus);
             if (t != null && (t.Pos - Pos).sqrMagnitude > 0.0001f) dir = t.Pos - Pos;
             else if (dir.sqrMagnitude < 0.05f) dir = facing;
             if (dir.sqrMagnitude < 0.0001f) dir = Vector2.down;
             dir.Normalize();
             facing = dir;
+            atkDir = dir;
 
-            int bi = bar[Database.SlotAttack];
-            float power = bi >= 0 ? Power(bi) : 1f;
+            float haste = Haste;
+            atkState = AtkWindup;
+            atkT = 0f;
+            atkDur = hit.windup / haste;
+            atkLock = hit.moveCancel;
+            // Le coup suivant ne part pas avant la fin de celui-ci, même si la récupération est coupée par un
+            // déplacement ou une esquive : couper ne fait pas frapper plus vite.
+            nextAttack = Time.time + (hit.windup + hit.recover) / haste;
             basicCount++;
-            // Son propre à la classe au départ du coup ou du tir (l'impact générique se joue quand le coup porte).
-            g.CombatSfx(cls.sfxAttack, null, this);
+            // Son du geste, propre à la classe et au coup du combo (l'impact se joue quand le coup porte).
+            g.CombatSfx(cls.sfxSwing[atkStep], cls.sfxAttack, this);
+            // Coup 3 : petit éclat blanc sur l'arme pendant l'élan.
+            if (hit.heavy) Fx.Ring(Pos + dir * 0.45f + Vector2.up * 0.25f, Feel.WeaponGlint * 0.5f, new Color(1f, 1f, 1f, 0.85f), 0.1f);
+            return true;
+        }
+
+        /// Contact du coup de base : pose « frappe », élan vers l'avant, trace de lame, et les dégâts. Mêlée : tous
+        /// les ennemis dans l'arc frontal du coup sont touchés. Distance : le tir part dans la direction visée.
+        void SwingContact()
+        {
+            var g = Game.I;
+            var hit = cls.combo[atkStep];
+            atkState = AtkRecover;
+            atkT = 0f;
+            atkDur = hit.recover / Haste;
+            bool lead = g.Leader == this;
+            int bi = bar[Database.SlotAttack];
+            float power = (bi >= 0 ? Power(bi) : 1f) * hit.power;
+
+            // On vise de nouveau au moment du contact : la cible a pu bouger pendant la préparation.
+            Vector2 dir = atkDir;
+            Actor t = SwingTarget(hit.reachBonus);
+            if (t != null && (t.Pos - Pos).sqrMagnitude > 0.0001f) dir = (t.Pos - Pos).normalized;
+            facing = dir;
+            atkDir = dir;
+            punch = 0.06f;
 
             if (cls.ranged)
             {
+                ShowPose(PoseStrike, 1f, Feel.PoseShotHold);
                 // Palier 5 du Carreau : 1 tir sur 4 traverse. Les PM et l'XP arrivent à l'impact (ProjectileLanded).
                 int pierce = Step(bi, "carreau", Database.SkillStep1) && basicCount % Database.CarreauPierceEvery == 0 ? Database.PierceAll : 0;
                 if (t != null) Projectile.Spawn(this, t, power, cls.color, 0f, 0f, cls.sfxImpact, bi, pierce);
                 else Projectile.SpawnFree(this, dir, range, power, cls.color, cls.sfxImpact, bi, pierce);
-                return true;
+                // Lueur à la couleur de la classe au bout de l'arme, d'où part le tir.
+                Fx.Ring(Pos + dir * 0.45f, 0.3f, new Color(cls.color.r, cls.color.g, cls.color.b, lead ? 0.7f : 0.4f), 0.12f);
+                return;
             }
 
-            // Mêlée : trace de lame devant le héros, puis tout ce qui est dans l'arc prend le coup.
-            Fx.Slash(Pos, dir, range + SwingReach, SwingArc, Color.Lerp(cls.color, Color.white, 0.6f));
-            // Palier 5 de la Taille : 1 coup sur 3 a un arc plus large et plus long.
-            bool wide = Step(bi, "taille", Database.SkillStep1) && basicCount % Database.TailleArcEvery == 0;
-            float reach = wide ? Mathf.Max(range + SwingReach, Database.TailleArcRange + SwingReach) : range + SwingReach;
-            float minDot = wide ? Database.TailleArcDot : SwingDot;
-            if (wide) Fx.Ring(Pos + dir * 0.6f, reach, new Color(1f, 0.8f, 0.5f, 0.4f), 0.2f);
-            bool stuns = Step(bi, "coup_ecu", Database.SkillStep1) && basicCount % Database.EcuStunEvery == 0;      // palier 5
-            bool twice = Step(bi, "lames_jumelles", Database.SkillStep1) && Random.value < Database.LamesDoubleChance;   // palier 5
+            ShowPose(PoseStrike, hit.heavy ? Feel.HeavyK : 1f, Mathf.Max(Feel.PoseTiltReturn, atkDur * 0.5f));
+            // Élan réel : le héros avance vraiment (voir Update), sans traverser l'ennemi visé.
+            float advance = hit.lunge;
+            if (t != null) advance = Mathf.Min(advance, Mathf.Max(0f, (t.Pos - Pos).magnitude - Feel.LungeStop));
+            if (advance > 0.01f)
+            {
+                lungeVel = dir * (advance / Feel.LungeTime);
+                lungeLeft = Feel.LungeTime;
+            }
+
+            // Paliers 5 : la Taille élargit et allonge le 3e coup, le Coup d'écu l'étourdit, les Lames jumelles
+            // ont une chance de frapper deux fois.
+            bool wide = hit.heavy && Step(bi, "taille", Database.SkillStep1);
+            float arcDeg = wide ? Feel.TailleArcP5 : hit.arc;
+            float reach = range + Feel.SwingReach + hit.reachBonus + (wide ? Feel.TailleReachP5 : 0f);
+            float minDot = Mathf.Cos(arcDeg * 0.5f * Mathf.Deg2Rad);
+            bool stuns = hit.heavy && Step(bi, "coup_ecu", Database.SkillStep1);
+            bool twice = Step(bi, "lames_jumelles", Database.SkillStep1) && Random.value < Database.LamesDoubleChance;
+
+            // Trace de lame : elle apparaît au contact. Coup vers le haut : derrière le héros ; sinon devant.
+            // Le 2e coup balaie dans l'autre sens. Un compagnon : trace plus discrète.
+            int order = dir.y > 0.5f ? sr.sortingOrder - 1 : 5500;
+            Fx.SlashArc(Pos, dir, reach, arcDeg, Color.Lerp(cls.color, Color.white, 0.6f), hit.heavy, atkStep == 1, order,
+                lead ? 1f : Feel.AllyFxAlpha, lead ? 1f : Feel.AllyFxScale);
+
+            int kind = hit.heavy ? Feel.KindHeavy : Feel.KindNormal;
             var foes = g.Foes(this);
             int hits = 0;
             float dealt = 0f;
@@ -1954,26 +2330,34 @@ namespace Brumeval
                 Vector2 to = f.Pos - Pos;
                 float fd = to.magnitude;
                 // Un ennemi collé au héros est toujours dans l'arc.
-                if (fd > reach || (fd > SwingClose && Vector2.Dot(to / fd, dir) < minDot)) continue;
-                float d = g.Damage(this, f, power);
+                if (fd > reach || (fd > Feel.SwingClose && Vector2.Dot(to / fd, dir) < minDot)) continue;
+                float d = g.Damage(this, f, power, cls.sfxImpact, false, kind);
                 if (d <= 0f) continue;
                 hits++;
                 dealt += d;
-                if (twice && !f.dead) dealt += g.Damage(this, f, power);
+                if (twice && !f.dead) dealt += g.Damage(this, f, power, cls.sfxImpact, false, kind);
                 if (stuns && !f.dead) f.Stun(Database.EcuStun);
             }
-            BasicLanded(bi, t, dealt, hits);
-            return true;
+            BasicLanded(bi, t, dealt, hits, hit.power);
         }
 
         /// Un coup de base a porté : PM rendus, XP de l'attaque, et effets de palier qui dépendent des dégâts.
-        void BasicLanded(int bi, Actor t, float dealt, int hits)
+        /// « hitPower » : puissance du coup dans le combo. Les PM, les PV par coup et l'XP sont à sa mesure : les
+        /// coups du combo sont plus nombreux et plus légers qu'avant, le gain par seconde ne change pas.
+        void BasicLanded(int bi, Actor t, float dealt, int hits, float hitPower)
         {
             if (bi < 0 || hits <= 0 || dead) return;
             var s = cls.skills[bi];
-            mp = Mathf.Min(maxMp, mp + s.pmHit + gearManaHit);
-            if (gearLifeHit > 0f) Heal(gearLifeHit, false);     // « PV par coup » de l'équipement
-            AwardUse(bi, hits, false);
+            mp = Mathf.Min(maxMp, mp + (s.pmHit + gearManaHit) * hitPower);
+            if (gearLifeHit > 0f) Heal(gearLifeHit * hitPower, false);      // « PV par coup » de l'équipement
+            // L'XP d'une compétence est entière : la part à virgule est gardée pour le coup suivant.
+            basicXpRest += Database.BaseXp * hitPower;
+            if (basicXpRest >= 1f)
+            {
+                int whole = Mathf.FloorToInt(basicXpRest);
+                basicXpRest -= whole;
+                GainSkillXp(bi, whole);
+            }
             if (dealt <= 0f) return;
             if (Step(bi, "trait_lumineux", Database.SkillStep1))
             {
@@ -1995,7 +2379,7 @@ namespace Brumeval
         {
             if (cls == null || i < 0 || i >= cls.skills.Length) return;
             var s = cls.skills[i];
-            if (s.cat == SkillCat.Attaque) { BasicLanded(i, t, dealt, hits); return; }
+            if (s.cat == SkillCat.Attaque) { BasicLanded(i, t, dealt, hits, cls.combo[0].power); return; }
             if (Step(i, "boule_feu", Database.SkillStep1))
             {
                 // Palier 5 de la Boule de feu : le sol brûle 2 s à l'endroit de l'explosion.
@@ -2026,9 +2410,9 @@ namespace Brumeval
             // Pendant un tourbillon, seule la mobilité reste possible (toupie puis saut dans la meute suivante).
             if (spinning && s.cat != SkillCat.Mobilite) return false;
             RefillCharges();
-            if (charges[i] <= 0) { if (isLeader) g.hud.Toast("Pas encore prêt"); return false; }
+            if (charges[i] <= 0) { if (isLeader) { g.SfxOnce(Feel.SfxUiNo, null); g.hud.Toast("Pas encore prêt"); } return false; }
             float cost = Cost(i);
-            if (mp < cost) { if (isLeader) g.hud.Toast("Pas assez de PM"); return false; }
+            if (mp < cost) { if (isLeader) { g.SfxOnce(Feel.SfxUiNo, null); g.hud.Toast("Pas assez de PM"); } return false; }
 
             float power = Power(i);
             bool step1 = skillLv[i] >= Database.SkillStep1;        // palier 5 atteint
@@ -2047,10 +2431,15 @@ namespace Brumeval
             bool useful = false, later = false;
             bool foeNear = g.Nearest(this, Database.BuffXpRange) != null;
             var foes = g.Foes(this);
+            // Une compétence (ou une mobilité) coupe le coup de base en cours, préparation comprise.
+            EndSwing();
+            lungeLeft = 0f;
+            // Nature des coups de cette compétence : un ultime frappe plus fort à l'écran qu'un coup appuyé.
+            int kind = s.cat == SkillCat.Ultime ? Feel.KindUlt : Feel.KindHeavy;
             switch (s.kind)
             {
                 case SkillKind.MeleeSingle:
-                    if (g.Damage(this, t, power) > 0f) hits = 1;
+                    if (g.Damage(this, t, power, cls.sfxImpact, false, kind) > 0f) hits = 1;
                     if (s.stun > 0f) t.Stun(s.stun);
                     Fx.Ring(t.Pos, 0.8f, new Color(1f, 1f, 0.7f, 0.6f), 0.2f);
                     if (step1 && s.id == "coup_justice")
@@ -2067,12 +2456,12 @@ namespace Brumeval
                     if (step1 && s.id == "double_frappe" && !t.dead)
                     {
                         // Palier 5 : un 3e coup, plus léger.
-                        if (g.Damage(this, t, Database.DoubleFrappeThird * LvMult(i)) > 0f) hits = 1;
+                        if (g.Damage(this, t, Database.DoubleFrappeThird * LvMult(i), cls.sfxImpact, false, kind) > 0f) hits = 1;
                     }
                     break;
                 case SkillKind.MeleeArea:
                     for (int k = 0; k < foes.Count; k++)
-                        if (!foes[k].dead && (foes[k].Pos - Pos).magnitude <= s.radius && g.Damage(this, foes[k], power) > 0f) hits++;
+                        if (!foes[k].dead && (foes[k].Pos - Pos).magnitude <= s.radius && g.Damage(this, foes[k], power, cls.sfxImpact, false, kind) > 0f) hits++;
                     Fx.Ring(Pos, s.radius, new Color(1f, 0.8f, 0.5f, 0.5f), 0.3f);
                     break;
                 case SkillKind.Whirl:
@@ -2196,7 +2585,7 @@ namespace Brumeval
                         if (!World.Walkable(behind, BodyRadius)) behind = t.Pos - to * 0.8f;
                         if (World.Walkable(behind, BodyRadius) && World.SameArea(Pos, behind)) transform.position = behind;
                         nextCrit = true;
-                        if (g.Damage(this, t, power) > 0f) hits = 1;
+                        if (g.Damage(this, t, power, cls.sfxImpact, false, kind) > 0f) hits = 1;
                         nextCrit = true;
                     }
                     else
@@ -2333,6 +2722,10 @@ namespace Brumeval
             // Son de la compétence au lancement. Repli : le son de soin pour les soins, un son marqué pour un
             // ultime dont le fichier manque encore, rien pour les autres (leur impact générique se joue quand le
             // coup porte). Le Bond, lui, sonne à l'atterrissage.
+            // Pose « frappe » au départ du sort ou du coup (le Bond, l'Esquive, la toupie et les ultimes à visée ont
+            // leur propre animation).
+            if (s.kind != SkillKind.Leap && s.kind != SkillKind.Dodge && s.kind != SkillKind.Whirl && s.kind != SkillKind.MultiStrike && s.kind != SkillKind.LineShot)
+                ShowPose(PoseStrike, s.cat == SkillCat.Ultime || s.kind == SkillKind.MeleeSingle ? Feel.HeavyK : 1f, s.cat == SkillCat.Ultime ? Feel.PoseUltHold : Feel.PoseSkillHold);
             if (s.kind != SkillKind.Leap)
             {
                 string fallback = s.kind == SkillKind.Heal || s.kind == SkillKind.HealAll ? Database.SfxHeal
@@ -2427,10 +2820,8 @@ namespace Brumeval
             {
                 var f = foes[k];
                 if (f == null || f.dead || (f.Pos - c).magnitude > s.radius) continue;
-                if (g.Damage(this, f, hitPower) <= 0f) continue;
+                if (g.Damage(this, f, hitPower, cls.sfxImpact, false, Feel.KindWhirl) <= 0f) continue;
                 if (!whirlSeen.Contains(f)) whirlSeen.Add(f);
-                // Petit éclat blanc sur chaque ennemi touché, à chaque coup.
-                Fx.Ring(f.Pos, 0.55f, new Color(1f, 1f, 1f, 0.85f), 0.12f);
             }
             punch = 0.1f;
             Fx.Ring(c, s.radius, new Color(1f, 0.8f, 0.5f, 0.45f), 0.22f);
@@ -2479,7 +2870,8 @@ namespace Brumeval
                     facing = to;
                     punch = 0.14f;
                     nextCrit = true;                // toutes les frappes sont critiques
-                    if (g.Damage(this, cur, power) > 0f) landed++;
+                    ShowPose(PoseStrike, Feel.HeavyK, Feel.PoseSkillHold);
+                    if (g.Damage(this, cur, power, cls.sfxImpact, false, Feel.KindUlt) > 0f) landed++;
                     nextCrit = false;
                     Fx.Ring(cur.Pos, 0.9f, new Color(0.8f, 0.6f, 1f, 0.6f), 0.18f);
                 }
@@ -2507,6 +2899,8 @@ namespace Brumeval
             Fx.Line(origin, origin + dir * s.range, width, s.delay, true);
             yield return Wait(s.delay);
             casting = false;
+            ShowPose(PoseStrike, Feel.HeavyK, Feel.PoseUltHold);
+            g.CombatSfx(s.sfx + "_tir", null, this);
 
             float half = width * 0.5f + BodyRadius;
             var foes = g.Foes(this);
@@ -2526,7 +2920,7 @@ namespace Brumeval
             {
                 var f = foes[k];
                 if (f == null || f.dead || !Fx.OnLine(origin, dir, s.range, f.Pos, half)) continue;
-                if (g.Damage(this, f, (f == first ? s.power : s.power2) * lv) > 0f) hits++;
+                if (g.Damage(this, f, (f == first ? s.power : s.power2) * lv, cls.sfxImpact, false, Feel.KindUlt) > 0f) hits++;
                 if (!f.dead && f.mob != null && !f.mob.boss) f.knock = dir * (Database.LanternePush * KnockDecay);
             }
             Fx.Beam(origin, origin + dir * s.range, width, new Color(1f, 0.95f, 0.7f, 0.85f), 0.25f);
@@ -2572,11 +2966,11 @@ namespace Brumeval
                 if (shield <= 0f && shieldBurst) ShieldBurst();
             }
             hp -= dmg;
+            hitDmg = dmg;
             lastHurtAt = Time.time;
-            flashUntil = Time.time + FlashTime;
-            Color c = team == Team.Party ? new Color(1f, 0.4f, 0.4f) : (isCrit ? new Color(1f, 0.9f, 0.3f) : new Color(1f, 0.65f, 0.2f));
-            Fx.Text(Pos, Mathf.RoundToInt(dmg) + (isCrit ? " !" : ""), c, isCrit ? 0.46f : 0.34f);
-            if (team == Team.Enemy && src != null && !src.dead)
+            flashUntil = Time.time + Feel.HeroFlash;
+            ShowNumber(dmg, isCrit);
+            if (team == Team.Enemy && src != null && !src.dead && src.team != team)
             {
                 if (mob.boss || Taunted)
                 {
@@ -2608,6 +3002,75 @@ namespace Brumeval
                 rageOn = raging;
             }
             return true;
+        }
+
+        /// Retient le coup qui arrive (appelé par Game.Damage juste avant TakeDamage) : son sens, sa nature, s'il
+        /// est critique et s'il vient du héros contrôlé. Sert au chiffre, à la réaction et à la façon de mourir.
+        public void NoteHit(Vector2 dir, int kind, bool crit, bool lead)
+        {
+            hitDir = dir;
+            hitKind = kind;
+            hitCrit = crit;
+            hitLead = lead;
+        }
+
+        /// Chiffre de dégâts, selon l'option « Chiffres de dégâts » : tous, seulement ceux du héros contrôlé (et
+        /// ceux qu'il reçoit), ou aucun. Les coups du héros contrôlé sont gros et chauds, les critiques en or,
+        /// ceux des compagnons petits et pâles, les dégâts reçus rouges.
+        void ShowNumber(float dmg, bool isCrit)
+        {
+            if (dmg < 0.5f || Settings.numbers >= 2) return;
+            bool mineOnly = Settings.numbers == 1;
+            if (team == Team.Party)
+            {
+                if (mineOnly && Game.I.Leader != this) return;
+                Fx.Number(this, dmg, Feel.NumHurt, hitDir);
+                return;
+            }
+            if (mineOnly && !hitLead) return;
+            int style = !hitLead ? Feel.NumAlly : (isCrit ? Feel.NumCrit : (hitKind == Feel.KindHeavy ? Feel.NumHeavy : Feel.NumLead));
+            Fx.Number(this, dmg, style, hitDir);
+        }
+
+        /// Un monstre accuse le coup d'un héros (appelé par Game.Damage quand le coup a porté) : éclat au point de
+        /// contact, particules de sa matière, flash, écrasement, inclinaison à l'opposé du coup, et recul selon
+        /// son poids. Les coups d'un compagnon restent en retrait : petit éclat, pas de particules.
+        public void React(Vector2 dir, int kind, bool crit, bool lead)
+        {
+            if (mob == null) return;
+            bool heavy = kind == Feel.KindHeavy || kind == Feel.KindUlt;
+            bool big = crit || kind == Feel.KindUlt;
+            // Point de contact : sur le monstre, du côté du héros, à mi-hauteur du corps.
+            Vector2 at = Pos - dir * Feel.SparkSide + Vector2.up * Feel.SparkUp;
+            if (!lead) Fx.Spark(at, Feel.SparkAlly, new Color(1f, 1f, 1f, Feel.AllyFxAlpha), Feel.SparkTime);
+            else if (kind == Feel.KindUlt) Fx.Spark(at, Feel.SparkUlt, Color.white, Feel.SparkTime);
+            else if (crit) Fx.Spark(at, Feel.SparkCrit, new Color(1f, 0.84f, 0.25f), Feel.SparkTime);
+            else Fx.Spark(at, heavy ? Feel.SparkHeavy : Feel.SparkLight, Color.white, Feel.SparkTime);
+            if (lead && kind == Feel.KindHeavy) Fx.Wave(Pos, Feel.WaveHeavy, new Color(1f, 1f, 1f, 0.5f), Feel.WaveTime);
+            if (lead) Fx.Matter(mob.matter, at, dir, kind == Feel.KindUlt ? Feel.BitsUlt : (crit || heavy ? Feel.BitsHeavy : Feel.BitsLight));
+            if (dead) return;
+
+            // Flash : plein un instant, puis en fondu.
+            flashT = 0f;
+            flashFull = big ? Feel.FlashBigFull : Feel.FlashFull;
+            flashFade = big ? Feel.FlashBigFade : Feel.FlashFade;
+            flashA = mob.flashAlpha * (lead ? 1f : Feel.FlashAllyAlpha);
+            // Écrasement et inclinaison (un monstre mou s'écrase beaucoup, le Cerf tremble à peine).
+            float squash = (!lead ? Feel.SquashAlly : (kind == Feel.KindUlt ? Feel.SquashUlt : (crit || heavy ? Feel.SquashHeavy : Feel.SquashLight))) * mob.squash;
+            reactSx = 1f + squash;
+            reactSy = 1f - squash;
+            float tilt = !lead ? 0f : (kind == Feel.KindUlt ? Feel.TiltUlt : (crit || heavy ? Feel.TiltHeavy : Feel.TiltLight));
+            reactTilt = tilt * (dir.x >= 0f ? -1f : 1f);
+            reactT = 0f;
+            // Recul : divisé par le poids, plafonné. Il partira à la fin de l'arrêt sur image (voir Update).
+            if (mob.weight > 0f)
+            {
+                float w = mob.weight + (elite ? Feel.EliteWeight : 0f);
+                float dist = Mathf.Min(Feel.KnockMax, Feel.Knock(kind, crit) * (lead ? 1f : Feel.KnockAllyMult) / w);
+                knock = dir * (dist * KnockDecay);
+            }
+            // Un coup fort du héros contrôlé interrompt le monstre qui préparait son attaque.
+            if (lead && (crit || kind == Feel.KindHeavy)) TryInterrupt();
         }
 
         /// Palier 5 du Bouclier de mana : en cassant, il blesse et repousse les ennemis autour.
@@ -2650,19 +3113,34 @@ namespace Brumeval
             shieldBurst = false;
             colossusUntil = 0f;
             burnUntil = 0f;
+            winding = false;
+            atkState = AtkNone;
+            poseKind = PoseNone;
+            lungeLeft = 0f;
             if (team == Team.Enemy)
             {
-                Fx.Ring(Pos, 1.1f, new Color(1f, 1f, 1f, 0.55f), 0.3f);
-                // L'image s'efface en 0,4 s (voir LateUpdate) ; le reste disparaît tout de suite.
+                // Chaque monstre meurt à sa façon (voir LateUpdate) ; un coup énorme, ou une élite, le fait éclater.
+                bool huge = hitDmg >= maxHp * Feel.HugeHit || (hitLead && hitCrit && hitKind == Feel.KindHeavy);
+                deathStyle = !mob.boss && (huge || elite) ? DeathStyle.Eclatement : mob.death;
+                burst = deathStyle == DeathStyle.Eclatement;
+                deathDir = hitDir;
+                deathFrom = Pos;
+                deathMotes = 0;
                 dying = true;
                 deathT = 0f;
+                // Flash plein, très bref, à tout kill.
+                flashT = 0f;
+                flashFull = Feel.FlashKill;
+                flashFade = 0.03f;
+                flashA = 1f;
+                DeathFx();
                 if (label != null) label.SetActive(false);
-                if (flash != null) flash.enabled = false;
                 respawnAt = Time.time + RespawnDelay;
                 Game.I.OnKill(this);
             }
             else
             {
+                Game.I.CombatSfx(Feel.SfxHeroDown, null, null);
                 // Le héros laisse une pierre tombale lumineuse à l'endroit où il est tombé ; son image est cachée
                 // jusqu'à ce qu'on le relève.
                 sr.enabled = false;
@@ -2671,6 +3149,40 @@ namespace Brumeval
                 ShowTomb();
                 Fx.Text(Pos, "K.O.", new Color(1f, 0.5f, 0.5f), 0.45f);
                 Game.I.OnPartyDeath();
+            }
+        }
+
+        /// Effets lancés au début de la mort d'un monstre, selon sa façon de mourir. Rien de gore, rien qui reste.
+        void DeathFx()
+        {
+            Vector2 at = Pos;
+            switch (deathStyle)
+            {
+                case DeathStyle.Projete:
+                    // Bouffées de poussière et touffes de poils.
+                    for (int i = 0; i < 4; i++) Fx.Dust(at + Random.insideUnitCircle * 0.3f, deathDir * 1.5f + Random.insideUnitCircle, DustColor);
+                    Fx.Burst(at + Vector2.up * 0.2f, Feel.FurColor, 6, 2.2f, 0.12f, 0.35f, 8f);
+                    break;
+                case DeathStyle.Pouf:
+                    Fx.Matter(Feel.MatChampignon, at, deathDir, 10);
+                    break;
+                case DeathStyle.Eclabousse:
+                    Fx.Matter(Feel.MatGelee, at, deathDir, 12);
+                    if (!Settings.fxLow) Fx.Puddle(at + Vector2.down * (halfH * 0.6f), 1.2f, 0.5f, SlimePuddle, Feel.PuddleLife);
+                    break;
+                case DeathStyle.Dissolution:
+                    // La lueur ambrée de sa lanterne reste un moment au sol, puis s'éteint.
+                    Fx.Puddle(at + Vector2.down * (halfH * 0.5f), 1.8f, 1f, AmberGlow, Feel.LanternGlow);
+                    Fx.Ring(at, 3f, new Color(1f, 1f, 1f, 0.5f), 0.6f);
+                    break;
+                case DeathStyle.Eclatement:
+                    Fx.Wave(at, Feel.BurstWave, new Color(1f, 1f, 1f, 0.7f), 0.3f);
+                    Fx.Burst(at + Vector2.up * 0.2f, mob.color, Feel.BurstShards, 4f, 0.17f, 0.4f, 6f);
+                    Fx.Matter(mob.matter, at, deathDir, Feel.BitsHeavy * 2);
+                    break;
+                default:
+                    Fx.Ring(at, 1.1f, new Color(1f, 1f, 1f, 0.55f), 0.3f);
+                    break;
             }
         }
 
@@ -2708,6 +3220,16 @@ namespace Brumeval
             transform.position = home;
             ClearElite();               // une élite vaincue revient en monstre ordinaire
             transform.localScale = new Vector3(baseScale, baseScale, 1f);
+            transform.localRotation = Quaternion.identity;
+            lastRot = 0f;
+            burst = false;
+            winding = false;
+            eliteSeen = false;
+            reactT = 10f;
+            flashT = 10f;
+            deformX = deformY = 1f;
+            deformTilt = 0f;
+            knock = Vector2.zero;
             Recompute(true);
             sr.enabled = true;
             sr.color = Color.white;
