@@ -216,6 +216,20 @@ namespace Brumeval
             return sp;
         }
 
+        /// Icône (Assets/Resources/Icons) posée dans le monde : butin au sol. « units » = hauteur en cases.
+        /// Null si l'image n'existe pas.
+        public static Sprite IconSprite(string name, float units)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            string key = "icone:" + name + "@" + units;
+            Sprite sp;
+            if (cache.TryGetValue(key, out sp)) return sp;
+            var t = Icon(name);
+            if (t != null) sp = Sprite.Create(t, new Rect(0, 0, t.width, t.height), new Vector2(0.5f, 0.5f), t.height / units);
+            cache[key] = sp;
+            return sp;
+        }
+
         /// Copie d'une image d'interface avec un rond découpé : « keepInside » garde seulement l'intérieur du rond
         /// (tourbillon du portail), sinon le rond devient un trou (cadre de portrait : le visage se voit à travers).
         /// Centre « cx, cy » en parts de l'image, depuis le coin haut-gauche ; « radius » et « feather » (bord

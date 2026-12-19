@@ -46,6 +46,12 @@ namespace Brumeval
         public bool portalOpen;
         public string portalMap = "";
         public float portalBackX, portalBackY, portalGateX, portalGateY;
+        // Ajoutés en bêta 0.9 (absents avant : listes vides, coffre vide, reprise au village).
+        public List<GenItemSave> gen = new List<GenItemSave>();     // objets générés du sac, du coffre et de l'équipement
+        public int genNext;                                         // numéro du prochain objet généré
+        public List<string> stashIds = new List<string>();          // coffre de l'auberge
+        public List<int> stashCounts = new List<int>();
+        public string mapId = "";                                   // carte où la partie a été sauvegardée
     }
 
     /// Réglages du joueur, enregistrés à part de la sauvegarde (ils survivent à une nouvelle partie).
@@ -97,6 +103,16 @@ namespace Brumeval
         public readonly Dictionary<string, int> qProg = new Dictionary<string, int>();
         public readonly HashSet<string> bosses = new HashSet<string>();
         readonly Dictionary<string, int> talkIdx = new Dictionary<string, int>();
+        // Bêta 0.9 : coffre de l'auberge (commun à tout le groupe), butin posé sur la carte en cours, coffre de la carte.
+        public readonly Dictionary<string, int> stash = new Dictionary<string, int>();
+        public readonly List<GroundLoot> ground = new List<GroundLoot>();
+        public StashChest chest;
+        public int saveSlot = 1;            // emplacement de sauvegarde de la partie en cours (1 à 3)
+        public bool inCombat;               // un monstre debout a une cible (recalculé 4 fois par seconde)
+        float nextAutoSave, lastFocusSave = -100f;
+        readonly HashSet<string> keepIds = new HashSet<string>();
+        readonly List<string> sortIds = new List<string>();
+        readonly List<int> sortCounts = new List<int>();
 
         public Hud hud;
         public bool started;
@@ -138,7 +154,8 @@ namespace Brumeval
         int upCount;
         float upFlushAt;
         const int SaveVersion = 2;
-        const int FileVersion = 3;          // version du fichier de sauvegarde (SaveData.fileVer)
+        const int FileVersion = 4;          // version du fichier de sauvegarde (SaveData.fileVer) : 4 = bêta 0.9
+        const int ScrollFileVersion = 3;    // à partir de cette version, les parchemins de départ ont déjà été donnés
 
         // --- Portail de ville. Ouvert, il relie le village à l'endroit où le parchemin a été lu, dans les deux
         // sens, jusqu'à ce qu'on le reprenne depuis le village.
@@ -163,7 +180,6 @@ namespace Brumeval
             new Vector2(1f, 0f), new Vector2(2f, 0f), new Vector2(-2f, 0f), new Vector2(0f, 1f), new Vector2(0f, 2f)
         };
         const float ArriveMinGap = 1.3f;    // le groupe arrive à plus de 1,3 case du portail (sinon il y rentrerait aussitôt)
-        const float RareLootToast = 3.5f;
 
         const int MercenaryPrice = 60;
         static readonly string[] MercNames = { "Brenn", "Sora", "Talis", "Mirko", "Ivy", "Corwin" };
@@ -196,8 +212,19 @@ namespace Brumeval
         }
 
         // Sauvegarde dans PlayerPrefs : fonctionne aussi bien dans l'éditeur que dans le navigateur (version web).
+        // Bêta 0.9 : 3 emplacements, chacun écrit deux fois (clé principale et copie de secours). L'emplacement 1
+        // garde la clé d'avant : l'ancienne sauvegarde y est donc retrouvée telle quelle.
         const string SaveKey = "brumeval_save_v1";
-        public bool HasSave { get { return PlayerPrefs.HasKey(SaveKey); } }
+        const string SlotPref = "brumeval_emplacement";     // dernier emplacement joué
+
+        static string SlotKey(int n) { return n <= 1 ? SaveKey : "brumeval_save_e" + n; }
+        static string BackupKey(int n) { return SlotKey(n) + "_secours"; }
+
+        /// Vrai si l'emplacement « n » (1 à 3) contient une partie, lisible ou non.
+        public bool SlotHasSave(int n) { return PlayerPrefs.HasKey(SlotKey(n)) || PlayerPrefs.HasKey(BackupKey(n)); }
+
+        /// Dernier emplacement joué (1 à 3).
+        public int LastSlot { get { return Mathf.Clamp(PlayerPrefs.GetInt(SlotPref, 1), 1, Database.SaveSlots); } }
 
         // ------------------------------------------------------------------ démarrage
 
@@ -300,6 +327,13 @@ namespace Brumeval
         {
             session++;
             ClearParty();
+            Database.ClearGenerated();
+            Database.GenNext = 1;
+            stash.Clear();
+            ground.Clear();
+            chest = null;
+            inCombat = false;
+            nextAutoSave = Time.unscaledTime + Database.AutoSaveEvery;
             gold = 30;
             inv.Clear();
             inv["potion_soin"] = 3;
@@ -348,7 +382,11 @@ namespace Brumeval
                 hud.EnterPlay();
                 hud.Toast(World.map.name);
             }
-            else hud.Toast("Sauvegarde illisible");
+            else
+            {
+                // Ni la sauvegarde ni sa copie de secours ne se lisent : on reste sur le choix de la partie.
+                hud.Toast("Sauvegarde illisible");
+            }
             busy = false;
             yield return hud.Fade(0f);
         }
@@ -373,6 +411,9 @@ namespace Brumeval
             objValid = false;
             World.Unload();
             ClearParty();
+            Database.ClearGenerated();
+            stash.Clear();
+            inCombat = false;
             hud.EnterTitle();
             PlayMusic("titre");
             busy = false;
@@ -401,12 +442,16 @@ namespace Brumeval
                 UpdateObjective();
                 if (!modal) CheckTips();
                 FlushSkillUps();
+                UpdateCombatState();
+                // Sauvegarde automatique : toutes les 60 s, jamais en plein combat ni pendant un fondu.
+                if (!busy && !wiping && !inCombat && Time.unscaledTime >= nextAutoSave) Save();
             }
             if (modal || wasModal) return;
 
             var L = Leader;
             if (L == null) return;
             if (L.dead) { SwitchToNextAlive(); L = Leader; }
+            TickRevive();
 
             if (InputBridge.Down(GKey.Switch)) CycleLeader();
             // Clavier : Espace attaque (voir Actor.LeaderThink), Maj mobilité, 1 et 2 compétences, 3 ultime.
@@ -416,8 +461,9 @@ namespace Brumeval
             if (InputBridge.Down(GKey.Skill3)) L.UseSlot(Database.SlotUlt, aim);
             if (InputBridge.Down(GKey.Potion)) UsePotion();
             if (InputBridge.Down(GKey.Dodge)) DoMobility();
-            // Près d'un PNJ, la touche d'attaque sert aussi à parler (comme le gros bouton) ; E parle toujours.
-            if (InputBridge.Down(GKey.Interact) || (hud.TalkMode && InputBridge.Down(GKey.Attack))) TryTalk();
+            // Près d'un PNJ ou du coffre, la touche d'attaque sert aussi à parler ou à ouvrir (comme le gros
+            // bouton) ; E parle ou ouvre toujours.
+            if (InputBridge.Down(GKey.Interact) || (hud.ActionMode != Hud.ActAttack && InputBridge.Down(GKey.Attack))) DoAction();
             if (InputBridge.Down(GKey.Menu)) hud.OpenMenu();
             if (InputBridge.Down(GKey.Bag)) hud.OpenMenu(Hud.TabBag);
             if (InputBridge.Down(GKey.Character)) hud.OpenMenu(Hud.TabChar);
@@ -444,8 +490,109 @@ namespace Brumeval
             World.Load(map, spawn);
             UpdateObjective();
             hud.Toast(World.map.name);
+            Save();                         // sauvegarde automatique à chaque changement de carte
             busy = false;
             yield return hud.Fade(0f);
+        }
+
+        /// Action du gros bouton quand il ne frappe pas, et de la touche E : parler au PNJ ou ouvrir le coffre,
+        /// selon ce que l'interface affiche ; à défaut (touche E avec un ennemi tout près), ce qui est à portée.
+        public void DoAction()
+        {
+            switch (hud.ActionMode)
+            {
+                case Hud.ActTalk: TryTalk(); break;
+                case Hud.ActChest: hud.OpenStash(); break;
+                case Hud.ActRevive: break;          // rien à faire : il suffit de rester à côté
+                default:
+                    if (TalkTarget() != null) TryTalk();
+                    else if (ChestNear()) hud.OpenStash();
+                    break;
+            }
+        }
+
+        /// Distance du héros contrôlé au coffre de la carte (très grande s'il n'y en a pas).
+        public float ChestDistance()
+        {
+            var L = Leader;
+            if (chest == null || L == null || L.dead) return float.MaxValue;
+            return (chest.Pos - L.Pos).magnitude;
+        }
+
+        public bool ChestNear() { return ChestDistance() <= Database.ChestRange; }
+
+        // ------------------------------------------------------------------ relever un héros K.O.
+
+        /// Vrai si un monstre debout a une cible : le groupe est en combat.
+        void UpdateCombatState()
+        {
+            bool fight = false;
+            for (int i = 0; i < mobs.Count; i++)
+            {
+                var m = mobs[i];
+                if (m != null && !m.dead && m.target != null) { fight = true; break; }
+            }
+            inCombat = fight;
+        }
+
+        /// Allié K.O. à portée de relèvement du héros contrôlé (null s'il n'y en a pas).
+        public Actor ReviveTarget()
+        {
+            var L = Leader;
+            if (L == null || L.dead) return null;
+            for (int i = 0; i < party.Count; i++)
+            {
+                var p = party[i];
+                if (p.dead && (p.Pos - L.Pos).sqrMagnitude <= Database.ReviveRange * Database.ReviveRange) return p;
+            }
+            return null;
+        }
+
+        /// Héros K.O. : un allié debout qui reste 3 s à côté de sa pierre tombale sans prendre de coup le relève
+        /// à 30 % de ses PV. Hors combat, il se relève seul au bout de 20 s.
+        void TickRevive()
+        {
+            float dt = Time.deltaTime;
+            float r2 = Database.ReviveRange * Database.ReviveRange;
+            for (int i = 0; i < party.Count; i++)
+            {
+                var p = party[i];
+                if (!p.dead) continue;
+                // L'allié qui relève : celui, à portée, qui a pris son dernier coup il y a le plus longtemps.
+                Actor helper = null;
+                for (int k = 0; k < party.Count; k++)
+                {
+                    var o = party[k];
+                    if (o.dead || o.Leaping || (o.Pos - p.Pos).sqrMagnitude > r2) continue;
+                    if (helper == null || o.lastHurtAt < helper.lastHurtAt) helper = o;
+                }
+                if (helper == null) p.reviveT = 0f;
+                else
+                {
+                    if (p.reviveT <= 0f) p.reviveMark = Time.time;
+                    if (helper.lastHurtAt > p.reviveMark)
+                    {
+                        // Un coup reçu interrompt : on repart de zéro.
+                        if (p.reviveT > 0.4f) Fx.Text(p.Pos + Vector2.up * 0.4f, "Interrompu", new Color(1f, 0.6f, 0.5f), 0.3f);
+                        p.reviveT = 0f;
+                        p.reviveMark = Time.time;
+                    }
+                    p.reviveT += dt;
+                    if (p.reviveT >= Database.ReviveTime) { Raise(p); continue; }
+                }
+                if (inCombat) continue;
+                p.downT += dt;
+                if (p.downT >= Database.ReviveAlone) Raise(p);
+            }
+        }
+
+        void Raise(Actor p)
+        {
+            p.Revive(Database.ReviveHp);
+            Fx.Text(p.Pos, "Relevé !", new Color(1f, 0.95f, 0.6f), 0.42f);
+            Fx.Ring(p.Pos, 1.3f, new Color(0.65f, 0.85f, 1f, 0.6f), 0.5f);
+            Sfx(Database.SfxRevive, Database.SfxHeal);
+            hud.Toast(p.displayName + " se relève");
         }
 
         // ------------------------------------------------------------------ portail de ville
@@ -595,6 +742,7 @@ namespace Brumeval
                 hud.Toast(World.map.name);
             }
             UpdateObjective();
+            Save();                         // sauvegarde automatique à chaque changement de carte
             busy = false;
             yield return hud.Fade(0f);
         }
@@ -631,6 +779,8 @@ namespace Brumeval
         {
             portal = null;                  // l'ancien a disparu avec la carte précédente
             portalCasting = false;
+            inCombat = false;
+            PurgeLoot();                    // le butin resté au sol sur la carte précédente est oublié
             if (mapId == Database.TownMap)
             {
                 Vector2 gate, arrive;
@@ -811,6 +961,8 @@ namespace Brumeval
             if (Time.time < tgt.vulnUntil) a *= 1f + tgt.vulnK;                // Faiblesse exposée
             float d = Mathf.Max(1f, a * Random.Range(0.9f, 1.1f) - (quiet ? 0f : tgt.def * 0.6f));
             if (!tgt.TakeDamage(d, src, crit)) return 0f;       // esquivé : aucun effet d'impact
+            // Élite « Vampirique » : elle se soigne d'une part des dégâts qu'elle inflige.
+            if (!quiet && src.elite && src.eliteTrait == Database.TraitVampire && !src.dead) src.Heal(d * Database.EliteVampShare);
 
             if (src.cls != null && !src.dead)
             {
@@ -938,16 +1090,10 @@ namespace Brumeval
             var md = m.mob;
             kills++;
             CombatSfx(Database.SfxKill, null, null);
-            int g = Random.Range(md.goldMin, md.goldMax + 1);
-            gold += g;
-            if (g > 0)
-            {
-                Fx.Text(m.Pos + Vector2.up * 0.3f, "+" + g + " or", new Color(1f, 0.85f, 0.3f), 0.3f);
-                Fx.Coins(m.Pos, Mathf.Clamp(2 + g / 2, 3, md.boss ? 14 : 7));
-            }
             // Chaque ennemi tué par le groupe avance la recharge des ultimes d'une seconde.
             foreach (var p in party) p.UltKill(Database.UltKillCdr);
-            foreach (var p in party) GainXp(p, md.xp);
+            int xpGain = md.xp * (m.elite ? Database.EliteXpMult : 1);
+            foreach (var p in party) GainXp(p, xpGain);
 
             foreach (var q in Database.Quests)
             {
@@ -957,23 +1103,14 @@ namespace Brumeval
                 hud.Toast(q.title + " : " + v + "/" + q.count);
             }
 
+            // Objet de quête : il va tout droit dans le sac (il ne doit pas pouvoir être oublié au sol).
             if (md.id == "champignon" && St("q_remedes") == 1 && Count("chapeau") < 4 && Random.value < 0.65f)
             {
                 AddItem("chapeau", 1);
                 hud.Toast("Chapeau de champignon : " + Count("chapeau") + "/4");
             }
-            // Butin : chaque ligne de Database.Loot est tirée à part.
-            var loot = Database.Loot;
-            for (int i = 0; i < loot.Length; i++)
-            {
-                bool match = loot[i].mob.Length == 0 ? !md.boss : loot[i].mob == md.id;
-                if (!match || Random.value >= loot[i].chance) continue;
-                var it = Database.Item(loot[i].item);
-                if (it == null) continue;
-                AddItem(it.id, 1);
-                if (it.rarity >= 2) hud.ToastGold("Butin rare : " + it.name + " !", RareLootToast);
-                else hud.Toast("Butin : " + it.name);
-            }
+            DropLoot(m);
+            if (m.elite) hud.Toast(m.displayName + " est vaincu : regarde ce qu'il a laissé");
             if (md.boss)
             {
                 bosses.Add(md.id);
@@ -983,6 +1120,117 @@ namespace Brumeval
             }
             RefreshMarkers();
             UpdateObjective();
+        }
+
+        // ------------------------------------------------------------------ butin au sol
+
+        /// Butin d'un monstre vaincu : il tombe au sol autour de lui (voir GroundLoot). Un monstre ordinaire ne
+        /// lâche le plus souvent rien, ou de l'or ; une élite et un boss lâchent toujours, plus et mieux.
+        /// Tous les chiffres sont dans Loot.cs (Database.Drop…, Rarity…).
+        void DropLoot(Actor m)
+        {
+            var md = m.mob;
+            Vector2 at = m.Pos;
+            bool boss = md.boss, elite = m.elite;
+
+            // --- Or : un tas pour un monstre ordinaire, plusieurs pour une élite ou un boss.
+            if (boss || elite || Random.value < Database.DropGoldChance)
+            {
+                int amount = Random.Range(md.goldMin, md.goldMax + 1);
+                if (!boss) amount = Mathf.RoundToInt(amount * Database.DropGoldMult) * (elite ? Database.EliteGoldMult : 1);
+                int piles = boss ? Database.BossGoldPiles : (elite ? Database.EliteGoldPiles : 1);
+                piles = Mathf.Clamp(piles, 1, Mathf.Max(1, amount));
+                int left = amount;
+                for (int i = 0; i < piles && left > 0; i++)
+                {
+                    int part = i == piles - 1 ? left : Mathf.Min(left, Mathf.Max(1, amount / piles));
+                    left -= part;
+                    GroundLoot.Spawn(at, "", part);
+                }
+                if (amount > 0) Fx.Coins(at, Mathf.Clamp(2 + amount / 2, 3, boss ? 14 : 7));
+            }
+
+            // --- Butin fixe : chaque ligne de Database.Loot est tirée à part.
+            var loot = Database.Loot;
+            for (int i = 0; i < loot.Length; i++)
+            {
+                bool match = loot[i].mob.Length == 0 ? !md.boss : loot[i].mob == md.id;
+                if (!match || Random.value >= loot[i].chance) continue;
+                DropItem(at, Database.Item(loot[i].item));
+            }
+            if (elite && Random.value < Database.ElitePotion) DropItem(at, Database.Item("potion_soin"));
+
+            // --- Équipement généré : niveau d'objet selon le monstre et la zone, rareté selon le rang du monstre.
+            int count;
+            if (boss) count = Database.BossItems;
+            else if (elite) count = 1 + (Random.value < Database.EliteSecondItem ? 1 : 0);
+            else count = Random.value < Database.DropItemChance ? 1 : 0;
+            float[] table = boss ? Database.RarityBoss : (elite ? Database.RarityElite : Database.RarityNormal);
+            int zone = World.map != null ? World.map.level : 1;
+            int ilvl = Mathf.Max(md.level, zone) + (boss ? Database.BossLvBonus : (elite ? Database.EliteLvBonus : 0));
+            for (int i = 0; i < count; i++) DropItem(at, Database.RollItem(ilvl, Database.RollRarity(table), party));
+        }
+
+        void DropItem(Vector2 at, ItemDef it)
+        {
+            if (it == null) return;
+            if (GroundLoot.Spawn(at, it.id, 0) == null) return;
+            Tip(Database.TipLoot);
+            // Objet rare ou unique : un son à part (repli tant que le fichier manque : le son de quête).
+            if (it.rarity >= Database.RarRare) SfxOnce(Database.SfxLootRare, "quete");
+        }
+
+        /// Un héros passe près d'un tas d'or : il est ramassé (appelé par GroundLoot).
+        public void PickGold(GroundLoot l, Actor who)
+        {
+            if (l == null) return;
+            gold += l.gold;
+            Fx.Text(who.Pos + Vector2.up * 0.3f, "+" + l.gold + " or", new Color(1f, 0.85f, 0.3f), 0.3f);
+            SfxOnce(Database.SfxGold, "ui");
+            ground.Remove(l);
+            Destroy(l.gameObject);
+        }
+
+        /// Le héros contrôlé marche sur un objet : il va dans le sac. Renvoie faux si le sac est plein
+        /// (l'objet reste alors au sol).
+        public bool PickItem(GroundLoot l)
+        {
+            if (l == null) return true;
+            var d = Database.Item(l.itemId);
+            if (d != null)
+            {
+                if (!CanTake(d.id))
+                {
+                    hud.Toast("Sac plein : " + d.name + " reste au sol");
+                    return false;
+                }
+                AddItem(d.id, 1);
+                if (d.rarity >= Database.RarRare) hud.ToastGold("Butin " + Database.RarityNames[Database.Rar(d)].ToLowerInvariant() + " : " + d.name + " !", Database.LootToast);
+                else hud.Toast("Ramassé : " + d.name);
+                Sfx("ui");
+            }
+            ground.Remove(l);
+            Destroy(l.gameObject);
+            return true;
+        }
+
+        /// Oublie les objets générés que plus rien ne retient : ni le sac, ni le coffre, ni l'équipement, ni le
+        /// butin encore au sol.
+        void PurgeLoot()
+        {
+            keepIds.Clear();
+            foreach (var kv in inv) keepIds.Add(kv.Key);
+            foreach (var kv in stash) keepIds.Add(kv.Key);
+            for (int i = 0; i < party.Count; i++)
+            {
+                var gear = party[i].gear;
+                for (int k = 0; k < gear.Length; k++)
+                    if (!string.IsNullOrEmpty(gear[k])) keepIds.Add(gear[k]);
+            }
+            for (int i = 0; i < ground.Count; i++)
+                if (ground[i] != null && ground[i].itemId.Length > 0) keepIds.Add(ground[i].itemId);
+            Database.PurgeGenerated(keepIds);
+            keepIds.Clear();
         }
 
         public void OnPartyDeath()
@@ -1028,6 +1276,94 @@ namespace Brumeval
         public void AddItem(string id, int n)
         {
             inv[id] = Count(id) + n;
+        }
+
+        /// Vrai si le sac peut recevoir cet objet : il y est déjà (il s'empile), ou il reste une case libre.
+        public bool CanTake(string id) { return inv.ContainsKey(id) || inv.Count < Database.BagSize; }
+
+        /// Donne un objet au groupe (récompense). Sac plein : il part au coffre de l'auberge ; coffre plein
+        /// aussi : il entre quand même dans le sac, pour ne jamais perdre une récompense.
+        public void GiveItem(string id, int n)
+        {
+            var d = Database.Item(id);
+            if (CanTake(id) || d == null || d.kind == ItemKind.Quest || d.kind == ItemKind.Key
+                || (!stash.ContainsKey(id) && stash.Count >= Database.StashSize))
+            {
+                AddItem(id, n);
+                return;
+            }
+            stash[id] = StashCount(id) + n;
+            hud.Toast("Sac plein : " + d.name + " est au coffre de l'auberge");
+        }
+
+        public int StashCount(string id)
+        {
+            int c;
+            return stash.TryGetValue(id, out c) ? c : 0;
+        }
+
+        /// Range au coffre tous les exemplaires d'un objet du sac.
+        public bool ToStash(string id)
+        {
+            int n = Count(id);
+            var d = Database.Item(id);
+            if (n <= 0 || d == null) return false;
+            if (d.kind == ItemKind.Quest || d.kind == ItemKind.Key) { hud.Toast(d.name + " reste dans le sac"); return false; }
+            if (!stash.ContainsKey(id) && stash.Count >= Database.StashSize) { hud.Toast("Le coffre est plein"); return false; }
+            inv.Remove(id);
+            stash[id] = StashCount(id) + n;
+            return true;
+        }
+
+        /// Reprend du coffre tous les exemplaires d'un objet.
+        public bool FromStash(string id)
+        {
+            int n = StashCount(id);
+            if (n <= 0) return false;
+            if (!CanTake(id)) { hud.Toast("Le sac est plein"); return false; }
+            stash.Remove(id);
+            AddItem(id, n);
+            return true;
+        }
+
+        /// Bouton « Trier » : par type, puis du plus rare au moins rare (voir Database.CompareItems).
+        public void SortBag() { SortItems(inv); }
+
+        public void SortStash() { SortItems(stash); }
+
+        void SortItems(Dictionary<string, int> box)
+        {
+            sortIds.Clear();
+            sortCounts.Clear();
+            foreach (var kv in box) sortIds.Add(kv.Key);
+            sortIds.Sort(Database.CompareItems);
+            for (int i = 0; i < sortIds.Count; i++) sortCounts.Add(box[sortIds[i]]);
+            // On vide puis on remplit dans le nouvel ordre : l'interface parcourt le sac dans l'ordre d'entrée.
+            box.Clear();
+            for (int i = 0; i < sortIds.Count; i++) box[sortIds[i]] = sortCounts[i];
+        }
+
+        /// Échoppe : vend d'un coup tout l'équipement commun du sac (jamais les potions ni les parchemins).
+        /// Renvoie le nombre d'objets vendus.
+        public int SellCommons()
+        {
+            sortIds.Clear();
+            foreach (var kv in inv)
+            {
+                var d = Database.Item(kv.Key);
+                if (d != null && Database.EquipSlot(d.kind) >= 0 && d.rarity <= Database.RarCommon && kv.Value > 0) sortIds.Add(kv.Key);
+            }
+            int total = 0, sold = 0;
+            for (int i = 0; i < sortIds.Count; i++)
+            {
+                int n = Count(sortIds[i]);
+                total += SellPrice(Database.Item(sortIds[i])) * n;
+                sold += n;
+                inv.Remove(sortIds[i]);
+            }
+            gold += total;
+            hud.Toast(sold > 0 ? sold + (sold > 1 ? " objets communs vendus : +" : " objet commun vendu : +") + total + " or" : "Aucun équipement commun dans le sac");
+            return sold;
         }
 
         public bool RemoveItem(string id, int n)
@@ -1078,8 +1414,15 @@ namespace Brumeval
             if (slot >= 0)
             {
                 // L'objet prend sa place sur le héros ; celui qu'il remplace retourne dans le sac.
+                // Sac plein : l'échange n'est possible que si l'objet équipé libère sa case (dernier exemplaire).
+                string old = hero.gear[slot];
+                if (!string.IsNullOrEmpty(old) && Count(id) > 1 && !CanTake(old))
+                {
+                    hud.Toast("Le sac est plein");
+                    return false;
+                }
                 RemoveItem(id, 1);
-                if (!string.IsNullOrEmpty(hero.gear[slot])) AddItem(hero.gear[slot], 1);
+                if (!string.IsNullOrEmpty(old)) AddItem(old, 1);
                 hero.gear[slot] = id;
                 hero.Recompute(false);
                 hud.Toast(hero.displayName + " équipe " + d.name);
@@ -1094,6 +1437,7 @@ namespace Brumeval
             if (hero == null || slot < 0 || slot >= hero.gear.Length) return;
             string id = hero.gear[slot];
             if (string.IsNullOrEmpty(id)) return;
+            if (!CanTake(id)) { hud.Toast("Le sac est plein"); return; }
             AddItem(id, 1);
             hero.gear[slot] = "";
             hero.Recompute(false);
@@ -1114,6 +1458,7 @@ namespace Brumeval
             var d = Database.Item(id);
             if (d == null) return;
             if (gold < d.price) { hud.Toast("Pas assez d'or"); return; }
+            if (!CanTake(id)) { hud.Toast("Le sac est plein"); return; }
             gold -= d.price;
             AddItem(id, 1);
             hud.Toast("Acheté : " + d.name);
@@ -1262,7 +1607,7 @@ namespace Brumeval
             string msg = "Quête terminée : " + q.title + " (+" + q.xp + " XP, +" + q.gold + " or)";
             if (!string.IsNullOrEmpty(q.rewardItem))
             {
-                AddItem(q.rewardItem, Mathf.Max(1, q.rewardCount));
+                GiveItem(q.rewardItem, Mathf.Max(1, q.rewardCount));
                 msg += " — Reçu : " + Database.Item(q.rewardItem).name;
             }
             hud.Toast(msg);
@@ -1279,14 +1624,15 @@ namespace Brumeval
             {
                 case "inn":
                     inInn = true;           // musique de l'auberge tant que le choix est ouvert
-                    var opts = new List<string> { "Se reposer et sauvegarder" };
+                    var opts = new List<string> { "Se reposer et sauvegarder", "Ouvrir le coffre" };
                     bool canHire = party.Count < 3;
                     if (canHire) opts.Add("Recruter un mercenaire (" + MercenaryPrice + " or)");
                     opts.Add("Partir");
                     hud.Choose("Auberge de Brumeval", opts.ToArray(), k =>
                     {
                         if (k == 0) Rest();
-                        else if (canHire && k == 1) OfferMercenaries();
+                        else if (k == 1) hud.OpenStash();
+                        else if (canHire && k == 2) OfferMercenaries();
                     });
                     break;
                 case "shop":
@@ -1433,13 +1779,20 @@ namespace Brumeval
 
         // ------------------------------------------------------------------ sauvegarde
 
+        /// Écrit la partie dans son emplacement : la clé principale, puis une copie de secours. Appelée à la
+        /// main (auberge, options) et toute seule : à chaque changement de carte, toutes les 60 s hors combat, et
+        /// quand le jeu passe en arrière-plan.
         public void Save()
         {
+            if (!started || party.Count == 0) return;
+            nextAutoSave = Time.unscaledTime + Database.AutoSaveEvery;
+            PurgeLoot();
             var s = new SaveData
             {
                 gold = gold, playTime = playTime, kills = kills, fileVer = FileVersion,
                 portalOpen = portalOpen, portalMap = portalMap ?? "",
-                portalBackX = portalBack.x, portalBackY = portalBack.y, portalGateX = portalGate.x, portalGateY = portalGate.y
+                portalBackX = portalBack.x, portalBackY = portalBack.y, portalGateX = portalGate.x, portalGateY = portalGate.y,
+                genNext = Database.GenNext, mapId = mapId ?? ""
             };
             foreach (var p in party)
             {
@@ -1474,21 +1827,83 @@ namespace Brumeval
                 s.heroes.Add(h);
             }
             foreach (var kv in inv) { s.invIds.Add(kv.Key); s.invCounts.Add(kv.Value); }
+            foreach (var kv in stash) { s.stashIds.Add(kv.Key); s.stashCounts.Add(kv.Value); }
             foreach (var kv in qState) { s.qIds.Add(kv.Key); s.qStates.Add(kv.Value); s.qProg.Add(Prog(kv.Key)); }
             s.bosses.AddRange(bosses);
-            PlayerPrefs.SetString(SaveKey, JsonUtility.ToJson(s));
+            // Objets générés : on écrit ceux du sac, du coffre et de l'équipement (le butin au sol n'est pas gardé).
+            foreach (var kv in inv) SaveGenerated(s, kv.Key);
+            foreach (var kv in stash) SaveGenerated(s, kv.Key);
+            foreach (var p in party)
+                for (int slot = 0; slot < p.gear.Length; slot++) SaveGenerated(s, p.gear[slot]);
+
+            string json = JsonUtility.ToJson(s);
+            saveSlot = Mathf.Clamp(saveSlot, 1, Database.SaveSlots);
+            PlayerPrefs.SetString(SlotKey(saveSlot), json);
+            PlayerPrefs.SetString(BackupKey(saveSlot), json);   // copie de secours, relue si la principale est illisible
+            PlayerPrefs.SetInt(SlotPref, saveSlot);
             PlayerPrefs.Save();
+        }
+
+        static void SaveGenerated(SaveData s, string id)
+        {
+            var d = Database.Item(id);
+            if (d != null && d.generated) s.gen.Add(Database.ToSave(d));
+        }
+
+        /// Lit un texte de sauvegarde. Null s'il est vide, abîmé ou sans héros.
+        static SaveData Parse(string json)
+        {
+            if (string.IsNullOrEmpty(json)) return null;
+            SaveData s = null;
+            try { s = JsonUtility.FromJson<SaveData>(json); }
+            catch (System.Exception e) { Debug.LogWarning("Sauvegarde illisible : " + e.Message); }
+            if (s == null || s.heroes == null || s.heroes.Count == 0) return null;
+            return s;
+        }
+
+        /// Sauvegarde de l'emplacement « n » (1 à 3) : la clé principale, ou la copie de secours si la principale
+        /// ne se lit pas (« fromBackup » vaut alors vrai). Null si l'emplacement est vide ou perdu.
+        public SaveData ReadSlot(int n, out bool fromBackup)
+        {
+            fromBackup = false;
+            var s = Parse(PlayerPrefs.GetString(SlotKey(n), ""));
+            if (s != null) return s;
+            s = Parse(PlayerPrefs.GetString(BackupKey(n), ""));
+            fromBackup = s != null;
+            return s;
+        }
+
+        /// Mise en arrière-plan (changement d'onglet, téléphone verrouillé, appli quittée) : on sauvegarde, car
+        /// le navigateur peut ne jamais rendre la main.
+        void OnApplicationPause(bool paused) { if (paused) FocusSave(); }
+
+        void OnApplicationFocus(bool focused) { if (!focused) FocusSave(); }
+
+        void FocusSave()
+        {
+            if (!started || busy || wiping || party.Count == 0) return;
+            if (Time.unscaledTime - lastFocusSave < Database.FocusSaveGap) return;
+            lastFocusSave = Time.unscaledTime;
+            Save();
         }
 
         public bool LoadGame()
         {
-            SaveData s;
-            try { s = JsonUtility.FromJson<SaveData>(PlayerPrefs.GetString(SaveKey, "")); }
-            catch (System.Exception e) { Debug.LogWarning("Chargement impossible : " + e.Message); return false; }
-            if (s == null || s.heroes == null || s.heroes.Count == 0) return false;
+            bool fromBackup;
+            saveSlot = Mathf.Clamp(saveSlot, 1, Database.SaveSlots);
+            SaveData s = ReadSlot(saveSlot, out fromBackup);
+            if (s == null) return false;
 
             session++;
             ClearParty();
+            // Les objets générés d'abord : l'équipement et le sac les retrouvent par leur identifiant.
+            Database.ClearGenerated();
+            Database.GenNext = Mathf.Max(1, s.genNext);
+            if (s.gen != null)
+                for (int i = 0; i < s.gen.Count; i++) Database.RestoreItem(s.gen[i]);
+            ground.Clear();
+            chest = null;
+            inCombat = false;
             bool converted = false;
             strays.Clear();
             foreach (var h in s.heroes)
@@ -1508,9 +1923,20 @@ namespace Brumeval
             gold = s.gold;
             inv.Clear();
             if (s.invIds != null && s.invCounts != null)
-                for (int i = 0; i < s.invIds.Count && i < s.invCounts.Count; i++) inv[s.invIds[i]] = s.invCounts[i];
+            {
+                // Un objet qui n'existe plus (retiré du jeu, ou généré sur une base disparue) n'est pas repris :
+                // il occuperait une case du sac sans jamais y apparaître.
+                for (int i = 0; i < s.invIds.Count && i < s.invCounts.Count; i++)
+                    if (Database.Item(s.invIds[i]) != null && s.invCounts[i] > 0) inv[s.invIds[i]] = s.invCounts[i];
+            }
             for (int i = 0; i < strays.Count; i++) AddItem(strays[i], 1);
             strays.Clear();
+            stash.Clear();
+            if (s.stashIds != null && s.stashCounts != null)
+            {
+                for (int i = 0; i < s.stashIds.Count && i < s.stashCounts.Count; i++)
+                    if (Database.Item(s.stashIds[i]) != null && s.stashCounts[i] > 0) stash[s.stashIds[i]] = s.stashCounts[i];
+            }
             qState.Clear();
             qProg.Clear();
             if (s.qIds != null)
@@ -1537,12 +1963,17 @@ namespace Brumeval
             portalBack = new Vector2(s.portalBackX, s.portalBackY);
             portalGate = new Vector2(s.portalGateX, s.portalGateY);
             // Sauvegarde d'avant la bêta 0.8 : elle reçoit ses parchemins de départ, une seule fois.
-            bool oldFile = s.fileVer < FileVersion;
+            bool oldFile = s.fileVer < ScrollFileVersion;
             if (oldFile) AddItem(Database.PortalScroll, Database.StartScrolls);
 
             started = true;
-            World.Load("brumeval", '@');
+            nextAutoSave = Time.unscaledTime + Database.AutoSaveEvery;
+            // Bêta 0.9 : on reprend sur la carte de la sauvegarde, à son entrée (au village : sur la place).
+            string map = s.mapId ?? "";
+            if (map.Length == 0 || map == Database.TownMap || !Database.Maps.ContainsKey(map)) World.Load(Database.TownMap, '@');
+            else World.Load(map, EntrySpawn(map));
             UpdateObjective();
+            if (fromBackup) hud.Toast("Sauvegarde abîmée : la copie de secours a été chargée");
             if (converted) hud.Toast("Nouveau : tes compétences montent à l'usage. Regarde Menu > Compétences");
             if (oldFile) hud.Toast("Nouveau : " + Database.StartScrolls + " parchemins de portail dans ton sac");
             return true;
@@ -1727,6 +2158,17 @@ namespace Brumeval
             var clip = SfxClip(id);
             if (clip == null) clip = SfxClip(fallback);
             if (clip != null) sfx.PlayOneShot(clip, Settings.sfx);
+        }
+
+        /// Bruitage avec repli, mais jamais deux fois dans le même instant (plusieurs tas d'or ramassés ensemble,
+        /// plusieurs objets rares qui tombent d'un boss).
+        public void SfxOnce(string id, string fallback)
+        {
+            string key = string.IsNullOrEmpty(id) ? "" : id;
+            float now = Time.unscaledTime, last;
+            if (sfxLast.TryGetValue(key, out last) && now - last < SfxRepeatGap) return;
+            sfxLast[key] = now;
+            Sfx(id, fallback);
         }
 
         /// Son de combat (attaque, impact, compétence) : comme Sfx avec repli, plus une légère variation de hauteur

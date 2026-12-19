@@ -14,6 +14,18 @@
 | ux-mobile | Commandes tactiles, interface, lisibilité iPhone |
 | testeur-qa | Tests avant publication, rapports de bugs |
 
+## Fait — bêta 0.9 « Le butin » (19 déc. 2026) — code écrit sans compilateur, à compiler et tester sur le Mac
+Spécification et tous les chiffres : `specs/butin-0.9.md`. Nouveau fichier `Assets/Scripts/Loot.cs` (réglages, générateur d'objets, butin au sol, coffre). Aucune image ni aucun son nouveau : uniquement les images existantes, avec des replis notés plus bas.
+- **Butin au sol** : les monstres lâchent l'or et les objets par terre. L'image bondit, rebondit et se pose, avec une lueur à la couleur de la rareté (blanc, bleu, jaune, orange) et un faisceau vertical pour le rare et l'unique. Nom affiché à l'approche. Le héros contrôlé ramasse un objet en marchant dessus ; l'or est ramassé par tout héros à moins de 2 cases. Le butin reste jusqu'au changement de carte. Message si le sac (32 cases) est plein.
+- **Objets générés** : niveau d'objet selon le monstre et la zone, 4 raretés (commun 0 propriété, magique 1 ou 2, rare 3 ou 4, unique = objet fixe), 11 propriétés (attaque, défense, PV, PM, critique, vitesse d'attaque, déplacement, PV par coup, PM par coup, dégâts d'une compétence, réduction de recharge), noms tirés (« Gants perçants du Guetteur »). 4 nouveaux uniques et une base de bijou (Amulette de verre). Fiche d'objet : propriétés en bleu, comparaison sur deux colonnes.
+- **Taux de chute** : un monstre ordinaire ne lâche rien 1 fois sur 3, de l'or seul 1 fois sur 2, un équipement 7 fois sur 100. Une élite lâche toujours 1 ou 2 équipements magiques ou mieux, le Cerf 3.
+- **Monstres d'élite** : environ 1 meute sur 3 a un chef (pas tant que le héros est de niveau 1) : x 1,3 en taille, teinte et halo, nom complété (« Loup gris enragé »), x 3 PV, x 1,5 dégâts, un trait parmi Rapide, Enragé, Bouclier, Vampirique. Grande barre en haut de l'écran quand il est la cible.
+- **Relever un K.O.** : pierre tombale lumineuse ; un allié qui reste 3 s à côté sans prendre de coup le relève à 30 % (jauge de 12 points autour de la tombe, gros bouton « Relever »). Le compagnon y va de lui-même quand il n'y a pas d'ennemi proche. Hors combat, un K.O. se relève seul en 20 s. Le médaillon montre « K.O. » et le compte à rebours.
+- **Coffre de l'auberge** : à droite de Corentin (case 17, 4 ; la grille n'a pas changé). Fenêtre à deux grilles, Coffre de 40 cases et Sac, dans le cadre du menu ; toucher un objet le transfère. Bouton « Trier » (Sac et Coffre), bouton « Vendre les objets communs » à l'échoppe.
+- **Sauvegarde** : 3 emplacements (écran « Choisir une partie » : héros, niveau, temps de jeu, lieu, Continuer, Nouvelle partie), l'ancienne sauvegarde est l'emplacement 1. Copie de secours relue si la principale est illisible. Sauvegarde automatique à chaque changement de carte, toutes les 60 s hors combat et à la mise en arrière-plan. On reprend sur la carte de la sauvegarde, à son entrée.
+- **Sons** : `portail`, `butin_rare`, `or`, `relever` sont joués s'ils existent (replis : `quete`, `quete`, `ui`, `soin`).
+- **Titre** : « Bêta 0.9 », bouton « Jouer ».
+
 ## Fait — bêta 0.8 « Menus, portraits d'équipe, portail de retour » (19 déc. 2026) — code écrit sans compilateur, à compiler et tester sur le Mac
 Spécification : `specs/menus-0.8.md`. Images dans `Assets/Resources/UI` et `Assets/Resources/Icons` (déjà commitées). Chaque image a un dessin de secours si elle manque.
 - **Fenêtre de menu** : cadre de bois et de fer en 9 tranches (les coins gardent leurs proportions sur tous les écrans), onglets Personnage, Sac, Compétences, Quêtes, Options, médaillons des héros et bouton fermer en haut à droite, ouverture en 0,15 s (léger zoom, sortie du noir). Les fiches (objet, compétence) sont sur le parchemin clair, texte à l'encre.
@@ -86,12 +98,23 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Version web en ligne, testée au démarrage sur ordinateur.
 
 ## Problèmes connus
+- Bêta 0.9 : écrite sans compilateur, jamais compilée ni jouée. À regarder en premier : l'écran « Choisir une partie » avec une sauvegarde de la 0.8 (elle doit apparaître en Partie 1), le butin qui tombe (bond, lueur, faisceau, nom), le ramassage, la fiche d'un objet rare dans le Sac (rien ne doit déborder sur les boutons), une élite de chaque trait, relever un compagnon, la fenêtre du coffre en 16:9, 19,5:9 et 4:3.
+- Bêta 0.9 : images qui manquent, remplacées par un repli. Coffre : la case d'objet de l'interface posée au sol. Pierre tombale : une pierre grise dessinée par le code. Amulette de verre et 4 uniques (Cotte du Dernier Veilleur, Heaume de la Longue Veille, Poigne de Bram, Semelles de brume) : l'image d'un autre objet. À commander au directeur-artistique, avec chiffrage.
+- Bêta 0.9 : sons qui manquent (repli en place) : `portail`, `butin_rare`, `or`, `relever`. À commander au sound-designer, avec chiffrage.
+- Bêta 0.9 : aucun chiffre du butin n'a été joué (taux de chute, valeurs des propriétés, prix de revente, force des élites). Un rare se revend environ 40 à 50 or : surveiller l'or gagné par tour de Lisière. Une élite « Bouclier » avec x 3 PV peut être longue à tuer pour un groupe de niveau 2.
+- Bêta 0.9 : la jauge de relèvement est faite de 12 points (pas un vrai anneau qui se remplit). Le bouton « Relever » ne se maintient pas : il suffit de rester à côté (il montre seulement l'avancement).
+- Bêta 0.9 : le butin au sol n'est pas sauvegardé et disparaît au changement de carte, y compris un objet unique laissé par terre. L'or d'un monstre tué loin du groupe (piège, brûlure) reste au sol tant que personne ne passe à 2 cases.
+- Bêta 0.9 : reprendre une partie soigne tout le groupe (les PV ne sont pas sauvegardés) et replace les monstres. Avec la sauvegarde automatique, quitter et revenir remet donc le groupe à neuf.
+- Bêta 0.9 : « Nouvelle partie » sur un emplacement occupé ne remplace l'ancienne partie qu'à la première sauvegarde (au plus tard 60 s après, ou au premier changement de carte). Pas de bouton pour effacer un emplacement.
+- Bêta 0.9 : dans le navigateur, la sauvegarde à la mise en arrière-plan dépend de ce que Safari laisse faire au moment où l'onglet se ferme ; à vérifier sur l'iPhone (jouer, fermer l'onglet, revenir).
+- Bêta 0.9 : la fenêtre du coffre n'a pas de fiche d'objet au doigt (le nom et les bonus ne s'affichent qu'au survol de la souris) ; pour lire un objet, passer par le Sac.
+- Bêta 0.9 : objets cassables (prévus au cahier des charges pour la 0.9) pas faits. Les uniques ne donnent que des chiffres.
 - Bêta 0.8 : écrite sans compilateur, jamais compilée ni jouée. À regarder en premier : les trois onglets en 16:9, 19,5:9 et 4:3 (textes coupés, fiche du Sac quand la comparaison a 3 lignes), les médaillons (visage bien dans le rond), le portail (taille, tourbillon qui tourne, entrée et retour), les icônes sur les boutons de combat.
 - Bêta 0.8 : le cadre de portrait troué et le tourbillon du portail sont fabriqués au lancement en recopiant l'image par la carte graphique. Si les couleurs de ces deux images paraissent délavées ou trop sombres, c'est là qu'il faut regarder (`Art.Masked`).
 - Bêta 0.8 : le cadre de fenêtre fait 1008 px de large pour un écran de 2 500 : il sera un peu flou sur l'iPhone. Une version 2K le corrigerait.
-- Bêta 0.8 : pas de compte à rebours sur un héros K.O. (il ne se relève pas tout seul dans le jeu actuel : auberge, Aube ou défaite). Pas de son de portail (`Sfx/portail` attendu, repli sur `quete`). Les jauges des portraits et la barre de boss n'utilisent pas `UI/barre_vie` (trop ornée pour une jauge de 10 px).
+- Bêta 0.8 : pas de son de portail (`Sfx/portail` attendu, repli sur `quete`). Les jauges des portraits et la barre de boss n'utilisent pas `UI/barre_vie` (trop ornée pour une jauge de 10 px).
 - Bêta 0.8 : revenir par le portail recharge la carte : les monstres sont de nouveau tous là, on peut reparaître au milieu d'une meute.
-- Bêta 0.8 : les nouveaux objets ne sont pas équilibrés en jeu (prix et bonus de la spec). Le sac montre 32 sortes d'objets au plus (16 existent).
+- Bêta 0.8 : les nouveaux objets ne sont pas équilibrés en jeu (prix et bonus de la spec).
 - Bêta 0.7 : écrite sans compilateur, jamais compilée ni jouée. À regarder en premier : le menu Compétences en 16:9, 19,5:9 et 4:3 (textes coupés ?), le bouton doré, la trace du coup de base, le Tourbillon, la sortie de la Lisière, une ancienne sauvegarde.
 - Bêta 0.7 : la sortie élargie de la Lisière déborde un peu sur le pied de l'arbre (ligne 3) et sur un buisson (ligne 5) de la carte peinte.
 - Grilles (19 déc.) : l'entrée de la petite place du portail de Sibre (12-14, 15) ne fait qu'une case de haut, car la peinture n'a pas d'ouverture (clôture à droite, buissons en bas). Si le portail de ville ramène le groupe devant Sibre, on passera par là à chaque retour. Correctifs possibles : retoucher l'image (ouvrir la clôture droite en 14,13-14) au directeur-artistique, ou une aide générale au programmeur (le héros glisse vers l'ouverture quand il bute dans le coin d'un passage d'une case, comme pour les sorties).
@@ -117,13 +140,18 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - La meute de slimes du sud est à 5 cases du Cerf (repérage à 6) : s'y battre côté est peut attirer le boss.
 - Sons `comp_bond` et `comp_tourbillon` : fichiers absents à l'écriture du code (repli : `coup` pour le Bond, rien pour le départ du Tourbillon).
 - Le boss peut être attiré loin de son coin : il abandonne alors le combat et se soigne (comportement de la 0.3, non revu).
-- Une sauvegarde faite hors de l'auberge reprend toujours au centre du village.
+- Une partie reprise repart de l'entrée de la carte où elle a été sauvegardée (au village : la place), pas de l'endroit exact.
 - Version web lourde (environ 80 Mo) : chargement long.
 - La musique de la crypte n'est pas encore utilisée.
 - Emblème d'éveil sans effet.
 - Pas de message « Tourne ton téléphone » pendant le chargement de la page (à faire dans le modèle de page web, car le build écrase `docs/`).
 
-## Prochaine étape proposée — valider la 0.8
+## Prochaine étape proposée — valider la 0.9
+1. Compiler sur le Mac (`Logs/Editor.log`, chercher `error CS`), corriger, puis jouer (testeur-qa) : une sauvegarde de la 0.8 en Partie 1, un tour de Lisière complet (butin, élites, relèvement), coffre, tri, vente des communs, quitter et revenir (sauvegarde automatique), copie de secours (abîmer la clé principale à la main).
+2. Équilibrer les chiffres du butin après ce premier tour (game-designer) : `Assets/Scripts/Loot.cs`.
+3. Commander les images et les sons qui manquent (chiffrage d'abord) : coffre, pierre tombale, 5 objets ; `portail`, `butin_rare`, `or`, `relever`.
+
+### Restait à faire pour valider la 0.8
 1. Compiler sur le Mac, corriger les erreurs éventuelles, puis jouer (testeur-qa) : les trois onglets, équiper et retirer dans les 6 emplacements, acheter à l'échoppe, portraits, portail aller et retour, sortie de la place du portail, chargement d'une sauvegarde de la 0.7.
 2. Relecture tactile des menus sur iPhone (ux-mobile) : taille des cases du Sac, boutons des fiches, médaillons.
 3. Ce qui restait de la 0.7 : rejouer le Cerf à 8 000 PV, sons des ultimes, lot 2 des compétences, alléger la version web (48 icônes et 27 images de plus : surveiller le poids de `docs/Build`).

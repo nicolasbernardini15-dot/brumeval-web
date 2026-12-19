@@ -1,0 +1,682 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Brumeval
+{
+    /// Objet généré, tel qu'il est écrit dans la sauvegarde : sa base, son niveau, sa rareté et ses propriétés.
+    /// L'objet est refabriqué à partir de ces données au chargement (voir Database.RestoreItem).
+    [System.Serializable]
+    public class GenItemSave
+    {
+        public string uid = "";         // identifiant de l'exemplaire (« g12 ») : c'est lui que retiennent le sac, le coffre et l'équipement
+        public string baseId = "";      // objet de base (Database.Items)
+        public string name = "";        // nom tiré à la création
+        public int ilvl, rarity;
+        public int[] pk;                // propriétés : numéro (ordre de Database.ItemStatNames)…
+        public float[] pv;              // …et valeur
+        public string skill = "";       // compétence visée par la propriété « dégâts d'une compétence »
+    }
+
+    /// Bêta 0.9 « Le butin » : réglages du butin, des objets générés, des élites, du relèvement et du coffre.
+    /// Tous les chiffres sont ici ; ils sont repris dans specs/butin-0.9.md.
+    public static partial class Database
+    {
+        // --- Raretés
+        public const int RarCommon = 0, RarMagic = 1, RarRare = 2, RarUnique = 3;
+
+        // --- Sac et coffre
+        public const int BagSize = 32;                      // sortes d'objets dans le sac (8 x 4 cases)
+        public const int StashSize = 40;                    // cases du coffre de l'auberge (8 x 5)
+        public const string InnRole = "inn";                // le coffre se pose à côté du PNJ qui tient ce rôle
+        public const float ChestRange = 1.5f;               // on ouvre le coffre à moins de 1,5 case
+        // Cases essayées autour de l'aubergiste, de la préférée à la dernière (décalages en cases, y vers le haut).
+        public static readonly Vector2[] ChestSpots =
+        {
+            new Vector2(1f, 0f), new Vector2(-1f, 0f), new Vector2(1f, -1f), new Vector2(-1f, -1f),
+            new Vector2(2f, -1f), new Vector2(-2f, -1f), new Vector2(0f, -2f)
+        };
+
+        // --- Butin lâché par les monstres
+        public const float DropGoldChance = 0.6f;           // un monstre ordinaire lâche de l'or 6 fois sur 10…
+        public const float DropGoldMult = 1.65f;            // …mais 1,65 fois plus : l'or gagné par zone ne change pas
+        public const float DropItemChance = 0.07f;          // équipement sur un monstre ordinaire
+        public const int EliteGoldMult = 3, EliteXpMult = 3;
+        public const float EliteSecondItem = 0.35f;         // une élite lâche 1 équipement, et un 2e 35 fois sur 100
+        public const float ElitePotion = 0.3f;
+        public const int BossItems = 3;                     // équipements lâchés par un boss
+        public const int EliteGoldPiles = 2, BossGoldPiles = 4;
+        // Chances de chaque rareté : commun, magique, rare, unique.
+        public static readonly float[] RarityNormal = { 0.60f, 0.32f, 0.075f, 0.005f };
+        public static readonly float[] RarityElite = { 0f, 0.60f, 0.35f, 0.05f };
+        public static readonly float[] RarityBoss = { 0f, 0.35f, 0.50f, 0.15f };
+        public const int EliteLvBonus = 1, BossLvBonus = 2, MaxItemLv = 30;
+        public const float GoldPickRange = 2f;              // l'or est ramassé par tout héros debout à moins de 2 cases
+        public const float ItemPickRange = 0.6f;            // un objet : le héros contrôlé marche dessus
+        public const float ItemRearm = 1.1f;                // sac plein : il faut s'écarter de 1,1 case avant de réessayer
+        public const string SfxLootRare = "butin_rare", SfxGold = "or";     // bruitages attendus (replis : « quete », « ui »)
+        public const float LootToast = 3.5f;
+
+        // --- Objets générés
+        public const float BaseScalePerLv = 0.12f;          // bonus de base : +12 % par niveau d'objet au-dessus du niveau de la base
+        public const float PropRollMin = 0.7f, PropRollMax = 1.3f;
+        public const float PricePerProp = 0.25f;            // +25 % de prix par propriété
+        public const int DefaultBasePrice = 60;
+        public const float PreferPartySkill = 0.7f;         // « dégâts d'une compétence » : 7 fois sur 10 une compétence du groupe
+        public const float CdrCap = 0.4f;                   // réduction de recharge totale, au plus 40 %
+        // Valeur d'une propriété = (base + parNiveau x niveau d'objet) x tirage entre 0,7 et 1,3, sans dépasser le
+        // plafond (0 = pas de plafond). Ordre de ItemStatNames : attaque, défense, PV, PM, critique, déplacement,
+        // vitesse d'attaque, PV par coup, PM par coup, dégâts d'une compétence, réduction de recharge.
+        static readonly float[] PropBase = { 1f, 1f, 6f, 4f, 0.02f, 0.03f, 0.03f, 1f, 1f, 0.08f, 0.03f };
+        static readonly float[] PropPerLv = { 0.8f, 0.6f, 4f, 2.5f, 0.004f, 0.004f, 0.005f, 0.3f, 0.15f, 0.015f, 0.004f };
+        static readonly float[] PropCap = { 0f, 0f, 0f, 0f, 0.10f, 0.12f, 0.15f, 0f, 0f, 0.30f, 0.10f };
+        // Propriétés possibles par emplacement (ordre de Database.Eq… : tête, torse, mains, arme, bijou, pieds).
+        static readonly int[][] PropPools =
+        {
+            new[] { 1, 2, 3, 4, 9, 10 },
+            new[] { 1, 2, 3, 10 },
+            new[] { 0, 1, 4, 6, 7 },
+            new[] { 0, 4, 6, 7, 8, 9 },
+            new[] { 0, 2, 3, 4, 5, 8, 9, 10 },
+            new[] { 1, 2, 3, 5 }
+        };
+        // Noms : un adjectif (accordé avec la base) donné par la 1re propriété, un complément donné par la 2e.
+        // Deux variantes par propriété, dans l'ordre de ItemStatNames.
+        static readonly string[] AdjMasc =
+        {
+            "mordant", "féroce", "trempé", "robuste", "vivace", "vigoureux", "brumeux", "songeur", "perçant", "affûté",
+            "leste", "vagabond", "vif", "fébrile", "avide", "tenace", "rêveur", "limpide", "savant", "érudit", "prompt", "alerte"
+        };
+        static readonly string[] AdjFem =
+        {
+            "mordante", "féroce", "trempée", "robuste", "vivace", "vigoureuse", "brumeuse", "songeuse", "perçante", "affûtée",
+            "leste", "vagabonde", "vive", "fébrile", "avide", "tenace", "rêveuse", "limpide", "savante", "érudite", "prompte", "alerte"
+        };
+        static readonly string[] NameTails =
+        {
+            "de l'Assaut", "du Loup", "du Rempart", "de la Vieille Garde", "du Vieux Saule", "du Cerf", "des Lanternes", "de la Brume",
+            "du Guetteur", "du Regard vif", "du Sentier", "du Colporteur", "de la Bourrasque", "du Pivert", "de la Sangsue", "du Marais",
+            "de la Veille", "du Phare", "de l'Érudit", "du Grimoire", "de l'Aube", "du Sablier"
+        };
+        const int NameVariants = 2;
+
+        // --- Monstres d'élite : environ une meute sur trois a un chef
+        public const float EliteChance = 0.34f;
+        public const int EliteMinLevel = 2;                 // pas d'élite tant que le héros contrôlé est de niveau 1
+        public const float EliteScale = 1.3f, EliteHp = 3f, EliteAtk = 1.5f;
+        public const int TraitNone = 0, TraitFast = 1, TraitEnrage = 2, TraitShield = 3, TraitVampire = 4, EliteTraitCount = 4;
+        public const float EliteFastMove = 1.35f, EliteFastInterval = 0.75f;    // Rapide : court et frappe plus vite
+        public const float EliteEnrageAt = 0.5f, EliteEnrageInterval = 0.6f;    // Enragé : sous 50 % de PV, coups 40 % plus rapprochés
+        public const float EliteShieldGuard = 0.6f;         // Bouclier : -60 % de dégâts tant qu'un compagnon de meute vit
+        public const float EliteVampShare = 0.5f;           // Vampirique : se soigne de la moitié des dégâts infligés
+        public static readonly string[] TraitNames = { "", "Rapide", "Enragé", "Bouclier", "Vampirique" };
+        // Adjectif ajouté au nom du monstre (masculin, féminin).
+        public static readonly string[] TraitAdjMasc = { "", "véloce", "enragé", "cuirassé", "assoiffé" };
+        public static readonly string[] TraitAdjFem = { "", "véloce", "enragée", "cuirassée", "assoiffée" };
+        public static readonly Color[] TraitColors =
+        {
+            Color.white, new Color(0.75f, 1f, 0.45f), new Color(1f, 0.42f, 0.32f), new Color(0.5f, 0.72f, 1f), new Color(0.82f, 0.45f, 0.92f)
+        };
+
+        // --- Relever un héros K.O.
+        public const float ReviveRange = 1.3f;              // un allié debout à moins de 1,3 case de la pierre tombale…
+        public const float ReviveTime = 3f;                 // …pendant 3 s sans prendre de coup
+        public const float ReviveHp = 0.3f;                 // relevé avec 30 % de ses PV
+        public const float ReviveAlone = 20f;               // hors combat, il se relève seul au bout de 20 s
+        public const float ReviveAiLeash = 5.5f;            // un compagnon ne va relever qu'à moins de 5,5 cases du héros contrôlé
+        public const string SfxRevive = "relever";          // bruitage attendu (repli : « soin »)
+
+        // --- Sauvegarde
+        public const int SaveSlots = 3;
+        public const float AutoSaveEvery = 60f;             // sauvegarde automatique hors combat
+        public const float FocusSaveGap = 5f;               // mise en arrière-plan : pas plus d'une sauvegarde toutes les 5 s
+
+        // --- Couleurs des raretés dans le monde (lueur au sol, nom) : blanc, bleu, jaune, orange
+        public static readonly Color[] RarityGlow =
+        {
+            new Color(0.95f, 0.95f, 0.95f), new Color(0.4f, 0.62f, 1f), new Color(1f, 0.9f, 0.3f), new Color(1f, 0.55f, 0.15f)
+        };
+
+        // Listes préparées au démarrage (voir BuildLootData).
+        static readonly List<ItemDef> genBases = new List<ItemDef>();       // bases d'objets générés
+        static readonly List<ItemDef> uniques = new List<ItemDef>();        // objets uniques (fixes)
+        static readonly List<SkillDef> damageSkills = new List<SkillDef>(); // compétences qui font des dégâts…
+        static readonly List<ClassDef> damageOwners = new List<ClassDef>(); // …et la classe de chacune
+        static readonly List<ItemDef> tmpBases = new List<ItemDef>();
+        static readonly List<int> tmpPool = new List<int>();
+        static readonly List<int> tmpSkills = new List<int>();
+        static readonly List<string> tmpIds = new List<string>();
+
+        /// Numéro du prochain exemplaire généré (sauvegardé, pour ne jamais donner deux fois le même identifiant).
+        public static int GenNext = 1;
+
+        static void BuildLootData()
+        {
+            foreach (var kv in Items)
+            {
+                var d = kv.Value;
+                if (EquipSlot(d.kind) < 0) continue;
+                if (d.baseLv > 0) genBases.Add(d);
+                if (d.rarity >= RarUnique) uniques.Add(d);
+            }
+            foreach (var c in Classes)
+            {
+                foreach (var s in c.skills)
+                {
+                    if (s.cat != SkillCat.Competence && s.cat != SkillCat.Ultime && s.cat != SkillCat.Mobilite) continue;
+                    bool hurts = s.kind == SkillKind.MeleeSingle || s.kind == SkillKind.MeleeArea || s.kind == SkillKind.Projectile
+                                 || s.kind == SkillKind.AreaAtTarget || s.kind == SkillKind.Whirl || s.kind == SkillKind.Leap
+                                 || s.kind == SkillKind.Trap || s.kind == SkillKind.MultiStrike || s.kind == SkillKind.LineShot
+                                 || s.kind == SkillKind.Meteor || s.kind == SkillKind.Dash;
+                    if (!hurts || damageSkills.Contains(s)) continue;
+                    damageSkills.Add(s);
+                    damageOwners.Add(c);
+                }
+            }
+        }
+
+        /// Rareté d'un objet, ramenée entre commun et unique (pour lire les tableaux de couleurs et de noms).
+        public static int Rar(ItemDef d) { return d == null ? 0 : Mathf.Clamp(d.rarity, RarCommon, RarUnique); }
+
+        /// Tire une rareté dans un tableau de chances (commun, magique, rare, unique).
+        public static int RollRarity(float[] table)
+        {
+            float r = Random.value, acc = 0f;
+            for (int i = 0; i < table.Length; i++)
+            {
+                acc += table[i];
+                if (r < acc) return i;
+            }
+            return table.Length - 1;
+        }
+
+        /// Ajoute « v » au bonus numéro « k » d'un objet (ordre de ItemStatNames).
+        static void AddStat(ItemDef d, int k, float v)
+        {
+            switch (k)
+            {
+                case 0: d.atk += v; break;
+                case 1: d.def += v; break;
+                case 2: d.hp += v; break;
+                case 3: d.mp += v; break;
+                case 4: d.crit += v; break;
+                case 5: d.move += v; break;
+                case 6: d.aspd += v; break;
+                case 7: d.lifeHit += v; break;
+                case 8: d.manaHit += v; break;
+                case 9: d.skillDmg += v; break;
+                case 10: d.cdr += v; break;
+            }
+        }
+
+        static string Plural(string word)
+        {
+            if (word.Length == 0) return word;
+            char last = word[word.Length - 1];
+            return last == 's' || last == 'x' ? word : word + "s";
+        }
+
+        /// Nom d'un objet généré : « Capuche brumeuse », « Gants perçants du Guetteur ». Commun : le nom de la base.
+        static string GenName(ItemDef b, int rarity, int[] kinds)
+        {
+            if (rarity <= RarCommon || kinds == null || kinds.Length == 0) return b.name;
+            int k0 = Mathf.Clamp(kinds[0], 0, ItemStats - 1);
+            string adj = (b.fem ? AdjFem : AdjMasc)[k0 * NameVariants + Random.Range(0, NameVariants)];
+            if (b.plural) adj = Plural(adj);
+            string n = (b.noun.Length > 0 ? b.noun : b.name) + " " + adj;
+            if (kinds.Length >= 2)
+            {
+                int k1 = Mathf.Clamp(kinds[1], 0, ItemStats - 1);
+                n += " " + NameTails[k1 * NameVariants + Random.Range(0, NameVariants)];
+            }
+            return n;
+        }
+
+        /// Compétence visée par « dégâts d'une compétence » : le plus souvent une compétence d'une classe du groupe.
+        static string PickDamageSkill(List<Actor> party)
+        {
+            if (damageSkills.Count == 0) return "";
+            tmpSkills.Clear();
+            if (party != null && Random.value < PreferPartySkill)
+            {
+                for (int i = 0; i < damageSkills.Count; i++)
+                {
+                    for (int p = 0; p < party.Count; p++)
+                    {
+                        if (party[p] == null || party[p].cls != damageOwners[i]) continue;
+                        tmpSkills.Add(i);
+                        break;
+                    }
+                }
+            }
+            if (tmpSkills.Count > 0) return damageSkills[tmpSkills[Random.Range(0, tmpSkills.Count)]].id;
+            return damageSkills[Random.Range(0, damageSkills.Count)].id;
+        }
+
+        /// Nom et classe de la compétence « id » pour la fiche d'un objet (« Tourbillon (Barbare) »).
+        static string DamageSkillLabel(string id)
+        {
+            for (int i = 0; i < damageSkills.Count; i++)
+                if (damageSkills[i].id == id) return damageSkills[i].name + " (" + damageOwners[i].name + ")";
+            return "";
+        }
+
+        static string NewUid()
+        {
+            string uid = "g" + GenNext;
+            GenNext++;
+            while (Items.ContainsKey(uid))
+            {
+                uid = "g" + GenNext;
+                GenNext++;
+            }
+            return uid;
+        }
+
+        /// Tire un équipement de niveau « ilvl » et de rareté « rarity » et l'ajoute aux objets connus du jeu.
+        /// Commun : aucune propriété. Magique : 1 ou 2. Rare : 3 ou 4. Unique : un des objets uniques fixes
+        /// (il n'est pas généré : on renvoie l'objet de Database tel quel). « party » sert à viser de préférence
+        /// les compétences du groupe. Renvoie null s'il n'existe aucune base pour ce niveau.
+        public static ItemDef RollItem(int ilvl, int rarity, List<Actor> party)
+        {
+            ilvl = Mathf.Clamp(ilvl, 1, MaxItemLv);
+            if (rarity >= RarUnique)
+            {
+                if (uniques.Count > 0) return uniques[Random.Range(0, uniques.Count)];
+                rarity = RarRare;
+            }
+            tmpBases.Clear();
+            for (int i = 0; i < genBases.Count; i++)
+                if (genBases[i].baseLv <= ilvl) tmpBases.Add(genBases[i]);
+            if (tmpBases.Count == 0) return null;
+            var b = tmpBases[Random.Range(0, tmpBases.Count)];
+            int slot = EquipSlot(b.kind);
+            if (slot < 0) return null;
+
+            int want = rarity == RarMagic ? Random.Range(1, 3) : (rarity == RarRare ? Random.Range(3, 5) : 0);
+            tmpPool.Clear();
+            var pool = PropPools[slot];
+            for (int i = 0; i < pool.Length; i++) tmpPool.Add(pool[i]);
+            want = Mathf.Min(want, tmpPool.Count);
+            var kinds = new int[want];
+            var vals = new float[want];
+            string skill = "";
+            for (int n = 0; n < want; n++)
+            {
+                // Chaque propriété n'apparaît qu'une fois sur un objet.
+                int at = Random.Range(0, tmpPool.Count);
+                int k = tmpPool[at];
+                tmpPool.RemoveAt(at);
+                float v = (PropBase[k] + PropPerLv[k] * ilvl) * Random.Range(PropRollMin, PropRollMax);
+                if (PropCap[k] > 0f) v = Mathf.Min(v, PropCap[k]);
+                // Chiffres ronds : des points entiers, ou des pourcentages entiers.
+                v = StatPercent[k] ? Mathf.Max(0.01f, Mathf.Round(v * 100f) / 100f) : Mathf.Max(1f, Mathf.Round(v));
+                kinds[n] = k;
+                vals[n] = v;
+                if (k == StatSkill) skill = PickDamageSkill(party);
+            }
+            return MakeItem(NewUid(), b, ilvl, rarity, kinds, vals, skill, GenName(b, rarity, kinds));
+        }
+
+        /// Fabrique l'exemplaire « uid » : bonus de la base mis à l'échelle du niveau d'objet, plus les propriétés
+        /// données. Les textes de la fiche sont préparés ici, une fois pour toutes.
+        static ItemDef MakeItem(string uid, ItemDef b, int ilvl, int rarity, int[] kinds, float[] vals, string skill, string name)
+        {
+            int count = kinds != null && vals != null ? Mathf.Min(kinds.Length, vals.Length) : 0;
+            float scale = 1f + BaseScalePerLv * Mathf.Max(0, ilvl - b.baseLv);
+            var d = new ItemDef
+            {
+                id = uid, name = string.IsNullOrEmpty(name) ? b.name : name, desc = b.desc, kind = b.kind,
+                rarity = Mathf.Clamp(rarity, RarCommon, RarRare), icon = b.icon, typeName = b.typeName,
+                noun = b.noun, fem = b.fem, plural = b.plural,
+                generated = true, baseId = b.id, ilvl = ilvl, skillId = skill ?? "",
+                propKinds = new int[count], propVals = new float[count]
+            };
+            d.price = Mathf.RoundToInt((b.price > 0 ? b.price : DefaultBasePrice) * scale * (1f + PricePerProp * count));
+            // Bonus de la base (en clair sur la fiche). Les pourcentages ne grandissent pas avec le niveau.
+            for (int k = 0; k < ItemStats; k++)
+            {
+                float v = ItemStat(b, k);
+                if (Mathf.Abs(v) < 0.0001f) continue;
+                if (!StatPercent[k]) v = Mathf.Max(1f, Mathf.Round(v * scale));
+                AddStat(d, k, v);
+                string t = StatText(k, v);
+                d.stats += (d.statCount > 0 ? "\n" : "") + t;
+                d.statLine += (d.statLine.Length > 0 ? "  ·  " : "") + t;
+                d.statCount++;
+            }
+            // Propriétés tirées (en bleu sur la fiche).
+            for (int n = 0; n < count; n++)
+            {
+                int k = Mathf.Clamp(kinds[n], 0, ItemStats - 1);
+                float v = vals[n];
+                d.propKinds[n] = k;
+                d.propVals[n] = v;
+                AddStat(d, k, v);
+                string t = StatText(k, v);
+                if (k == StatSkill)
+                {
+                    string label = DamageSkillLabel(d.skillId);
+                    if (label.Length > 0) t = "+" + Mathf.RoundToInt(v * 100f) + " % dégâts : " + label;
+                }
+                d.propText += (d.propCount > 0 ? "\n" : "") + t;
+                d.statLine += (d.statLine.Length > 0 ? "  ·  " : "") + t;
+                d.propCount++;
+            }
+            Items[uid] = d;
+            return d;
+        }
+
+        /// Ce qu'il faut écrire dans la sauvegarde pour refaire cet objet généré.
+        public static GenItemSave ToSave(ItemDef d)
+        {
+            return new GenItemSave
+            {
+                uid = d.id, baseId = d.baseId, name = d.name, ilvl = d.ilvl, rarity = d.rarity,
+                pk = d.propKinds ?? new int[0], pv = d.propVals ?? new float[0], skill = d.skillId ?? ""
+            };
+        }
+
+        /// Refait un objet généré lu dans une sauvegarde. Renvoie null si sa base n'existe plus (l'objet est perdu)
+        /// ou si la donnée est abîmée.
+        public static ItemDef RestoreItem(GenItemSave s)
+        {
+            if (s == null || string.IsNullOrEmpty(s.uid) || Items.ContainsKey(s.uid)) return null;
+            var b = Item(s.baseId);
+            if (b == null || b.generated || EquipSlot(b.kind) < 0) return null;
+            return MakeItem(s.uid, b, Mathf.Clamp(s.ilvl, 1, MaxItemLv), s.rarity, s.pk, s.pv, s.skill, s.name);
+        }
+
+        /// Oublie tous les objets générés (nouvelle partie, chargement, retour au titre).
+        public static void ClearGenerated()
+        {
+            tmpIds.Clear();
+            foreach (var kv in Items)
+                if (kv.Value.generated) tmpIds.Add(kv.Key);
+            for (int i = 0; i < tmpIds.Count; i++) Items.Remove(tmpIds[i]);
+            tmpIds.Clear();
+        }
+
+        /// Oublie les objets générés que plus rien ne retient (vendus, jetés, laissés au sol sur une autre carte).
+        public static void PurgeGenerated(HashSet<string> keep)
+        {
+            tmpIds.Clear();
+            foreach (var kv in Items)
+                if (kv.Value.generated && !keep.Contains(kv.Key)) tmpIds.Add(kv.Key);
+            for (int i = 0; i < tmpIds.Count; i++) Items.Remove(tmpIds[i]);
+            tmpIds.Clear();
+        }
+
+        /// Ordre de rangement d'un type d'objet (bouton « Trier ») : l'équipement d'abord, puis les consommables.
+        static int KindOrder(ItemKind k)
+        {
+            switch (k)
+            {
+                case ItemKind.Arme: return 0;
+                case ItemKind.Tete: return 1;
+                case ItemKind.Torse: return 2;
+                case ItemKind.Mains: return 3;
+                case ItemKind.Pieds: return 4;
+                case ItemKind.Bijou: return 5;
+                case ItemKind.Potion: return 6;
+                case ItemKind.Parchemin: return 7;
+                case ItemKind.Quest: return 8;
+                default: return 9;
+            }
+        }
+
+        /// Comparaison de deux objets pour le tri : par type, puis du plus rare au moins rare, puis du plus haut
+        /// niveau d'objet au plus bas, puis par nom.
+        public static int CompareItems(string idA, string idB)
+        {
+            var a = Item(idA);
+            var b = Item(idB);
+            if (a == null || b == null) return a == null ? (b == null ? 0 : 1) : -1;
+            int c = KindOrder(a.kind).CompareTo(KindOrder(b.kind));
+            if (c != 0) return c;
+            c = b.rarity.CompareTo(a.rarity);
+            if (c != 0) return c;
+            c = b.ilvl.CompareTo(a.ilvl);
+            if (c != 0) return c;
+            return string.CompareOrdinal(a.name, b.name);
+        }
+    }
+
+    /// Butin posé au sol : un objet ou un tas d'or. Il jaillit du monstre, rebondit une fois et se pose, avec une
+    /// lueur à la couleur de sa rareté (blanc, bleu, jaune, orange) et, pour un objet rare ou unique, un faisceau
+    /// vertical. Le nom s'affiche quand le héros contrôlé approche. L'or est ramassé par tout héros debout à
+    /// moins de 2 cases ; un objet, quand le héros contrôlé marche dessus. Il disparaît avec la carte.
+    public class GroundLoot : MonoBehaviour
+    {
+        const float HopTime = 0.42f, HopHeight = 0.9f;      // premier bond
+        const float Hop2Time = 0.18f, Hop2Height = 0.16f;   // petit rebond
+        const float IconSize = 0.62f, GoldSize = 0.36f;     // hauteur de l'image, en cases
+        const float NameRange = 2.6f;                       // le nom apparaît à moins de 2,6 cases
+        const float BeamHeight = 3.4f, BeamWidth = 0.5f;
+        const float GlowSize = 1.3f, GlowSizeRare = 1.8f;
+        const float FadeIn = 0.25f;
+        const float SpotMin = 0.45f, SpotMax = 1f;          // le butin se pose à cette distance du monstre
+        const int SpotTries = 8;
+        const float SpotRadius = 0.2f;
+
+        public string itemId = "";
+        public int gold;
+        int rarity;
+        Vector2 startPos, restPos;
+        float t, landedT, phase;
+        bool landed;
+        bool armed = true;              // faux après un « sac plein » : on attend que le héros s'écarte
+        Transform picT;
+        SpriteRenderer pic, glow, beam;
+        GameObject label;
+        Color tone = Color.white;
+
+        public Vector2 Pos { get { return restPos; } }
+
+        /// Fait jaillir un objet (« itemId ») ou un tas d'or (« gold » > 0) depuis « origin ».
+        public static GroundLoot Spawn(Vector2 origin, string itemId, int gold)
+        {
+            var g = Game.I;
+            var d = Database.Item(itemId);
+            if (g == null || (d == null && gold <= 0)) return null;
+
+            var go = new GameObject(d != null ? "butin " + d.name : "or");
+            var l = go.AddComponent<GroundLoot>();
+            l.itemId = d != null ? d.id : "";
+            l.gold = d != null ? 0 : gold;
+            l.rarity = Database.Rar(d);
+            l.startPos = origin;
+            l.restPos = Spot(origin);
+            l.phase = Random.Range(0f, 6.28f);
+            l.tone = d != null ? Database.RarityGlow[l.rarity] : new Color(1f, 0.82f, 0.3f);
+            go.transform.position = l.restPos;
+            if (World.Root != null) go.transform.SetParent(World.Root, true);
+
+            // Lueur au sol (elle apparaît quand le butin se pose).
+            var gl = new GameObject("lueur");
+            gl.transform.SetParent(go.transform, false);
+            float gs = l.rarity >= Database.RarRare ? GlowSizeRare : (d != null ? GlowSize : GlowSize * 0.7f);
+            gl.transform.localScale = new Vector3(gs, gs * 0.6f, 1f);
+            l.glow = gl.AddComponent<SpriteRenderer>();
+            l.glow.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
+            l.glow.sortingOrder = Fx.GroundOrder;
+            l.glow.color = new Color(l.tone.r, l.tone.g, l.tone.b, 0f);
+
+            // Faisceau vertical des objets rares et uniques : un halo très étiré vers le haut.
+            if (d != null && l.rarity >= Database.RarRare)
+            {
+                var bm = new GameObject("faisceau");
+                bm.transform.SetParent(go.transform, false);
+                bm.transform.localPosition = new Vector3(0f, BeamHeight * 0.42f, 0f);
+                bm.transform.localScale = new Vector3(BeamWidth, BeamHeight, 1f);
+                l.beam = bm.AddComponent<SpriteRenderer>();
+                l.beam.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
+                l.beam.color = new Color(l.tone.r, l.tone.g, l.tone.b, 0f);
+            }
+
+            // L'image : l'icône de l'objet, ou la pièce d'or. Sans image : un losange (objet) ou un disque (or).
+            var pg = new GameObject("image");
+            pg.transform.SetParent(go.transform, false);
+            l.picT = pg.transform;
+            l.pic = pg.AddComponent<SpriteRenderer>();
+            Sprite art = d != null ? Art.IconSprite(d.icon, IconSize) : Art.UiSprite("piece", GoldSize, 0.5f);
+            if (art != null) l.pic.sprite = art;
+            else if (d != null)
+            {
+                l.pic.sprite = Art.Get("fx_butin", Shape.Diamond, Color.white, false);
+                l.pic.color = l.tone;
+                pg.transform.localScale = Vector3.one * 0.4f;
+            }
+            else
+            {
+                l.pic.sprite = Art.Get("fx_piece", Shape.Disc, new Color(1f, 0.82f, 0.25f), false);
+                pg.transform.localScale = Vector3.one * 0.26f;
+            }
+            l.pic.sortingOrder = 5600;                      // en l'air : au-dessus de tout
+
+            if (d != null)
+            {
+                l.label = Art.WorldText(go.transform, d.name, l.tone, 0.24f, new Vector3(0f, 0.62f, 0f)).gameObject;
+                l.label.SetActive(false);
+            }
+            l.Place(0f);
+            g.ground.Add(l);
+            return l;
+        }
+
+        /// Place libre près de « origin » où poser le butin : praticable et reliée à pied à l'endroit du monstre.
+        static Vector2 Spot(Vector2 origin)
+        {
+            for (int i = 0; i < SpotTries; i++)
+            {
+                Vector2 p = origin + Random.insideUnitCircle.normalized * Random.Range(SpotMin, SpotMax);
+                if (World.Walkable(p, SpotRadius) && World.SameArea(origin, p)) return p;
+            }
+            return origin;
+        }
+
+        /// Position de l'image pendant le bond : « k » va de 0 (départ) à 1 (posé).
+        void Place(float k)
+        {
+            float total = HopTime + Hop2Time, at = k * total, up;
+            if (at < HopTime) up = Mathf.Sin(at / HopTime * Mathf.PI) * HopHeight;
+            else up = Mathf.Sin((at - HopTime) / Hop2Time * Mathf.PI) * Hop2Height;
+            // Le déplacement au sol se fait pendant le premier bond ; le rebond est sur place.
+            float along = Mathf.Clamp01(at / HopTime);
+            Vector2 flat = Vector2.Lerp(startPos - restPos, Vector2.zero, along);
+            picT.localPosition = new Vector3(flat.x, flat.y + up + 0.12f, 0f);
+        }
+
+        void Update()
+        {
+            var g = Game.I;
+            if (g == null || !g.started) return;
+            if (g.modal) return;                // en pause pendant un menu ou un dialogue
+            float dt = Time.deltaTime;
+
+            if (!landed)
+            {
+                t += dt;
+                float k = Mathf.Clamp01(t / (HopTime + Hop2Time));
+                Place(k);
+                if (k < 1f) return;
+                landed = true;
+                picT.localPosition = new Vector3(0f, 0.12f, 0f);
+                // Posé : même règle de profondeur que les personnages (un héros devant le cache).
+                pic.sortingOrder = 2000 - Mathf.RoundToInt(restPos.y * 10f);
+                if (beam != null) beam.sortingOrder = pic.sortingOrder - 1;
+                Fx.Ring(restPos, 0.5f, new Color(tone.r, tone.g, tone.b, 0.5f), 0.25f);
+                return;
+            }
+
+            // Lueur qui pulse doucement ; le faisceau respire.
+            landedT += dt;
+            float show = Mathf.Clamp01(landedT / FadeIn);
+            float pulse = 0.5f + 0.5f * Mathf.Sin(Time.time * 3f + phase);
+            glow.color = new Color(tone.r, tone.g, tone.b, show * (0.45f + 0.25f * pulse));
+            if (beam != null) beam.color = new Color(tone.r, tone.g, tone.b, show * (0.4f + 0.2f * pulse));
+
+            if (gold > 0)
+            {
+                // L'or : ramassé par n'importe quel héros debout à moins de 2 cases.
+                var party = g.party;
+                for (int i = 0; i < party.Count; i++)
+                {
+                    var p = party[i];
+                    if (p == null || p.dead) continue;
+                    if ((p.Pos - restPos).sqrMagnitude > Database.GoldPickRange * Database.GoldPickRange) continue;
+                    g.PickGold(this, p);
+                    return;
+                }
+                return;
+            }
+
+            var L = g.Leader;
+            if (L == null || L.dead) return;
+            float d2 = (L.Pos - restPos).sqrMagnitude;
+            bool near = d2 < NameRange * NameRange;
+            if (label != null && label.activeSelf != near) label.SetActive(near);
+            if (!armed)
+            {
+                if (d2 > Database.ItemRearm * Database.ItemRearm) armed = true;
+                return;
+            }
+            if (d2 > Database.ItemPickRange * Database.ItemPickRange || L.Leaping) return;
+            // Sac plein : l'objet reste au sol, et on ne redemande pas tant que le héros ne s'est pas écarté.
+            if (!g.PickItem(this)) armed = false;
+        }
+    }
+
+    /// Coffre de l'auberge : posé près de l'aubergiste, il garde 40 objets pour tout le groupe.
+    /// Aucune image de coffre n'existe encore : on montre la case d'objet de l'interface (bois et fer), posée
+    /// au sol ; sans elle, un bloc brun. Une lueur dorée pulse dessous et son nom s'affiche à l'approche.
+    public class StashChest : MonoBehaviour
+    {
+        const float Size = 0.85f;           // hauteur de l'image, en cases
+        const float ShowName = 3.5f;
+        static readonly Color GlowColor = new Color(1f, 0.82f, 0.4f, 1f);
+
+        SpriteRenderer glow;
+        GameObject label;
+
+        public Vector2 Pos { get { return transform.position; } }
+
+        public static StashChest Create(Vector2 pos)
+        {
+            var go = new GameObject("coffre");
+            go.transform.position = pos;
+            var c = go.AddComponent<StashChest>();
+
+            var gl = new GameObject("lueur");
+            gl.transform.SetParent(go.transform, false);
+            gl.transform.localScale = new Vector3(1.8f, 1.1f, 1f);
+            c.glow = gl.AddComponent<SpriteRenderer>();
+            c.glow.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
+            c.glow.sortingOrder = Fx.GroundOrder;
+
+            var b = new GameObject("image");
+            b.transform.SetParent(go.transform, false);
+            var sr = b.AddComponent<SpriteRenderer>();
+            var art = Art.UiSprite("case", Size, 0.3f);
+            if (art != null) sr.sprite = art;
+            else
+            {
+                sr.sprite = Art.Get("fx_coffre", Shape.Block, new Color(0.46f, 0.30f, 0.16f));
+                b.transform.localScale = Vector3.one * 0.7f;
+            }
+            sr.sortingOrder = 2000 - Mathf.RoundToInt(pos.y * 10f);
+
+            c.label = Art.WorldText(go.transform, "Coffre", new Color(1f, 0.9f, 0.6f), 0.26f, new Vector3(0f, Size * 0.7f + 0.3f, 0f)).gameObject;
+            c.label.SetActive(false);
+            return c;
+        }
+
+        void Update()
+        {
+            float k = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 2.4f);
+            glow.color = new Color(GlowColor.r, GlowColor.g, GlowColor.b, 0.25f + 0.2f * k);
+            var L = Game.I != null ? Game.I.Leader : null;
+            bool near = L != null && (Pos - L.Pos).sqrMagnitude < ShowName * ShowName;
+            if (label.activeSelf != near) label.SetActive(near);
+        }
+    }
+}

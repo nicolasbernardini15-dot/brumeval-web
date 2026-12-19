@@ -84,6 +84,15 @@ namespace Brumeval
         const float WalkHold = 0.08f;               // un arrêt plus court que cela ne coupe pas le cycle (arrêt sur image)
         const float BobPlain = 0.06f, BobAnimated = 0.02f;    // rebond de marche, réduit quand de vraies images existent
 
+        // --- Pierre tombale d'un héros K.O. (aucune image : une pierre grise faite d'une forme, et une lueur)
+        const float TombW = 0.46f, TombH = 0.62f;
+        const float TombGlow = 1.9f;
+        const float ReviveStay = 0.7f;              // un compagnon qui relève se tient à cette part de la portée
+        const float EliteHaloSize = 2.3f;
+        const float EliteTintK = 0.45f, EnrageTintK = 0.75f;
+        static readonly Color TombStone = new Color(0.62f, 0.66f, 0.74f);
+        static readonly Color TombLight = new Color(0.65f, 0.85f, 1f);
+
         static readonly Color HeroHurt = new Color(1f, 0.45f, 0.45f);
         static readonly Color WindupTint = new Color(1f, 0.85f, 0.55f);
         static readonly Color BossCastTint = new Color(1f, 0.6f, 0.3f);
@@ -114,6 +123,19 @@ namespace Brumeval
         public readonly string[] gear = new string[Database.EquipSlots];
         // Part de chaque caractéristique qui vient de l'équipement (affichée en vert dans la fiche du héros).
         public float gearAtk, gearDef, gearHp, gearMp, gearCrit, gearMove;
+        // Bêta 0.9 : vitesse d'attaque, réduction de recharge (parts), PV et PM rendus par coup de base qui touche.
+        public float gearAspd, gearCdr, gearLifeHit, gearManaHit;
+        float[] skillBonus = new float[0];       // bonus de dégâts de chaque compétence venu de l'équipement
+        // --- Élite (monstre) : chef de meute plus gros, plus solide, avec un trait (Database.Trait…).
+        public bool elite;
+        public int eliteTrait;
+        bool enraged, shieldShown;
+        SpriteRenderer eliteHalo;
+        // --- Héros K.O. : avancement du relèvement par un allié (secondes), temps passé à terre hors combat, et
+        // heure de départ du relèvement en cours (un coup reçu après elle l'interrompt).
+        public float reviveT, downT, reviveMark;
+        GameObject tomb;
+        SpriteRenderer tombGlow, tombStone;
         public float lastHurtAt = -100f;         // heure du dernier coup reçu (il interrompt l'incantation du portail)
         public float hp, maxHp, mp, maxMp, atk, def, crit, speed, range, interval;
         public bool dead, nextCrit;
@@ -308,6 +330,7 @@ namespace Brumeval
                 skillSeen = new bool[n];
                 charges = new int[n];
                 chargeAt = new float[n];
+                skillBonus = new float[n];
             }
             if (bar == null || bar.Length != Database.BarSlots) bar = new int[Database.BarSlots];
             for (int i = 0; i < n; i++)
@@ -390,12 +413,17 @@ namespace Brumeval
         /// Multiplicateur de dégâts, de soin ou d'effet d'une compétence : +5 % par niveau au-dessus du premier.
         public float LvMult(int i) { return 1f + Database.SkillDmgPerLv * (skillLv[i] - 1); }
 
-        public float Power(int i) { return cls.skills[i].power * LvMult(i); }
+        /// Puissance d'une compétence : son niveau, plus le bonus « dégâts de cette compétence » de l'équipement.
+        public float Power(int i) { return cls.skills[i].power * LvMult(i) * (1f + SkillBonus(i)); }
 
-        /// Recharge réelle : -2 % par niveau au-dessus du premier.
+        /// Bonus de dégâts que l'équipement donne à la compétence « i » (0,12 = +12 %).
+        public float SkillBonus(int i) { return i >= 0 && i < skillBonus.Length ? skillBonus[i] : 0f; }
+
+        /// Recharge réelle : -2 % par niveau au-dessus du premier, puis la réduction de recharge de l'équipement
+        /// (plafonnée, voir Database.CdrCap).
         public float Cooldown(int i)
         {
-            return cls.skills[i].cooldown * (1f - Database.SkillCdPerLv * (skillLv[i] - 1));
+            return cls.skills[i].cooldown * (1f - Database.SkillCdPerLv * (skillLv[i] - 1)) * (1f - Mathf.Clamp(gearCdr, 0f, Database.CdrCap));
         }
 
         public float Cost(int i)
@@ -711,6 +739,8 @@ namespace Brumeval
                 def = cls.def + cls.defLv * l;
                 // Équipement : on additionne les bonus des 6 emplacements.
                 gearAtk = gearDef = gearHp = gearMp = gearCrit = gearMove = 0f;
+                gearAspd = gearCdr = gearLifeHit = gearManaHit = 0f;
+                for (int k = 0; k < skillBonus.Length; k++) skillBonus[k] = 0f;
                 for (int k = 0; k < gear.Length; k++)
                 {
                     var it = Database.Item(gear[k]);
@@ -721,6 +751,13 @@ namespace Brumeval
                     gearMp += it.mp;
                     gearCrit += it.crit;
                     gearMove += it.move;
+                    gearAspd += it.aspd;
+                    gearCdr += it.cdr;
+                    gearLifeHit += it.lifeHit;
+                    gearManaHit += it.manaHit;
+                    // « Dégâts d'une compétence » : ne compte que si cette classe a la compétence visée.
+                    int si = it.skillDmg > 0f ? cls.Index(it.skillId) : -1;
+                    if (si >= 0 && si < skillBonus.Length) skillBonus[si] += it.skillDmg;
                 }
                 maxHp += gearHp;
                 maxMp += gearMp;
@@ -729,12 +766,18 @@ namespace Brumeval
                 // Passif du Voleur, s'il est équipé : +8 % de critique, +1 % par niveau au-dessus du premier.
                 int cl = PassiveLv("coups_critiques");
                 crit = cls.crit + gearCrit + (cl > 0 ? Database.CritBase + Database.CritPerLv * (cl - 1) : 0f);
-                speed = cls.speed * (1f + gearMove); range = cls.range; interval = cls.interval;
+                speed = cls.speed * (1f + gearMove); range = cls.range;
+                // Vitesse d'attaque de l'équipement : +10 % = des coups 10 % plus rapprochés.
+                interval = cls.interval / (1f + Mathf.Max(0f, gearAspd));
             }
             else
             {
-                maxHp = mob.hp; maxMp = 0; atk = mob.atk; def = mob.def; crit = 0.03f;
-                speed = mob.speed * (phase2 ? mob.phase2Speed : 1f); range = mob.range; interval = mob.interval;
+                // Élite : x3 PV, x1,5 dégâts ; le trait « Rapide » court et frappe plus vite.
+                bool fast = elite && eliteTrait == Database.TraitFast;
+                maxHp = mob.hp * (elite ? Database.EliteHp : 1f); maxMp = 0;
+                atk = mob.atk * (elite ? Database.EliteAtk : 1f); def = mob.def; crit = 0.03f;
+                speed = mob.speed * (phase2 ? mob.phase2Speed : 1f) * (fast ? Database.EliteFastMove : 1f);
+                range = mob.range; interval = mob.interval * (fast ? Database.EliteFastInterval : 1f);
             }
             if (full) { hp = maxHp; mp = maxMp; }
             else { hp = Mathf.Min(hp, maxHp); mp = Mathf.Min(mp, maxMp); }
@@ -1116,6 +1159,29 @@ namespace Brumeval
                 }
             }
 
+            if (tomb != null)
+            {
+                // Pierre tombale du héros K.O. : sa lueur pulse, plus vive pendant qu'un allié le relève.
+                bool down = dead && team == Team.Party;
+                if (tomb.activeSelf != down) tomb.SetActive(down);
+                if (down)
+                {
+                    float beat = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * (reviveT > 0f ? 9f : 3f));
+                    tombGlow.color = new Color(TombLight.r, TombLight.g, TombLight.b, 0.35f + 0.3f * beat);
+                    tombStone.sortingOrder = sr.sortingOrder;
+                }
+            }
+            if (eliteHalo != null)
+            {
+                bool glowOn = elite && !dead;
+                if (eliteHalo.enabled != glowOn) eliteHalo.enabled = glowOn;
+                if (glowOn)
+                {
+                    Color hc = Database.TraitColors[Mathf.Clamp(eliteTrait, 0, Database.EliteTraitCount)];
+                    eliteHalo.color = new Color(hc.r, hc.g, hc.b, 0.4f + 0.2f * Mathf.Sin(Time.time * 4f));
+                }
+            }
+
             float r = maxHp > 0 ? Mathf.Clamp01(hp / maxHp) : 0f;
             barFill.localScale = new Vector3(r, 1f, 1f);
             barFill.localPosition = new Vector3(-0.5f + r * 0.5f, 0, 0);
@@ -1200,8 +1266,8 @@ namespace Brumeval
                 if (toExit.sqrMagnitude > 0.01f && Vector2.Dot(toExit.normalized, m.normalized) > ExitAssistDot) MoveToward(exitCell, ExitAssistPull * mv);
             }
             target = g.Nearest(this, SkillTargetRange);
-            // Près d'un PNJ (et sans ennemi proche), le bouton Attaque sert à parler : pas de coup.
-            if (g.hud.TalkMode) { attackWanted = 0f; return; }
+            // Près d'un PNJ, du coffre ou d'un allié à relever (et sans ennemi proche), le gros bouton ne frappe pas.
+            if (g.hud.ActionMode != Hud.ActAttack) { attackWanted = 0f; return; }
             if (g.hud.attackHeld || InputBridge.Held(GKey.Attack)) attackWanted = Time.time + SwingBuffer;
             if (Time.time >= attackWanted) return;
             // Chaque appui donne un coup, au rythme de la vitesse d'attaque, qu'il y ait une cible ou non.
@@ -1300,10 +1366,36 @@ namespace Brumeval
             else
             {
                 target = null;
+                // Aucun ennemi proche : s'il y a un allié à terre pas trop loin du héros contrôlé, il va se tenir
+                // à côté de sa pierre tombale (c'est la présence d'un allié debout qui relève, voir Game.TickRevive).
+                Actor fallen = FallenAlly(leader);
+                if (fallen != null)
+                {
+                    if ((fallen.Pos - Pos).magnitude > Database.ReviveRange * ReviveStay) MoveToward(fallen.Pos, MoveMult);
+                    return;
+                }
                 int idx = g.party.IndexOf(this);
                 Vector2 slot = leader.Pos + new Vector2(idx % 2 == 0 ? -0.9f : 0.9f, -0.8f);
                 if ((slot - Pos).magnitude > 0.5f && dl > 1.3f) MoveToward(slot, MoveMult);
             }
+        }
+
+        /// Allié K.O. le plus proche de ce compagnon, à condition qu'il soit resté près du héros contrôlé (sinon
+        /// le compagnon ferait des allers-retours entre la tombe et le meneur). Null s'il n'y en a pas.
+        Actor FallenAlly(Actor leader)
+        {
+            var all = Game.I.party;
+            Actor best = null;
+            float bd = float.MaxValue;
+            for (int k = 0; k < all.Count; k++)
+            {
+                var o = all[k];
+                if (o == null || !o.dead || o == this) continue;
+                if ((o.Pos - leader.Pos).magnitude > Database.ReviveAiLeash) continue;
+                float od = (o.Pos - Pos).sqrMagnitude;
+                if (od < bd) { bd = od; best = o; }
+            }
+            return best;
         }
 
         /// Le compagnon réapparaît à côté du héros contrôlé, avec un petit effet à l'arrivée.
@@ -1573,7 +1665,7 @@ namespace Brumeval
         {
             casting = true;
             castTint = WindupTint;
-            nextAttack = Time.time + interval + mob.windup;
+            nextAttack = Time.time + MobInterval() + mob.windup;
             Vector2 dir = (t.Pos - Pos).normalized;
             if (dir.sqrMagnitude < 0.01f) dir = Vector2.down;
             facing = dir;
@@ -1721,12 +1813,82 @@ namespace Brumeval
 
         // ------------------------------------------------------------------ combat
 
+        // ------------------------------------------------------------------ élites
+
+        /// Fait de ce monstre le chef d'élite de sa meute : plus gros, teinté, entouré d'un halo, nom complété
+        /// (« Loup gris enragé »), x3 PV, x1,5 dégâts, et un trait (Database.Trait…).
+        public void MakeElite(int trait)
+        {
+            if (mob == null || mob.boss || elite) return;
+            elite = true;
+            eliteTrait = Mathf.Clamp(trait, Database.TraitFast, Database.EliteTraitCount);
+            enraged = false;
+            shieldShown = false;
+            baseScale *= Database.EliteScale;
+            transform.localScale = new Vector3(baseScale, baseScale, 1f);
+            string adj = (mob.fem ? Database.TraitAdjFem : Database.TraitAdjMasc)[eliteTrait];
+            displayName = mob.name + " " + adj;
+            Color tc = Database.TraitColors[eliteTrait];
+            tint = Color.Lerp(Color.white, tc, EliteTintK);
+            Recompute(true);
+            if (eliteHalo == null)
+            {
+                var hg = new GameObject("halo elite");
+                hg.transform.SetParent(transform, false);
+                hg.transform.localPosition = new Vector3(0f, -halfH * 0.6f, 0f);
+                hg.transform.localScale = new Vector3(EliteHaloSize, EliteHaloSize * 0.6f, 1f);
+                eliteHalo = hg.AddComponent<SpriteRenderer>();
+                eliteHalo.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
+                eliteHalo.sortingOrder = 4;
+            }
+            if (label != null) Destroy(label);
+            label = Art.WorldText(transform, displayName, Color.Lerp(tc, Color.white, 0.3f), 0.2f, new Vector3(0, halfH + 0.34f, 0)).gameObject;
+        }
+
+        /// Le chef d'élite redevient un monstre ordinaire (quand il réapparaît : pas d'élite à la chaîne).
+        void ClearElite()
+        {
+            if (!elite) return;
+            elite = false;
+            eliteTrait = Database.TraitNone;
+            enraged = false;
+            shieldShown = false;
+            baseScale /= Database.EliteScale;
+            displayName = mob.name;
+            tint = Color.white;
+            if (label != null) { Destroy(label); label = null; }
+            if (eliteHalo != null) eliteHalo.enabled = false;
+        }
+
+        /// Temps entre deux coups d'un monstre. Une élite « Enragée » frappe plus vite sous 50 % de PV.
+        float MobInterval()
+        {
+            if (elite && eliteTrait == Database.TraitEnrage && hp < maxHp * Database.EliteEnrageAt) return interval * Database.EliteEnrageInterval;
+            return interval;
+        }
+
+        /// Vrai si un autre membre de la meute de ce monstre est encore debout (trait « Bouclier »).
+        bool PackmateAlive()
+        {
+            if (pack == 0) return false;
+            var all = Game.I.mobs;
+            for (int i = 0; i < all.Count; i++)
+            {
+                var o = all[i];
+                if (o != null && o != this && !o.dead && o.pack == pack) return true;
+            }
+            return false;
+        }
+
+        /// Nom du trait de cette élite (« Rapide », « Bouclier »…), "" pour un monstre ordinaire.
+        public string TraitName { get { return elite ? Database.TraitNames[Mathf.Clamp(eliteTrait, 0, Database.EliteTraitCount)] : ""; } }
+
         /// Coup de base d'un monstre sur sa cible.
         public void BasicAttack(Actor t)
         {
             if (t == null || t.dead || Time.time < nextAttack) return;
             if ((t.Pos - Pos).magnitude > range + 0.25f) return;
-            nextAttack = Time.time + interval;
+            nextAttack = Time.time + MobInterval();
             punch = 0.12f;
             Game.I.Damage(this, t, 1f);
         }
@@ -1809,7 +1971,8 @@ namespace Brumeval
         {
             if (bi < 0 || hits <= 0 || dead) return;
             var s = cls.skills[bi];
-            mp = Mathf.Min(maxMp, mp + s.pmHit);
+            mp = Mathf.Min(maxMp, mp + s.pmHit + gearManaHit);
+            if (gearLifeHit > 0f) Heal(gearLifeHit, false);     // « PV par coup » de l'équipement
             AwardUse(bi, hits, false);
             if (dealt <= 0f) return;
             if (Step(bi, "trait_lumineux", Database.SkillStep1))
@@ -2390,6 +2553,17 @@ namespace Brumeval
                 return false;
             }
             if (Time.time < guardUntil) dmg *= 1f - Mathf.Clamp01(guardK);
+            if (elite && eliteTrait == Database.TraitShield && PackmateAlive())
+            {
+                // Élite « Bouclier » : protégée tant qu'un compagnon de meute vit. Il faut d'abord tuer la meute.
+                dmg *= 1f - Database.EliteShieldGuard;
+                Fx.Ring(Pos, 0.9f, new Color(0.5f, 0.72f, 1f, 0.55f), 0.18f);
+                if (!shieldShown)
+                {
+                    shieldShown = true;
+                    Fx.Text(Pos + Vector2.up * 0.5f, "Bouclier : tue sa meute !", new Color(0.6f, 0.8f, 1f), 0.36f);
+                }
+            }
             if (shield > 0f)
             {
                 float absorbed = Mathf.Min(shield, dmg);
@@ -2418,6 +2592,14 @@ namespace Brumeval
                 AlertPack(target != null ? target : src);   // un membre est frappé : toute la meute attaque
             }
             if (hp <= 0f) { Die(); return true; }
+            if (elite && eliteTrait == Database.TraitEnrage && !enraged && hp < maxHp * Database.EliteEnrageAt)
+            {
+                // Élite « Enragée » : sous la moitié de ses PV, elle rougit et frappe plus vite (voir MobInterval).
+                enraged = true;
+                tint = Color.Lerp(Color.white, Database.TraitColors[Database.TraitEnrage], EnrageTintK);
+                Fx.Text(Pos + Vector2.up * 0.5f, "Enragé !", new Color(1f, 0.45f, 0.35f), 0.4f);
+                Fx.Ring(Pos, 1.3f, new Color(1f, 0.35f, 0.25f, 0.55f), 0.3f);
+            }
             if (cls != null)
             {
                 // Passif du Barbare : un petit texte quand la Rage s'allume.
@@ -2481,10 +2663,39 @@ namespace Brumeval
             }
             else
             {
-                sr.color = new Color(0.35f, 0.35f, 0.4f, 0.8f);
+                // Le héros laisse une pierre tombale lumineuse à l'endroit où il est tombé ; son image est cachée
+                // jusqu'à ce qu'on le relève.
+                sr.enabled = false;
+                reviveT = 0f;
+                downT = 0f;
+                ShowTomb();
                 Fx.Text(Pos, "K.O.", new Color(1f, 0.5f, 0.5f), 0.45f);
                 Game.I.OnPartyDeath();
             }
+        }
+
+        /// Fabrique (une fois) et montre la pierre tombale du héros : une pierre grise et une lueur bleutée au sol.
+        void ShowTomb()
+        {
+            if (tomb == null)
+            {
+                tomb = new GameObject("tombe");
+                tomb.transform.SetParent(transform, false);
+                var tg = new GameObject("lueur");
+                tg.transform.SetParent(tomb.transform, false);
+                tg.transform.localPosition = new Vector3(0f, -halfH * 0.5f, 0f);
+                tg.transform.localScale = new Vector3(TombGlow, TombGlow * 0.6f, 1f);
+                tombGlow = tg.AddComponent<SpriteRenderer>();
+                tombGlow.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
+                tombGlow.sortingOrder = Fx.GroundOrder;
+                var ts = new GameObject("pierre");
+                ts.transform.SetParent(tomb.transform, false);
+                ts.transform.localPosition = new Vector3(0f, -halfH * 0.2f, 0f);
+                ts.transform.localScale = new Vector3(TombW, TombH, 1f);
+                tombStone = ts.AddComponent<SpriteRenderer>();
+                tombStone.sprite = Art.Get("fx_tombe", Shape.Block, TombStone);
+            }
+            tomb.SetActive(true);
         }
 
         void Respawn()
@@ -2495,6 +2706,7 @@ namespace Brumeval
             tint = Color.white;
             target = null;
             transform.position = home;
+            ClearElite();               // une élite vaincue revient en monstre ordinaire
             transform.localScale = new Vector3(baseScale, baseScale, 1f);
             Recompute(true);
             sr.enabled = true;
@@ -2507,6 +2719,10 @@ namespace Brumeval
         public void Revive(float ratio)
         {
             dead = false;
+            reviveT = 0f;
+            downT = 0f;
+            if (tomb != null) tomb.SetActive(false);
+            sr.enabled = true;
             hp = Mathf.Max(hp, maxHp * ratio);
             mp = Mathf.Max(mp, maxMp * ratio);
             sr.color = Color.white;

@@ -143,6 +143,8 @@ namespace Brumeval
             exitCells.Clear();
             g.mobs.Clear();
             g.npcs.Clear();
+            g.ground.Clear();           // le butin au sol disparaît avec la carte
+            g.chest = null;
         }
 
         public static void Load(string id, char spawn)
@@ -151,6 +153,8 @@ namespace Brumeval
             if (root != null) Object.Destroy(root);
             g.mobs.Clear();
             g.npcs.Clear();
+            g.ground.Clear();           // le butin au sol disparaît avec la carte
+            g.chest = null;
             exitAcc.Clear();
             exitCells.Clear();
 
@@ -259,6 +263,10 @@ namespace Brumeval
                     var pack = map.packs[k];
                     MonsterDef md;
                     if (pack == null || pack.cells == null || !Database.Monsters.TryGetValue(pack.mob, out md)) continue;
+                    // Bêta 0.9 : environ une meute sur trois a un chef d'élite (le premier membre placé), avec un
+                    // trait tiré au hasard. Pas d'élite tant que le héros contrôlé est de niveau 1.
+                    var lead = g.Leader;
+                    bool wantElite = !md.boss && lead != null && lead.level >= Database.EliteMinLevel && Random.value < Database.EliteChance;
                     for (int j = 0; j + 1 < pack.cells.Length; j += 2)
                     {
                         int x = pack.cells[j], row = pack.cells[j + 1];
@@ -271,6 +279,11 @@ namespace Brumeval
                         m.pack = k + 1;
                         m.transform.SetParent(root.transform, true);
                         g.mobs.Add(m);
+                        if (wantElite)
+                        {
+                            wantElite = false;
+                            m.MakeElite(Random.Range(Database.TraitFast, Database.EliteTraitCount + 1));
+                        }
                     }
                 }
             }
@@ -287,9 +300,32 @@ namespace Brumeval
             BuildAreas();
             BuildMiniMap();
             g.mapId = id;
+            PlaceChest();
             g.PlaceParty(spawnPos);
             g.RefreshMarkers();
             g.OnMapReady();             // portail de ville : il se redresse là où il doit être sur cette carte
+        }
+
+        /// Coffre de l'auberge : posé sur la première case libre près de l'aubergiste (Database.ChestSpots), sans
+        /// toucher à la grille : la case reste praticable, le coffre ne bloque aucun passage.
+        static void PlaceChest()
+        {
+            var g = Game.I;
+            for (int i = 0; i < g.npcs.Count; i++)
+            {
+                var n = g.npcs[i];
+                if (n.def.role != Database.InnRole) continue;
+                var spots = Database.ChestSpots;
+                for (int k = 0; k < spots.Length; k++)
+                {
+                    Vector2 p = n.Pos + spots[k];
+                    if (!Open(p) || !SameArea(n.Pos, p) || map.exits.ContainsKey(CellAt(p)) || map.npcs.ContainsKey(CellAt(p))) continue;
+                    g.chest = StashChest.Create(p);
+                    g.chest.transform.SetParent(root.transform, true);
+                    return;
+                }
+                return;
+            }
         }
 
         static void BuildMiniMap()

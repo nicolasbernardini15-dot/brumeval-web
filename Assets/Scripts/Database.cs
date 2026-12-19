@@ -98,6 +98,7 @@ namespace Brumeval
         public float hp, atk, def, speed, range = 1f, interval = 1.2f, aggro = 4f, scale = 0.9f;
         public int level = 1, xp, goldMin, goldMax;
         public bool boss;
+        public bool fem;                        // nom féminin : accord de l'adjectif d'une élite (« enragée »)
 
         // Annonce avant l'attaque de base : le monstre recule pendant « windup » secondes puis bondit (0 = coup direct).
         public float windup;
@@ -119,7 +120,24 @@ namespace Brumeval
         public float atk, def, healHp, healMp;
         // Bêta 0.8 : autres bonus d'équipement. « crit » et « move » sont des parts (0,05 = +5 %).
         public float hp, mp, crit, move;
-        public int rarity;                      // 0 commun, 1 magique, 2 unique : couleur du nom
+        // Bêta 0.9 : « aspd » (vitesse d'attaque), « skillDmg » (dégâts de la compétence « skillId ») et « cdr »
+        // (réduction de recharge) sont des parts ; « lifeHit » et « manaHit » sont des PV et des PM rendus par
+        // coup de base qui touche.
+        public float aspd, lifeHit, manaHit, skillDmg, cdr;
+        public string skillId = "";
+        public int rarity;                      // 0 commun, 1 magique, 2 rare, 3 unique : couleur du nom
+        // --- Objets générés (bêta 0.9)
+        public int baseLv;                      // > 0 : cet objet sert de base aux objets générés, à partir de ce niveau d'objet
+        public string noun = "";                // nom court de la base pour les noms générés (« Capuche », « Gants »)
+        public bool fem, plural;                // accord de l'adjectif (« brumeuse », « perçants »)
+        public string iconId = "";              // image d'un autre objet, quand celui-ci n'a pas la sienne
+        public bool generated;                  // exemplaire généré (identifiant « g12 »), jamais empilé
+        public string baseId = "";              // sa base
+        public int ilvl;                        // son niveau d'objet
+        public int[] propKinds;                 // ses propriétés tirées : numéro (ordre de ItemStatNames)…
+        public float[] propVals;                // …et valeur
+        public string propText = "";            // les mêmes, une par ligne (en bleu sur la fiche)
+        public int propCount;
         // Préparés une fois au démarrage (voir BuildItems), pour ne rien refabriquer à l'affichage.
         public string icon;                     // « obj_<id> » (Assets/Resources/Icons)
         public string typeName = "";            // « Tête », « Arme », « Consommable »…
@@ -168,6 +186,7 @@ namespace Brumeval
     public class MapDef
     {
         public string id, name;
+        public int level = 1;                   // niveau de la zone : niveau minimal des objets qui y tombent
         public string[] rows;
         public char floor = '.';
         public Dictionary<char, ExitDef> exits = new Dictionary<char, ExitDef>();
@@ -194,15 +213,13 @@ namespace Brumeval
             "potion_soin", "potion_mana", "parchemin_portail", "arme_fer", "armure_cuir", "capuche_cuir", "casque_fer",
             "gants_cuir", "gantelets_fer", "bottes_cuir", "bottes_ferrees", "amulette_brume"
         };
-        // Butin des monstres. Chaque ligne est tirée à part. Les pièces de cuir tombent rarement (environ une
-        // par nettoyage complet de la Lisière) ; l'amulette est le butin rare du Cerf (sinon : 250 or à l'échoppe).
+        // Butin fixe des monstres : consommables et butin propre à un monstre. Chaque ligne est tirée à part, et
+        // l'objet tombe au sol. L'équipement, lui, est généré (bêta 0.9 : voir Loot.cs, DropItemChance et RollItem).
+        // L'amulette est le butin du Cerf (sinon : 250 or à l'échoppe).
         public static readonly LootDef[] Loot =
         {
-            new LootDef { item = "potion_soin", chance = 0.08f },
-            new LootDef { item = "parchemin_portail", chance = 0.04f },
-            new LootDef { item = "capuche_cuir", chance = 0.012f },
-            new LootDef { item = "gants_cuir", chance = 0.012f },
-            new LootDef { item = "bottes_cuir", chance = 0.012f },
+            new LootDef { item = "potion_soin", chance = 0.06f },
+            new LootDef { item = "parchemin_portail", chance = 0.03f },
             new LootDef { mob = "cerf", item = "amulette_brume", chance = 0.4f }
         };
 
@@ -212,10 +229,17 @@ namespace Brumeval
         public static readonly string[] EquipNames = { "Tête", "Torse", "Mains", "Arme", "Bijou", "Pieds" };
         // Silhouettes des cases vides (Assets/Resources/UI), même ordre.
         public static readonly string[] EquipSil = { "sil_tete", "sil_torse", "sil_mains", "sil_arme", "sil_bijou", "sil_pieds" };
-        public static readonly string[] RarityNames = { "Commun", "Magique", "Unique" };
-        // Bonus d'un objet, dans l'ordre de ItemStat.
-        public const int ItemStats = 6;
-        public static readonly string[] ItemStatNames = { "Attaque", "Défense", "PV", "PM", "critique", "déplacement" };
+        public static readonly string[] RarityNames = { "Commun", "Magique", "Rare", "Unique" };
+        // Bonus d'un objet, dans l'ordre de ItemStat. Bêta 0.9 : 5 bonus de plus (numéros 6 à 10).
+        public const int ItemStats = 11;
+        public const int StatSkill = 9;         // « dégâts d'une compétence » : le bonus qui vise une compétence précise
+        public static readonly string[] ItemStatNames =
+        {
+            "Attaque", "Défense", "PV", "PM", "critique", "déplacement",
+            "vitesse d'attaque", "PV par coup", "PM par coup", "dégâts d'une compétence", "réduction de recharge"
+        };
+        // Vrai : le bonus est une part, affichée en pourcentage.
+        public static readonly bool[] StatPercent = { false, false, false, false, true, true, true, false, false, true, true };
 
         // --- Portail de retour au village
         public const string TownMap = "brumeval";
@@ -230,7 +254,7 @@ namespace Brumeval
         public const string PortalRefused = "Le portail refuse de s'ouvrir ici";
 
         // --- Chapitre en cours et textes d'habillage
-        public const string Version = "Bêta 0.8";
+        public const string Version = "Bêta 0.9";
         public const string GameTitle = "Les Veilleurs de Brumeval";
         public const string GameSubtitle = "Quand la lanterne s'éteint, quelque chose remonte de la crypte.";
         public const string ChapterLabel = "Chapitre 1";
@@ -312,19 +336,21 @@ namespace Brumeval
         public const float CritMult = 1.8f;
 
         // --- Astuces de première fois (une seule fois chacune). Même ordre dans les trois tableaux.
-        public const int TipAttack = 0, TipSkill = 1, TipTalk = 2;
-        public static readonly string[] TipIds = { "attaque", "competence", "parler" };
+        public const int TipAttack = 0, TipSkill = 1, TipTalk = 2, TipLoot = 3;
+        public static readonly string[] TipIds = { "attaque", "competence", "parler", "butin" };
         public static readonly string[] TipsTouch =
         {
             "Maintiens Attaque : ton héros va au contact",
             "Nouvelle compétence : Menu > Compétences",
-            "Touche Parler pour discuter"
+            "Touche Parler pour discuter",
+            "Marche sur un objet tombé au sol pour le ramasser"
         };
         public static readonly string[] TipsKeys =
         {
             "Maintiens Espace : ton héros va au contact",
             "Nouvelle compétence : Échap > Compétences",
-            "Appuie sur E pour parler"
+            "Appuie sur E pour parler",
+            "Marche sur un objet tombé au sol pour le ramasser"
         };
 
         public static ClassDef Class(string id)
@@ -355,7 +381,8 @@ namespace Brumeval
             }
         }
 
-        /// Bonus numéro « k » d'un objet (ordre de ItemStatNames) : attaque, défense, PV, PM, critique, déplacement.
+        /// Bonus numéro « k » d'un objet (ordre de ItemStatNames) : attaque, défense, PV, PM, critique, déplacement,
+        /// vitesse d'attaque, PV par coup, PM par coup, dégâts d'une compétence, réduction de recharge.
         public static float ItemStat(ItemDef d, int k)
         {
             if (d == null) return 0f;
@@ -366,17 +393,25 @@ namespace Brumeval
                 case 2: return d.hp;
                 case 3: return d.mp;
                 case 4: return d.crit;
-                default: return d.move;
+                case 5: return d.move;
+                case 6: return d.aspd;
+                case 7: return d.lifeHit;
+                case 8: return d.manaHit;
+                case 9: return d.skillDmg;
+                case 10: return d.cdr;
+                default: return 0f;
             }
         }
 
         /// Texte d'un bonus (ou d'un écart entre deux objets) : « +5 Attaque », « -2 Défense », « +3 % critique ».
-        /// Les bonus 4 et 5 (critique, déplacement) sont des parts, affichées en pourcentage.
+        /// Les bonus marqués dans StatPercent sont des parts, affichées en pourcentage.
         public static string StatText(int k, float v)
         {
+            k = Mathf.Clamp(k, 0, ItemStats - 1);
             string sign = v >= 0f ? "+" : "-";
-            int n = Mathf.RoundToInt(Mathf.Abs(v) * (k >= 4 ? 100f : 1f));
-            return sign + n + (k >= 4 ? " % " : " ") + ItemStatNames[k];
+            bool pct = StatPercent[k];
+            int n = Mathf.RoundToInt(Mathf.Abs(v) * (pct ? 100f : 1f));
+            return sign + n + (pct ? " % " : " ") + ItemStatNames[k];
         }
 
         public static QuestDef Quest(string id)
@@ -434,6 +469,7 @@ namespace Brumeval
             BuildNpcs();
             BuildQuests();
             BuildMaps();
+            BuildLootData();            // bases d'objets générés, uniques, compétences à dégâts (Loot.cs)
         }
 
         static void BuildClasses()
@@ -672,23 +708,31 @@ namespace Brumeval
             Items["potion_soin"] = new ItemDef { id = "potion_soin", name = "Potion de soin", desc = "Rend 60 PV.", kind = ItemKind.Potion, price = 15, healHp = 60 };
             Items["potion_mana"] = new ItemDef { id = "potion_mana", name = "Potion de mana", desc = "Rend 40 PM.", kind = ItemKind.Potion, price = 20, healMp = 40 };
             Items["parchemin_portail"] = new ItemDef { id = "parchemin_portail", name = "Parchemin de portail", desc = "Ouvre un portail vers Brumeval. Le portail du village ramène ensuite là où tu l'as ouvert.", kind = ItemKind.Parchemin, price = 25 };
+            // Bêta 0.9 : « baseLv » fait d'un objet une base d'objets générés (à partir de ce niveau d'objet), avec
+            // « noun », « fem » et « plural » pour accorder les noms tirés. Les objets vendus à l'échoppe sont tous
+            // communs ; le magique et le rare ne viennent que du butin. Rareté 3 = unique (objet fixe).
             // --- Arme
-            Items["arme_fer"] = new ItemDef { id = "arme_fer", name = "Arme de fer", desc = "Simple et bien équilibrée.", kind = ItemKind.Arme, price = 90, atk = 5 };
-            Items["arme_veilleur"] = new ItemDef { id = "arme_veilleur", name = "Arme de Veilleur", desc = "Gravée d'une lanterne.", kind = ItemKind.Arme, price = 0, atk = 9, rarity = 2 };
+            Items["arme_fer"] = new ItemDef { id = "arme_fer", name = "Arme de fer", desc = "Simple et bien équilibrée.", kind = ItemKind.Arme, price = 90, atk = 5, baseLv = 1, noun = "Arme", fem = true };
+            Items["arme_veilleur"] = new ItemDef { id = "arme_veilleur", name = "Arme de Veilleur", desc = "Gravée d'une lanterne.", kind = ItemKind.Arme, price = 0, atk = 9, rarity = 3 };
             // --- Torse
-            Items["armure_cuir"] = new ItemDef { id = "armure_cuir", name = "Armure de cuir", desc = "Souple, cousue à Brumeval.", kind = ItemKind.Torse, price = 70, def = 4 };
-            Items["armure_ecailles"] = new ItemDef { id = "armure_ecailles", name = "Cotte d'écailles", desc = "Forgée par Bram pour quelqu'un qui n'est jamais revenu.", kind = ItemKind.Torse, price = 0, def = 7, rarity = 1 };
+            Items["armure_cuir"] = new ItemDef { id = "armure_cuir", name = "Armure de cuir", desc = "Souple, cousue à Brumeval.", kind = ItemKind.Torse, price = 70, def = 4, baseLv = 1, noun = "Armure", fem = true };
+            Items["armure_ecailles"] = new ItemDef { id = "armure_ecailles", name = "Cotte d'écailles", desc = "Forgée par Bram pour quelqu'un qui n'est jamais revenu.", kind = ItemKind.Torse, price = 0, def = 7, rarity = 1, baseLv = 4, noun = "Cotte", fem = true };
+            Items["cotte_veilleur"] = new ItemDef { id = "cotte_veilleur", name = "Cotte du Dernier Veilleur", desc = "Les mailles sont froides, comme si la brume y dormait encore.", kind = ItemKind.Torse, price = 200, def = 10, hp = 30, mp = 10, rarity = 3, iconId = "armure_ecailles" };
             // --- Tête
-            Items["capuche_cuir"] = new ItemDef { id = "capuche_cuir", name = "Capuche de cuir", desc = "Garde la brume hors des oreilles.", kind = ItemKind.Tete, price = 40, def = 2 };
-            Items["casque_fer"] = new ItemDef { id = "casque_fer", name = "Casque de fer", desc = "Lourd, mais il a déjà sauvé des têtes.", kind = ItemKind.Tete, price = 110, def = 4, hp = 10, rarity = 1 };
+            Items["capuche_cuir"] = new ItemDef { id = "capuche_cuir", name = "Capuche de cuir", desc = "Garde la brume hors des oreilles.", kind = ItemKind.Tete, price = 40, def = 2, baseLv = 1, noun = "Capuche", fem = true };
+            Items["casque_fer"] = new ItemDef { id = "casque_fer", name = "Casque de fer", desc = "Lourd, mais il a déjà sauvé des têtes.", kind = ItemKind.Tete, price = 110, def = 4, hp = 10, baseLv = 3, noun = "Casque" };
+            Items["heaume_veille"] = new ItemDef { id = "heaume_veille", name = "Heaume de la Longue Veille", desc = "Celui qui le porte ne cligne plus des yeux.", kind = ItemKind.Tete, price = 200, def = 6, hp = 25, cdr = 0.08f, rarity = 3, iconId = "casque_fer" };
             // --- Mains
-            Items["gants_cuir"] = new ItemDef { id = "gants_cuir", name = "Gants de cuir", desc = "Une prise sûre, même sous la pluie.", kind = ItemKind.Mains, price = 35, def = 1, crit = 0.03f };
-            Items["gantelets_fer"] = new ItemDef { id = "gantelets_fer", name = "Gantelets de fer", desc = "Chaque coup pèse plus lourd.", kind = ItemKind.Mains, price = 100, def = 3, atk = 2, rarity = 1 };
+            Items["gants_cuir"] = new ItemDef { id = "gants_cuir", name = "Gants de cuir", desc = "Une prise sûre, même sous la pluie.", kind = ItemKind.Mains, price = 35, def = 1, crit = 0.03f, baseLv = 1, noun = "Gants", plural = true };
+            Items["gantelets_fer"] = new ItemDef { id = "gantelets_fer", name = "Gantelets de fer", desc = "Chaque coup pèse plus lourd.", kind = ItemKind.Mains, price = 100, def = 3, atk = 2, baseLv = 3, noun = "Gantelets", plural = true };
+            Items["poigne_bram"] = new ItemDef { id = "poigne_bram", name = "Poigne de Bram", desc = "Bram jure qu'il ne l'a jamais forgée.", kind = ItemKind.Mains, price = 200, atk = 4, def = 3, aspd = 0.10f, rarity = 3, iconId = "gantelets_fer" };
             // --- Pieds
-            Items["bottes_cuir"] = new ItemDef { id = "bottes_cuir", name = "Bottes de cuir", desc = "Légères : on marche plus vite.", kind = ItemKind.Pieds, price = 35, def = 1, move = 0.05f };
-            Items["bottes_ferrees"] = new ItemDef { id = "bottes_ferrees", name = "Bottes ferrées", desc = "Semelles cloutées, pour tenir bon.", kind = ItemKind.Pieds, price = 90, def = 3 };
+            Items["bottes_cuir"] = new ItemDef { id = "bottes_cuir", name = "Bottes de cuir", desc = "Légères : on marche plus vite.", kind = ItemKind.Pieds, price = 35, def = 1, move = 0.05f, baseLv = 1, noun = "Bottes", fem = true, plural = true };
+            Items["bottes_ferrees"] = new ItemDef { id = "bottes_ferrees", name = "Bottes ferrées", desc = "Semelles cloutées, pour tenir bon.", kind = ItemKind.Pieds, price = 90, def = 3, baseLv = 3, noun = "Bottes ferrées", fem = true, plural = true };
+            Items["semelles_brume"] = new ItemDef { id = "semelles_brume", name = "Semelles de brume", desc = "On n'entend plus ses propres pas.", kind = ItemKind.Pieds, price = 200, def = 3, move = 0.12f, cdr = 0.05f, rarity = 3, iconId = "bottes_cuir" };
             // --- Bijou
-            Items["amulette_brume"] = new ItemDef { id = "amulette_brume", name = "Amulette de brume", desc = "Une goutte de brume prise dans le verre.", kind = ItemKind.Bijou, price = 250, mp = 20, crit = 0.05f, rarity = 2 };
+            Items["amulette_verre"] = new ItemDef { id = "amulette_verre", name = "Amulette de verre", desc = "Une perle soufflée à Brumeval, tiède au creux de la main.", kind = ItemKind.Bijou, price = 60, mp = 8, baseLv = 1, noun = "Amulette", fem = true, iconId = "amulette_brume" };
+            Items["amulette_brume"] = new ItemDef { id = "amulette_brume", name = "Amulette de brume", desc = "Une goutte de brume prise dans le verre.", kind = ItemKind.Bijou, price = 250, mp = 20, crit = 0.05f, rarity = 3 };
             // --- Quête et objets clés
             Items["chapeau"] = new ItemDef { id = "chapeau", name = "Chapeau de champignon", desc = "Ingrédient pour Ysolde.", kind = ItemKind.Quest };
             Items["embleme"] = new ItemDef { id = "embleme", name = "Emblème d'éveil", desc = "Éveillera une compétence cachée (prochaine version).", kind = ItemKind.Key };
@@ -697,7 +741,8 @@ namespace Brumeval
             foreach (var kv in Items)
             {
                 var d = kv.Value;
-                d.icon = "obj_" + d.id;
+                // Pas d'image à lui : il emprunte celle d'un autre objet (« iconId »).
+                d.icon = "obj_" + (d.iconId.Length > 0 ? d.iconId : d.id);
                 int slot = EquipSlot(d.kind);
                 if (slot >= 0) d.typeName = EquipNames[slot];
                 else if (d.kind == ItemKind.Quest) d.typeName = "Objet de quête";
@@ -777,13 +822,13 @@ namespace Brumeval
 
         static void BuildMaps()
         {
-            var v = new MapDef { id = "brumeval", name = "Brumeval", rows = MapBrumeval };
+            var v = new MapDef { id = "brumeval", name = "Brumeval", level = 1, rows = MapBrumeval };
             v.exits['1'] = new ExitDef { map = "lisiere", spawn = '<' };
             v.npcs['a'] = "maelle"; v.npcs['i'] = "aubergiste"; v.npcs['m'] = "marchande"; v.npcs['b'] = "forgeron";
             v.npcs['p'] = "portails"; v.npcs['o'] = "orso"; v.npcs['e'] = "enfant"; v.npcs['f'] = "pecheur";
             Maps[v.id] = v;
 
-            var l = new MapDef { id = "lisiere", name = "Lisière des Saules", rows = MapLisiere };
+            var l = new MapDef { id = "lisiere", name = "Lisière des Saules", level = 2, rows = MapLisiere };
             l.exits['1'] = new ExitDef { map = "brumeval", spawn = '>' };
             l.mobs['w'] = "loup"; l.mobs['c'] = "champignon"; l.mobs['s'] = "slime"; l.mobs['x'] = "cerf";
             // Meutes de 3 à 5 (23 monstres : 8 loups, 6 champignons, 9 slimes). Cases vérifiées praticables et
