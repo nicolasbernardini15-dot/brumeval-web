@@ -322,7 +322,7 @@ namespace Brumeval
 
         // Styles et textures
         GUIStyle sTitle, sText, sTextMid, sSmall, sTiny, sCenter, sCenterSmall, sBig, sBarNum, sDisc, sDiscBig, sLine, sSkill;
-        GUIStyle sBtn, sBtnBig, sTab, sParch, sParchName, sBossName, sNote, sValue;
+        GUIStyle sBtn, sBtnBig, sTab, sParch, sParchName, sBossName, sNote, sNoteSide, sValue;
         GUIStyle sPickName, sPickSkill, sPickDesc, sPickNum;
         GUIStyle sSkName, sSkInfo, sSkTag, sSkLv;
         GUIStyle sWTitleC, sWName, sWRow, sWLine, sWNum, sWText, sWSmall, sWSmallC, sWBtn, sWTab, sQty, sCellName;
@@ -362,7 +362,7 @@ namespace Brumeval
         public void ToastGold(string t, float life) { AddNote(t, life, true); }
 
         /// Astuce de première fois : reste plus longtemps et se distingue par sa couleur.
-        public void Tip(string t) { AddNote("Astuce — " + t, TipLife, true); }
+        public void Tip(string t) { AddNote(t, TipLife, true); }
 
         void AddNote(string t, float life, bool tip)
         {
@@ -1096,6 +1096,10 @@ namespace Brumeval
             sBig = TextStyle(34, TextAnchor.MiddleCenter, light, true);
             sNote = TextStyle(19, TextAnchor.MiddleCenter, light, true);
             sNote.clipping = TextClipping.Clip;
+            // En jeu, les notifications se rangent à gauche sous le suivi de quête, en petit : le centre reste libre.
+            sNoteSide = TextStyle(15, TextAnchor.MiddleLeft, light, true);
+            sNoteSide.clipping = TextClipping.Clip;
+            sNoteSide.wordWrap = true;
             sBarNum = TextStyle(14, TextAnchor.MiddleCenter, Color.white, false);
             sBarNum.fontStyle = FontStyle.Bold;
             sBarNum.clipping = TextClipping.Overflow;
@@ -2104,31 +2108,27 @@ namespace Brumeval
             }
             if (boss != null)
             {
-                float w = Mathf.Min(520f, vw - 440f);
-                var r = new Rect(vw * 0.5f - w * 0.5f, topY, w, 66);
-                Box(r, bxPanel);
+                // Barre fine en haut : nom et vie, sans chiffres, pour garder le centre de l'écran dégagé.
+                float w = Mathf.Min(420f, vw - 480f);
+                var r = new Rect(vw * 0.5f - w * 0.5f, 8f, w, 44);
+                var oldA = GUI.color;
+                GUI.color = new Color(1f, 1f, 1f, 0.85f);
+                Box(r, bxDark);
+                GUI.color = oldA;
                 var oldName = GUI.color;
                 if (eliteBar) GUI.color = Database.TraitColors[Mathf.Clamp(boss.eliteTrait, 0, Database.TraitMax)];
-                Shadow(new Rect(r.x, r.y + 3, r.width, 30), eliteBar ? eliteBarText : boss.mob.name, sBossName);
+                sTiny.alignment = TextAnchor.MiddleCenter;
+                Shadow(new Rect(r.x, r.y + 2, r.width, 22), eliteBar ? eliteBarText : boss.mob.name, sTiny);
+                sTiny.alignment = TextAnchor.MiddleLeft;
                 GUI.color = oldName;
-                var br = new Rect(r.x + 14, r.y + 36, r.width - 28, 20);
+                var br = new Rect(r.x + 12, r.y + 26, r.width - 24, 10);
                 // Phase 2 : la barre vire à l'orange et pulse.
                 Color c = new Color(0.85f, 0.22f, 0.25f);
                 if (boss.phase2) c = Color.Lerp(new Color(1f, 0.45f, 0.1f), new Color(1f, 0.75f, 0.2f), 0.5f + 0.5f * Mathf.Sin(Time.time * 6f));
                 Bar(br, boss.hp / Mathf.Max(1f, boss.maxHp), c);
-                Shadow(br, tBossHp.Pair(Mathf.CeilToInt(Mathf.Max(0f, boss.hp)), Mathf.RoundToInt(boss.maxHp)), sBarNum);
-                bandBottom = r.yMax + 8f;
                 return;
             }
-            if (L == null || L.target == null || L.target.dead || L.target.mob == null) return;
-            var t = L.target;
-            var b = new Rect(vw * 0.5f - 180, topY, 360, 52);
-            Box(b, bxPanel);
-            sTiny.alignment = TextAnchor.MiddleCenter;
-            GUI.Label(new Rect(b.x, b.y + 4, b.width, 24), tTarget.Of(t.mob, t.mob.level, t.mob.name, "  Nv ", ""), sTiny);
-            sTiny.alignment = TextAnchor.MiddleLeft;
-            Bar(new Rect(b.x + 14, b.y + 31, b.width - 28, 12), t.hp / Mathf.Max(1f, t.maxHp), HpColor);
-            bandBottom = b.yMax + 8f;
+            // Monstre ordinaire : rien au centre, sa barre de vie au-dessus de la tête suffit.
         }
 
         /// Flèche d'objectif : au bord de l'écran, elle pointe vers la suite de la quête principale.
@@ -2175,13 +2175,8 @@ namespace Brumeval
             float w, x, y;
             if (mode == Mode.Play)
             {
-                // En jeu : tout en haut, juste sous le bandeau de cible ou de boss, dans la bande libre entre
-                // le suivi de quête (à gauche) et la mini-carte (à droite).
-                float left = topY > 100f ? 20f : rQuest.xMax + 10f;
-                float right = rMini.x - 12f;
-                w = Mathf.Min(520f, right - left);
-                x = Mathf.Clamp(vw * 0.5f - w * 0.5f, left, Mathf.Max(left, right - w));
-                y = bandBottom;
+                DrawNotesSide();
+                return;
             }
             else if (mode == Mode.Menu || mode == Mode.Shop || mode == Mode.Stash)
             {
@@ -2213,6 +2208,29 @@ namespace Brumeval
                 }
                 GUI.Label(new Rect(r.x + 10, r.y, r.width - 20, r.height), notes[i].text, sNote);
                 y += nh + 4f;
+            }
+            GUI.color = old;
+        }
+
+        /// En jeu : notifications discrètes à gauche, sous le suivi de quête. Les 2 plus récentes seulement,
+        /// petit texte sur fond sombre transparent ; les astuces en doré. Le centre de l'écran reste libre.
+        void DrawNotesSide()
+        {
+            float w = rQuest.width;
+            float x = rQuest.x;
+            float y = (questLine.Length > 0 ? rQuest.yMax : rQuest.y) + 6f;
+            int first = Mathf.Max(0, noteCount - 2);
+            var old = GUI.color;
+            for (int i = first; i < noteCount; i++)
+            {
+                float a = Mathf.Clamp01((notes[i].until - Time.unscaledTime) / NoteFade);
+                float nh = notes[i].text.Length * 8.2f > w - 20f ? 48f : 28f;
+                var r = new Rect(x, y, w, nh);
+                GUI.color = new Color(1f, 1f, 1f, a * 0.75f);
+                Box(r, bxDark);
+                GUI.color = notes[i].tip ? new Color(Gold.r, Gold.g, Gold.b, a) : new Color(1f, 1f, 1f, a);
+                GUI.Label(new Rect(r.x + 10, r.y, r.width - 16, r.height), notes[i].text, sNoteSide);
+                y += nh + 3f;
             }
             GUI.color = old;
         }
