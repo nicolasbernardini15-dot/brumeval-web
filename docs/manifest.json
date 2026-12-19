@@ -3,7 +3,7 @@
   "short_name": "Brumeval",
   "start_url": "./",
   "scope": "./",
-  "display": "fullscreen",
+  "display": "standalone",
   "orientation": "landscape",
   "background_color": "#18192c",
   "theme_color": "#18192c",

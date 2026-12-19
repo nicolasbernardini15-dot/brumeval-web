@@ -158,11 +158,12 @@
       (function () {
         var standalone = window.navigator.standalone === true || window.matchMedia('(display-mode: fullscreen)').matches || window.matchMedia('(display-mode: standalone)').matches;
         if (!/iPhone|iPod/i.test(navigator.userAgent) || standalone) return;
-        try { if (localStorage.getItem('brumeval_astuce_accueil') === '1') return; } catch (e) {}
+        try { if (localStorage.getItem('brumeval_astuce_accueil2') === '1') return; } catch (e) {}
         var d = document.createElement('div');
         d.style.cssText = 'position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:9;max-width:88%;padding:10px 14px;border-radius:10px;background:rgba(18,19,32,0.88);color:#f0e2c0;font:15px -apple-system,Helvetica,sans-serif;text-align:center;border:1px solid rgba(214,170,90,0.6)';
-        d.innerHTML = 'Plein écran : touche <b>Partager</b> puis <b>Sur l\'écran d\'accueil</b>, et lance Brumeval depuis son icône. <span style="opacity:.7;margin-left:8px">✕</span>';
-        d.onclick = function () { d.remove(); try { localStorage.setItem('brumeval_astuce_accueil', '1'); } catch (e) {} };
+        var safari = /Safari/i.test(navigator.userAgent) && !/CriOS|FxiOS|EdgiOS|Brave|OPiOS|GSA/i.test(navigator.userAgent);
+        d.innerHTML = (safari ? 'Plein écran : touche <b>Partager</b> puis <b>Sur l\'écran d\'accueil</b> (laisse « Ouvrir comme app web » activé), et lance Brumeval depuis son icône.' : 'Plein écran : ouvre ce lien dans <b>Safari</b>, puis <b>Partager</b> → <b>Sur l\'écran d\'accueil</b>, et lance Brumeval depuis son icône.') + ' <span style="opacity:.7;margin-left:8px">✕</span>';
+        d.onclick = function () { d.remove(); try { localStorage.setItem('brumeval_astuce_accueil2', '1'); } catch (e) {} };
         document.body.appendChild(d);
         setTimeout(function () { if (d.parentNode) d.remove(); }, 12000);
       })();
