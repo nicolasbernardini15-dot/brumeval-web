@@ -15,10 +15,12 @@ namespace Brumeval
     /// rareté choisie, groupe).
     public partial class Hud
     {
-        const int EncBest = 0, EncObj = 1, EncAsp = 2, EncSkill = 3, EncPlace = 4, EncTabCount = 5;
-        static readonly string[] EncTabNames = { "Bestiaire", "Objets", "Aspects", "Compétences", "Lieux" };
-        static readonly string[] EncTabShort = { "Bestiaire", "Objets", "Aspects", "Compét.", "Lieux" };
-        static readonly string[] EncPlateImages = { "plaque_bestiaire", "plaque_objets", "", "", "plaque_lieux" };
+        // Chapitre 1 : 6e sous-onglet, le Lexique de la langue des Échos. C'est le seul qui se découvre en jouant :
+        // un mot inconnu y reste « ? » (la langue s'apprend, c'est l'histoire).
+        const int EncBest = 0, EncObj = 1, EncAsp = 2, EncSkill = 3, EncPlace = 4, EncLex = 5, EncTabCount = 6;
+        static readonly string[] EncTabNames = { "Bestiaire", "Objets", "Aspects", "Compétences", "Lieux", "Lexique" };
+        static readonly string[] EncTabShort = { "Bestiaire", "Objets", "Aspects", "Compét.", "Lieux", "Lexique" };
+        static readonly string[] EncPlateImages = { "plaque_bestiaire", "plaque_objets", "", "", "plaque_lieux", "" };
         const string EncHeadLine = "Tout ce qui existe à Brumeval : ce que c'est, où l'obtenir, avec quelle chance.";
         const float EncPlateH = 40f, EncHeadH = 24f, EncChipH = 34f, EncGap = 8f;
         const float EncCellMax = 96f, EncCellMin = 56f, EncNameH = 36f, EncCellGap = 8f;
@@ -28,8 +30,11 @@ namespace Brumeval
         const int ChipAround = 1, ChipPlain = 2, ChipElite = 3, ChipBoss = 4, ChipConso = 10, ChipQuest = 11;
         const int ChipRar0 = 20, ChipGroup = 30, ChipCodex = 40, ChipHero = 43;
         const int ChipZones = 50, ChipNpcs = 51, ChipShops = 52, ChipZone0 = 100, ChipSlot0 = 200, ChipCat0 = 300, ChipCls0 = 400, ChipSkillCat0 = 500;
+        const int ChipWordKnown = 60, ChipWordSeen = 61, ChipFam0 = 70;        // chapitre 1 : Lexique, familles du Bestiaire
         // Lignes d'une fiche.
         const int RowTitle = 0, RowSub = 1, RowText = 2, RowQuote = 3, RowHead = 4, RowLink = 5, RowGap = 6, RowButton = 7, RowDots = 8;
+        const int RowEcho = 9;                          // chapitre 1 : une phrase des Échos en glyphes (« link » = id de la phrase)
+        const float EncEchoGlyph = 30f;
         const int ToneText = 0, ToneDim = 1, ToneTitle = 2, ToneGood = 3, ToneBad = 4, ToneLegend = 5, ToneMagic = 6;
 
         sealed class EncRow
@@ -43,7 +48,9 @@ namespace Brumeval
         int encTab;
         string encSel = "";                             // fiche ouverte (« m:loup », « i:hache_fer »…), "" = aucune
         readonly List<string> encBack = new List<string>();     // fiches précédentes (bouton « Retour »)
-        readonly int[] encFilter = { -1, -1, -1, -1, -1 };      // pastille choisie par sous-onglet (-1 = aucune)
+        readonly int[] encFilter = { -1, -1, -1, -1, -1, -1 };  // pastille choisie par sous-onglet (-1 = aucune)
+        readonly Txt tLexHead = new Txt();              // « La langue des Échos : n / 40 mots compris. »
+        string lexSuffix;
         bool encGroupOnly;                              // Objets : « Pour mon groupe » (écarte les armes des classes absentes ; éteint au départ : tout se consulte)
         int encIlvl;                                    // Objets : niveau d'objet des chiffres (0 = celui du héros contrôlé)
         int encRar = -1;                                // fiche d'une base : rareté dont on montre les chances (-1 = toutes)
@@ -370,6 +377,7 @@ namespace Brumeval
                 case 'i': return EncObj;
                 case 'a': return EncAsp;
                 case 's': return EncSkill;
+                case 'w': return EncLex;
                 default: return EncPlace;
             }
         }
@@ -435,6 +443,7 @@ namespace Brumeval
                 case 'n':
                     NpcDef npc;
                     return Database.Npcs.TryGetValue(id, out npc) ? npc : null;
+                case 'w': return Database.Word(id);
                 default: return null;
             }
         }
@@ -553,7 +562,7 @@ namespace Brumeval
             // --- Ligne d'en-tête : ce qu'on trouve ici, et à droite le niveau d'objet des chiffres (onglet Objets).
             float hy = a.y + EncPlateH + 4f;
             GUI.color = Dim;
-            GUI.Label(new Rect(a.x + 2f, hy, encTab == EncObj ? a.width - 240f : a.width - 4f, EncHeadH), EncHeadLine, sWLine);
+            GUI.Label(new Rect(a.x + 2f, hy, encTab == EncObj ? a.width - 240f : a.width - 4f, EncHeadH), EncHeadText(), sWLine);
             GUI.color = old;
             if (encTab == EncObj) EncLevelStepper(new Rect(a.xMax - 230f, hy - 2f, 230f, EncHeadH + 4f));
 
@@ -606,6 +615,20 @@ namespace Brumeval
             else if (tapped != null) EncGo(tapped, false);
         }
 
+        /// Ligne d'en-tête : la phrase commune ; au Lexique, le compte des mots compris ; au Bestiaire filtré par
+        /// famille, le texte de la famille (chapitre1-textes.md § 7.1.3).
+        string EncHeadText()
+        {
+            if (encTab == EncLex)
+            {
+                if (lexSuffix == null) lexSuffix = " / " + Database.WordList.Count + " mots compris.";
+                return tLexHead.Of(null, g.WordsKnown, Database.WordsTitle, " : ", lexSuffix);
+            }
+            int f = encFilter[EncBest];
+            if (encTab == EncBest && f >= ChipFam0 && f < ChipFam0 + Database.FamilyText.Length) return Database.FamilyText[f - ChipFam0];
+            return EncHeadLine;
+        }
+
         /// « Niveau d'objet  [<] 6 [>] » : le niveau auquel les chiffres des fiches d'objets sont calculés.
         void EncLevelStepper(Rect r)
         {
@@ -651,6 +674,7 @@ namespace Brumeval
                     if (Database.EncMobs[i].zones.Contains(Database.EncMaps[z].id)) any = true;
                 if (any) EncChip(EncBest, Database.EncMaps[z].name, ChipZone0 + z);
             }
+            for (int fa = 0; fa < Database.FamilyPlural.Length; fa++) EncChip(EncBest, Database.FamilyPlural[fa], ChipFam0 + fa);
             EncChip(EncBest, "Ordinaires", ChipPlain);
             EncChip(EncBest, "Élites", ChipElite);
             EncChip(EncBest, "Boss", ChipBoss);
@@ -673,6 +697,9 @@ namespace Brumeval
             EncChip(EncPlace, "Zones", ChipZones);
             EncChip(EncPlace, "PNJ", ChipNpcs);
             EncChip(EncPlace, "Marchands", ChipShops);
+            // Lexique.
+            EncChip(EncLex, "Compris", ChipWordKnown);
+            EncChip(EncLex, "Rencontrés", ChipWordSeen);
         }
 
         void EncChip(int tab, string text, int code)
@@ -744,7 +771,7 @@ namespace Brumeval
         {
             int f = encFilter[encTab];
             int cls = Database.Classes.IndexOf(EncSkillClass(h));
-            int stamp = g.codex.Count * 100 + g.party.Count;
+            int stamp = g.codex.Count * 100 + g.party.Count + (encTab == EncLex ? g.wordsStamp * 100000 : 0);
             if (lTab == encTab && lFilter == f && lHero == menuHero && lCls == cls && lStamp == stamp
                 && lGroup == encGroupOnly && lAround == encAround.Count) return;
             lTab = encTab; lFilter = f; lHero = menuHero; lCls = cls; lStamp = stamp;
@@ -773,6 +800,7 @@ namespace Brumeval
                         else if (f == ChipPlain) ok = !e.def.boss && !e.Named;
                         else if (f == ChipElite) ok = e.Named;
                         else if (f == ChipBoss) ok = e.def.boss;
+                        else if (f >= ChipFam0 && f < ChipFam0 + 3) ok = e.def.family == f - ChipFam0;
                         if (ok) EncAdd(e.link, e, e.name);
                     }
                     break;
@@ -812,6 +840,17 @@ namespace Brumeval
                         var sk = c.skills[i];
                         if (f >= ChipSkillCat0 && (int)sk.cat != f - ChipSkillCat0) continue;
                         EncAdd("s:" + sk.id, sk, sk.name);
+                    }
+                    break;
+                case EncLex:
+                    // Les 40 mots, dans l'ordre de la bible. Inconnu : « ? » ; vu dans une phrase entendue : son son.
+                    for (int i = 0; i < Database.WordList.Count; i++)
+                    {
+                        var w = Database.WordList[i];
+                        bool known = g.Knows(w.id), seen = known || WordSeen(w.id);
+                        if (f == ChipWordKnown && !known) continue;
+                        if (f == ChipWordSeen && !seen) continue;
+                        EncAdd("w:" + w.id, w, known ? w.glossRead : (seen ? w.sound : "?"));
                     }
                     break;
                 default:
@@ -955,7 +994,22 @@ namespace Brumeval
                 return;
             }
             var npc = obj as NpcDef;
-            if (npc != null) EncPic(inner, Art.Thumb(npc.encPic), new Rect(0f, 0f, 1f, 1f), npc.color);
+            if (npc != null) { EncPic(inner, Art.Thumb(npc.encPic), new Rect(0f, 0f, 1f, 1f), npc.color); return; }
+            var word = obj as WordDef;
+            if (word != null)
+            {
+                // Lexique : le glyphe s'il est connu ou déjà vu, sinon un point d'interrogation.
+                bool known = g.Knows(word.id);
+                if (known || WordSeen(word.id)) DrawGlyphCell(Scaled(cr, 0.62f), word, known ? Gold : Cream);
+                else
+                {
+                    var old = GUI.color;
+                    GUI.color = Dim;
+                    Shadow(cr, "?", sDiscBig);
+                    GUI.color = old;
+                }
+                if (known) FrameLines(new Rect(cr.x + 3f, cr.y + 3f, cr.width - 6f, cr.height - 6f), Gold, 2f);
+            }
         }
 
         // ------------------------------------------------------------------ la fiche : lignes
@@ -1013,7 +1067,7 @@ namespace Brumeval
         void EncBuildRows(Actor h)
         {
             int lv = EncItemLevel();
-            int stamp = g.encStamp + g.codex.Count * 100000 + g.kills * 7 + g.party.Count * 1000003 + LeaderLevel() * 7919;
+            int stamp = g.encStamp + g.codex.Count * 100000 + g.kills * 7 + g.party.Count * 1000003 + LeaderLevel() * 7919 + g.wordsStamp * 31;
             if (rFor == encSel && ReferenceEquals(rHero, h) && rStamp == stamp && rIlvl == lv && rElite == encElite && rRar == encRar
                 && rLevel == h.level * 1000 + Mathf.RoundToInt(h.atk + h.def)) return;
             rFor = encSel; rHero = h; rStamp = stamp; rIlvl = lv; rElite = encElite; rRar = encRar; rLevel = h.level * 1000 + Mathf.RoundToInt(h.atk + h.def);
@@ -1026,12 +1080,14 @@ namespace Brumeval
             var sk = obj as SkillDef;
             var map = obj as MapDef;
             var npc = obj as NpcDef;
+            var word = obj as WordDef;
             if (mob != null) EncRowsMob(mob, h);
             else if (item != null) EncRowsItem(item, h, lv);
             else if (asp != null) EncRowsAspect(asp, h);
             else if (sk != null) EncRowsSkill(sk, h);
             else if (map != null) EncRowsZone(map);
             else if (npc != null) EncRowsNpc(npc);
+            else if (word != null) EncRowsWord(word);
             else EncHeader(null, Color.gray, "Fiche introuvable", ToneDim, "", "", "");
         }
 
@@ -1093,11 +1149,24 @@ namespace Brumeval
             encHeadThumb = e.pic;
             if (e.desc.Length > 0) Row(RowQuote, e.desc);
             if (e.hint.Length > 0) Row(RowQuote, e.hint + (e.hintBy.Length > 0 ? "  (" + e.hintBy + ")" : ""), ToneDim);
-            Row(RowText, "Attaques : " + AttackNames(m), ToneDim);
+            Row(RowText, "Famille : " + Database.FamilyNames[Mathf.Clamp(m.family, 0, Database.FamilyNames.Length - 1)] + " · Attaques : " + AttackNames(m), ToneDim);
             if (e.Named)
             {
                 Row(RowText, "Trait : " + Database.TraitNames[Mathf.Clamp(e.trait, 0, Database.TraitMax)] + ". " + TraitText(e.trait), ToneText);
                 Row(RowLink, "Voir : " + m.name, ToneTitle, "m:" + m.id);
+            }
+
+            // --- Chapitre 1 : « Ce qu'il dit » (un Écho) : ses bulles en glyphes, glose des mots connus, traduction si
+            // la phrase est comprise. Rien de plus : les traductions viennent du Carnet.
+            if (m.family == Database.FamEcho)
+            {
+                bool any = false;
+                any |= EchoRow(m.echoCry, any);
+                any |= EchoRow(m.echoAlert, any);
+                any |= EchoRow(m.echoPhase2, any);
+                any |= EchoRow(m.echoPhase3, any);
+                any |= EchoRow(m.echoSnuff, any);
+                any |= EchoRow(m.echoDeath, any);
             }
 
             // --- Chiffres, lus dans les données du monstre.
@@ -1176,7 +1245,7 @@ namespace Brumeval
             }
             // Légendaire propre au boss, et légendaire garanti de la 1re victoire.
             var sig = m.boss ? Database.SignatureOf(m) : null;
-            if (sig != null) Row(RowLink, sig.name + " : " + Database.EncPct(Database.BossSignatureChance) + " par victoire (on ne le trouve que sur lui)", ToneLegend, "i:" + sig.id, 12f);
+            if (sig != null) Row(RowLink, sig.name + " : " + Database.EncPct(Database.SigChance(m)) + " par victoire (on ne le trouve que sur lui ; garanti à la " + Database.SignatureGuard + "e victoire de suite sans lui)", ToneLegend, "i:" + sig.id, 12f);
             if (m.boss && Database.BossFirstLegend)
                 Row(RowText, "Première victoire : un légendaire garanti" + (sig != null ? " (" + Database.EncPct(Database.SignatureInGuarantee) + " que ce soit " + sig.name + ")" : "")
                     + (g.bosses.Contains(m.id) ? " — déjà obtenu" : ""), ToneLegend, "", 12f);
@@ -1269,7 +1338,7 @@ namespace Brumeval
                 case Database.TraitShield: return "Protégé tant qu'un membre de sa meute vit.";
                 case Database.TraitVampire: return "Il se soigne en frappant.";
                 case Database.TraitRooted: return "Ni recul ni étourdissement ; une carapace de vase à chaque quart de PV perdu.";
-                case Database.TraitElder: return "Il appelle plus de follets.";
+                case Database.TraitElder: return "Le plus vieux de son espèce : plus de lueurs à la fois, un serviteur de plus à chaque appel.";
                 default: return "";
             }
         }
@@ -1335,7 +1404,7 @@ namespace Brumeval
             MonsterDef bm;
             if (d.bossId.Length > 0 && Database.Monsters.TryGetValue(d.bossId, out bm))
             {
-                Row(RowLink, bm.name + " : " + Database.EncPct(Database.BossSignatureChance) + " à chaque victoire", ToneLegend, "m:" + bm.id, 12f);
+                Row(RowLink, bm.name + " : " + Database.EncPct(Database.SigChance(bm)) + " à chaque victoire", ToneLegend, "m:" + bm.id, 12f);
                 if (Database.BossFirstLegend)
                     Row(RowText, "Première victoire sur lui : " + Database.EncPct(Database.SignatureInGuarantee) + " que le légendaire garanti soit celui-ci.", ToneText, "", 12f);
                 Row(RowText, "On ne le trouve que sur ce boss, qui revient à chaque retour sur sa carte.", ToneDim, "", 12f);
@@ -1404,6 +1473,13 @@ namespace Brumeval
             encHeadFrame = isBase ? -1 : Database.Rar(d);
             if (isBase) Row(RowDots, "Déjà obtenu :").mask = mask;
             if (d.desc.Length > 0) Row(RowQuote, d.desc);
+            // Chapitre 1 : glyphe gravé sur l'objet (embleme, arme du Veilleur, pièces de la Galerie).
+            var engraved = Database.ItemGlyphs(d);
+            if (engraved != null)
+            {
+                Row(RowText, "Gravé dessus :", ToneDim);
+                Row(RowEcho, "", ToneText, engraved.id);
+            }
             if (isBase)
             {
                 Head("Au niveau d'objet " + ilvl);
@@ -1471,7 +1547,9 @@ namespace Brumeval
             Head("Où l'obtenir");
             int ilvl = EncItemLevel(), lv = LeaderLevel();
             float share = Database.EncAspectShare(a, g.party, -1, ilvl);
-            if (share <= 0f)
+            if (a.bossOnly)
+                Row(RowText, "Aspect de boss : il ne tombe jamais au hasard. On le trouve seulement sur le légendaire propre de son boss (ci-dessous). Démonté chez Bram, il entre au recueil et s'imprime comme les autres.", ToneLegend, "", 12f);
+            else if (share <= 0f)
             {
                 if (a.cls.Length > 0 && !PartyHasClass(a.cls))
                     Row(RowText, "Il ne tombe pas pour ton groupe : aucun héros de la classe " + Database.Class(a.cls).name + ". Le butin sert toujours à quelqu'un du groupe (recrute-en un à l'auberge).", ToneBad, "", 12f);
@@ -1714,9 +1792,64 @@ namespace Brumeval
                 case RowGap: return r.h;
                 case RowButton: return 44f;
                 case RowDots: return 24f;
+                case RowEcho: return EncEchoGlyph * 1.65f + 30f;
                 case RowLink: return Mathf.Max(30f, TextH(sWSmall, r.text, w - r.indent) + 8f);
                 case RowQuote: return TextH(sEncQuote, r.text, w - r.indent) + 4f;
                 default: return TextH(sWSmall, r.text, w - r.indent) + 2f;
+            }
+        }
+
+        /// Ajoute la ligne en glyphes de la phrase « id » (vide : rien). Le titre « Ce qu'il dit » vient avant la première.
+        bool EchoRow(string id, bool titled)
+        {
+            if (string.IsNullOrEmpty(id) || Database.Phrase(id) == null) return false;
+            if (!titled) Head("Ce qu'il dit");
+            Row(RowEcho, "", ToneText, id, 12f);
+            return true;
+        }
+
+        /// Une phrase en glyphes dans une fiche : glyphes et glose des mots connus, puis la traduction en clair si
+        /// elle est comprise, sinon « 2 mots sur 4 ».
+        void DrawEncEcho(Rect r, PhraseDef p)
+        {
+            if (p == null) return;
+            float used = DrawPhrase(r.x + 4f, r.y + 2f, p, EncEchoGlyph, kText, true);
+            int known;
+            int n = g.PhraseCount(p, out known);
+            var old = GUI.color;
+            bool clear = g.PhraseKnown(p) && p.trQuoted.Length > 0;
+            GUI.color = clear ? kTitle : kDim;
+            GUI.Label(new Rect(r.x, r.y + used + 2f, r.width, 24f), clear ? p.trQuoted : (n > 0 ? WordsOf(known, n) : ""), sWSmall);
+            GUI.color = old;
+        }
+
+        /// Fiche d'un mot du Lexique. Connu : son, glose, sens, d'où il vient. Vu : son glyphe et son son. Jamais
+        /// vu : « ? ». Puis les phrases entendues où il paraît.
+        void EncRowsWord(WordDef w)
+        {
+            bool known = g.Knows(w.id), seen = known || WordSeen(w.id);
+            EncHeader(null, Gold, known ? w.glossRead : (seen ? w.sound : "?"), known ? ToneTitle : ToneDim,
+                Database.WordsTitle, known ? "Compris" : (seen ? "Vu, pas encore compris" : "Jamais vu"), "");
+            if (known)
+            {
+                Row(RowText, w.meaning, ToneText);
+                Row(RowText, "D'où il vient : " + g.WordSource(w.id), ToneDim);
+            }
+            if (seen && w.shape.Length > 0) Row(RowQuote, "Le glyphe : " + w.shape, ToneDim);
+            if (!known)
+                Row(RowText, w.learnable ? "Ce mot s'apprend au chapitre 1 : une quête, une réplique, une pierre ou une chanson le donne." : "Ce mot ne s'apprend pas encore.", ToneDim);
+            bool titled = false;
+            var heard = g.heardOrder;
+            for (int i = 0; i < heard.Count; i++)
+            {
+                var p = Database.Phrase(heard[i]);
+                if (p == null) continue;
+                bool has = false;
+                for (int k = 0; k < p.words.Length && !has; k++) has = p.words[k] == w.id;
+                if (!has) continue;
+                if (!titled) { Head("Entendu dans"); titled = true; }
+                if (p.speaker.Length > 0) Row(RowText, p.speaker, ToneDim, "", 12f);
+                Row(RowEcho, "", ToneText, p.id, 12f);
             }
         }
 
@@ -1830,6 +1963,9 @@ namespace Brumeval
                         case RowQuote:
                             GUI.color = ToneColor(r.tone);
                             GUI.Label(rr, r.text, sEncQuote);
+                            break;
+                        case RowEcho:
+                            DrawEncEcho(rr, Database.Phrase(r.link));
                             break;
                         default:
                             GUI.color = ToneColor(r.tone);

@@ -447,6 +447,7 @@ namespace Brumeval
             onDialogueDone = done;
             typed = 0f;
             epoch++;
+            DlgReset();                     // chapitre 1 : image de scène et crochet du dialogue précédent oubliés
             if (lines.Count == 0) Advance();
         }
 
@@ -464,6 +465,7 @@ namespace Brumeval
             Say("Brumeval", new[]
             {
                 "Brumeval vit sous la brume depuis toujours. Une lanterne la tient à distance.",
+                "Dans la brume rôdent les Échos. Ils parlent avec de la lumière, et personne ne les comprend.",
                 "Chaque hiver, deux jeunes passent la Veille : une nuit de garde au phare. Cette année, c'est ton tour.",
                 "Mais ce matin, la lanterne s'est éteinte. Seule.",
                 "Maëlle l'Ancienne t'attend au nord-ouest du village. Suis la flèche dorée."
@@ -519,6 +521,8 @@ namespace Brumeval
             choiceOpts = null;
             onChoice = null;
             onDialogueDone = null;
+            DlgReset();
+            ActionProp = null;
             introPlaying = false;
             endPending = false;
             questLine = "";
@@ -558,6 +562,9 @@ namespace Brumeval
             yield return Fade(1f);
             // Carton de fin sur fond noir, puis l'écran des chiffres de la partie.
             ShowCard(Database.EndTitle, Database.EndCardBig, Database.EndCardTime);
+            yield return new WaitForSecondsRealtime(Database.EndCardTime);
+            // Chapitre 1 : un second carton annonce la suite.
+            ShowCard(Database.EndCard2Small, Database.EndCard2Big, Database.EndCardTime);
             yield return new WaitForSecondsRealtime(Database.EndCardTime);
             endValues[0] = TimeText(g.playTime);
             endValues[1] = g.party.Count > 0 ? g.party[0].level.ToString() : "-";
@@ -607,13 +614,15 @@ namespace Brumeval
             if (lines.Count > 0) lines.Dequeue();
             typed = 0f;
             epoch++;
-            if (lines.Count > 0) return;
+            if (lines.Count > 0) { DlgNextLine(); return; }
+            DlgReset();
             var cb = onDialogueDone;
             onDialogueDone = null;
             if (cb != null) cb();
         }
 
-        bool LineDone { get { return lines.Count == 0 || typed >= lines.Peek().Length; } }
+        // Le texte à écrire est celui de la ligne sans ses marques (récit, chant) ; une phrase en glyphes est entière tout de suite.
+        bool LineDone { get { return lines.Count == 0 || typed >= DlgText.Length; } }
 
         // ------------------------------------------------------------------ mesures et zones
 
@@ -906,6 +915,19 @@ namespace Brumeval
                 else if (npc != null) actionMode = ActTalk;
                 else if (g.ReviveTarget() != null) actionMode = ActRevive;
             }
+            // Chapitre 1 : un brasier éteint de la Salle de l'Œil à portée, même en plein combat : le gros bouton
+            // devient « Allumer » (c'est tout le combat contre le Veilleur).
+            ActionProp = null;
+            if (actionMode == ActAttack)
+            {
+                var bz = g.BrazierTarget();
+                if (bz != null)
+                {
+                    actionMode = ActProp;
+                    actionVerb = bz.def.verb;
+                    ActionProp = bz;
+                }
+            }
             // Bêta 0.14 : un objet au sol à portée, hors combat (aucun ennemi à moins de 4 cases, pas de combat
             // de boss) : le bouton devient « Ramasser ». Il passe avant « Parler » : un toucher, et c'est pris.
             g.pickAim = g.ground.Count > 0 && g.PickAllowed() ? g.PickTarget() : null;
@@ -1179,8 +1201,9 @@ namespace Brumeval
             texDiamond = Art.UiDiamond;
             texGlow = Art.UiGlow;
             texTitle = Art.Texture("carte_brumeval");
-            // Fond de l'écran de fin : le Marais s'il est là, sinon la Lisière.
-            texEnd = Art.Texture("carte_marais");
+            // Fond de l'écran de fin : l'image de fin du chapitre si elle est là, sinon le Marais, sinon la Lisière.
+            texEnd = Art.Texture(Database.EndPicture);
+            if (texEnd == null) texEnd = Art.Texture("carte_marais");
             if (texEnd == null) texEnd = Art.Texture("carte_lisiere");
 
             var light = new Color(0.92f, 0.92f, 0.96f);
@@ -1846,8 +1869,11 @@ namespace Brumeval
 
             // Icônes rondes : Sac, Compétences, Quêtes, Réglages. Une compétence débloquée pas encore regardée :
             // un point doré clignote sur l'icône Compétences.
-            bool newSkill = AnyUnseen() && Mathf.Repeat(Time.unscaledTime, 1f) < 0.65f;
-            for (int k = 0; k < IconCount; k++) DrawHudIcon(k, rIcon[k], pIcon[k], newSkill && IconTabs[k] == TabSkills);
+            bool blink = Mathf.Repeat(Time.unscaledTime, 1f) < 0.65f;
+            bool newSkill = AnyUnseen() && blink;
+            bool newWord = g.carnetNew && blink;    // chapitre 1 : un mot appris, pas encore vu au Carnet des Échos
+            for (int k = 0; k < IconCount; k++)
+                DrawHudIcon(k, rIcon[k], pIcon[k], (newSkill && IconTabs[k] == TabSkills) || (newWord && IconTabs[k] == TabQuests));
             DrawMiniMap(L);
             bandBottom = topY;
             DrawTargetBar(L);
@@ -1858,6 +1884,7 @@ namespace Brumeval
             DrawPortalCast(L);
             DrawRevive();
             DrawImpactVeils();
+            DrawEchoBubble();
 
             // Manette
             if (joyId != NoPointer)
@@ -2440,28 +2467,11 @@ namespace Brumeval
             }
             if (lines.Count == 0 || Event.current.type != EventType.Repaint) return;
 
-            // Parchemin : nom du personnage, phrase qui s'écrit lettre par lettre, flèche qui pulse quand on peut continuer.
+            // Parchemin : nom du personnage, phrase qui s'écrit lettre par lettre, flèche qui pulse quand on peut
+            // continuer. Chapitre 1 : récit sans nom, chant en italique, phrase des Échos en glyphes (HudLangue.cs).
             var box = new Rect(14, VH - 214, vw - 28, 200);
             Box(box, bxParch);
-            GUI.Label(new Rect(box.x + 28, box.y + 12, box.width - 56, 36), speaker, sParchName);
-            Panel(new Rect(box.x + 28, box.y + 50, Mathf.Min(420f, box.width - 56), 2), new Color(0.42f, 0.26f, 0.12f, 0.7f));
-
-            string line = lines.Peek();
-            int n = Mathf.Min(line.Length, (int)typed);
-            if (n != typedN || !ReferenceEquals(line, typedSrc))
-            {
-                typedSrc = line;
-                typedN = n;
-                // Le reste de la phrase est là mais invisible : les mots ne sautent pas d'une ligne à l'autre en s'écrivant.
-                typedText = n >= line.Length ? line : line.Substring(0, n) + "<color=#00000000>" + line.Substring(n) + "</color>";
-            }
-            GUI.Label(new Rect(box.x + 28, box.y + 60, box.width - 90, 128), typedText, sParch);
-
-            if (n >= line.Length)
-            {
-                float bob = 4f * Mathf.Sin(Time.unscaledTime * 6f);
-                DrawArrow(new Vector2(box.xMax - 36, box.yMax - 34 + bob), 26f, new Vector2(0f, 1f), new Color(0.42f, 0.26f, 0.12f, 0.95f));
-            }
+            DrawDialogueLine(box);
         }
 
         // ------------------------------------------------------------------ listes défilantes
@@ -2813,6 +2823,7 @@ namespace Brumeval
                 var tr = new Rect(a.x + i * (tw + 4f), a.y + 2f, tw, TopRowH - 6f);
                 if (TabBtn(tr, tabNames[i], i == menuTab) && i != menuTab) SwitchTab(i);
                 if (i == TabSkills && blink && AnyUnseen()) Tint(texDisc, new Rect(tr.xMax - 16f, tr.y + 2f, 12f, 12f), Gold);
+                if (i == TabQuests && blink && g.carnetNew) Tint(texDisc, new Rect(tr.xMax - 16f, tr.y + 2f, 12f, 12f), Gold);
             }
             Rule(new Rect(a.x, a.y + TopRowH, a.width, 10f), false);
 
@@ -3801,7 +3812,8 @@ namespace Brumeval
             }
         }
 
-        void DrawQuests(Rect a)
+        /// La liste des quêtes (en cours, terminées). L'onglet lui-même, avec le Carnet des Échos : HudLangue.cs.
+        void DrawQuestList(Rect a)
         {
             BeginList(a);
             float lw = a.width - 8f;
@@ -3901,6 +3913,13 @@ namespace Brumeval
             if (Btn(new Rect(x2, y, half, rowH), Settings.rigs ? "Animations détaillées : oui" : "Animations détaillées : non", sTab))
             {
                 Settings.rigs = !Settings.rigs;
+                changed = true;
+            }
+            y += rowH + gap;
+            // Chapitre 1 : bulles des Échos en combat (celles des boss restent toujours).
+            if (Btn(new Rect(a.x, y, half, rowH), Settings.echoBubbles ? "Paroles des Échos : oui" : "Paroles des Échos : non", sTab))
+            {
+                Settings.echoBubbles = !Settings.echoBubbles;
                 changed = true;
             }
             if (changed) Settings.Save();
