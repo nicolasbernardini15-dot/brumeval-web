@@ -14,6 +14,12 @@
 | ux-mobile | Commandes tactiles, interface, lisibilité iPhone |
 | testeur-qa | Tests avant publication, rapports de bugs |
 
+## En cours
+- **Bêta 0.14** (programmeur-unity) : monstres qui reviennent au changement de carte, boss refaisables, ramassage au bouton, 2 anneaux et une amulette, encyclopédie complète dès le début.
+- **Chapitre 1 complet** (producteur, 19 déc. 2026) : spec `specs/chapitre1.md`. Objectif : de « Nouvelle partie » à « Fin du chapitre 1 » en 60 à 80 min pour un joueur qui découvre (aujourd'hui environ 40 min sur le papier, jamais chronométré). Acte III nouveau : la nuit bleue au village (mini-boss le Passeur noyé), la Galerie des Veilleurs, la Salle de l'Œil (boss final Ancel, le Veilleur sans visage), révélation, phare rallumé doré, ouverture vers le chapitre 2. 3 cartes nouvelles, 4 monstres, 2 boss, 3 quêtes principales, 5 secondaires.
+  - Attend Nicolas : 3 questions (§ 5 de la spec : la fin avec Ancel, la taille, les pouvoirs des 2 légendaires de boss) et le chiffrage des ressources (§ 4 : rattrapage du Marais d'abord, puis le nouveau).
+  - Lots : conception (narrative, level, game/combat) en parallèle dès l'accord ; code après la 0.14 ; ux-mobile ; testeur-qa sur la version en ligne ; publication.
+
 ## Fait — bêta 0.13 « Légendaires et encyclopédie » (19 déc. 2026) — code écrit sans compilateur, à compiler et tester sur le Mac
 Specs : `specs/legendaires-0.13.md`, `specs/encyclopedie-0.13.md`, textes : `specs/encyclopedie-textes-0.13.md`. Uniquement du code ; toutes les images et tous les sons attendus sont facultatifs (repli en place).
 
@@ -221,6 +227,8 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Version web en ligne, testée au démarrage sur ordinateur.
 
 ## Problèmes connus
+- Marais, Chapelle et Puits n'ont toujours aucune image ni aucun son à eux : pas de carte peinte (formes provisoires), 7 monstres et Oriane sans image, 4 marchands du village sans image, 8 icônes d'objets, musique `marais`, 2 ambiances et 17 bruitages manquants. Prompts prêts dans `specs/marais.md` ; liste complète dans `specs/chapitre1.md` § 4 A.
+- Temps de jeu du chapitre jamais mesuré : environ 40 min estimées sur le papier (`specs/chapitre1.md` § 1.6). Personne n'a encore joué le Marais de bout en bout.
 - Bêta 0.12 : écrite sans compilateur, jamais compilée ni jouée. À regarder en premier sur l'iPhone : les 4 icônes (taille au pouce, rien sur la mini-carte ni sur les portraits, barre de boss entre les deux), l'écran Sac (le héros ne doit pas passer sous ses cases, les 3 lignes de chiffres lisibles), la bulle (à droite de l'objet pour les colonnes 1 à 4, à gauche ensuite ; boutons ; fermeture en touchant ailleurs).
 - Bêta 0.12 : 4 icônes à générer (`UI/icone_sac`, `icone_competences`, `icone_quetes`, `icone_reglages`) et les profils immobiles des 6 héros (cases gauche et droite de `heros_<classe>.png`, ou feuille `heros_<classe>_profil.png`). Chiffrage d'abord.
 - Bêta 0.12 : marche en 2 images seulement (marche1, marche2). Si elle paraît saccadée, repasser `Actor.WalkRestBetween` à vrai une fois les profils pieds joints livrés.
@@ -323,7 +331,10 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 
 ## Plus tard
 - Suite de la refonte hack'n'slash : combos, annonces pour tous les monstres, rôles variés, meutes mixtes et chefs de meute (combat-designer).
-- Crypte du Guetteur (3 étages), boss final, prologue.
+- Prologue jouable. (La porte du Guetteur, deux salles derrière elle et le boss final passent dans le chapitre 1 : `specs/chapitre1.md`.)
+- Chapitre 2 « Les Feux du Nord » (proposé) : le Guetteur au nord, les 31 autres balises, la lumière qui a répondu au phare, l'Emblème d'éveil.
+- Réécriture des dialogues (Nicolas les trouve « bateau », 19 déc.) : après le chapitre 1 complet.
+- Si le chapitre 1 déborde : apparitions furtives de la silhouette sans visage, quêtes `q_sceau` et `q_fer`, illustration de fin, musiques facultatives, Éteignoirs qui éteignent les lanternes.
 - Emblèmes d'éveil, fusion à la forge, portails entre zones.
 - Version iPhone native.
 
