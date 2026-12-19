@@ -6,7 +6,7 @@ using UnityEngine.InputSystem;
 
 namespace Brumeval
 {
-    // Bêta 0.8 : I = Sac, C = Personnage, K = Compétences, T = Portail de retour.
+    // Bêta 0.12 : I et C = Sac (inventaire et équipement réunis), K = Compétences, Échap = Réglages, T = Portail de retour.
     public enum GKey { Up, Down, Left, Right, Attack, Skill1, Skill2, Skill3, Potion, Interact, Switch, Menu, Dodge, Bag, Character, SkillMenu, Portal }
 
     public struct PointerInfo

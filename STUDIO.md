@@ -14,6 +14,34 @@
 | ux-mobile | Commandes tactiles, interface, lisibilité iPhone |
 | testeur-qa | Tests avant publication, rapports de bugs |
 
+## Fait — bêta 0.12 « Icônes et Sac » (19 déc. 2026) — code écrit sans compilateur, à compiler et tester sur le Mac
+Retours de Nicolas après la 0.11 jouée en plein écran sur l'iPhone. Uniquement du code ; toutes les images attendues sont facultatives (repli en place).
+
+**Icônes à la place du bouton « Menu »** (`Hud.cs`)
+- Quatre icônes rondes en haut à droite, 66 points virtuels, 12 d'écart : Sac, Compétences, Quêtes, Réglages. Chacune ouvre directement sa fenêtre. La mini-carte est juste dessous, l'or sous la mini-carte.
+- Images attendues : `UI/icone_sac`, `UI/icone_competences`, `UI/icone_quetes`, `UI/icone_reglages` (icône ronde qui remplit son carré, coins transparents, 256 px). Tant qu'elles manquent : disque sombre, liseré doré, initiale (S, C, Q, R).
+- Le point doré « compétence pas encore regardée » clignote sur l'icône Compétences.
+- La barre de boss se place entre les portraits et les icônes (centrée sur l'écran en 16:9 et plus large, resserrée en 4:3).
+- Clavier : I ou C = Sac, K = Compétences, Échap = Réglages (écran titre et astuces mis à jour).
+
+**Fenêtre** : onglets Sac, Compétences, Quêtes, Réglages en haut (on passe de l'un à l'autre sans refermer). L'onglet Personnage a disparu : il est dans le Sac.
+
+**Écran Sac** (inventaire et équipement réunis, comme dans les jeux du genre)
+- À gauche : le héros en pied (image de face), ses 6 emplacements autour (tête, torse, mains à gauche ; arme, bijou, pieds à droite ; silhouette si vide), puis Vie, Attaque, Défense, Magie, Critique en petit avec le bonus d'équipement en vert, et le niveau sur la jauge d'expérience. À droite : la grille 8 x 4, « Sac 12/32 », l'or, « Trier ».
+- Toucher un objet du sac : sa bulle s'ouvre à côté de lui (fiche, comparaison avec l'objet porté, Équiper / Utiliser / Identifier, Jeter avec confirmation) et l'emplacement où il irait s'allume en doré. Toucher un emplacement porté : bulle avec Retirer. Toucher le même objet ou ailleurs referme la bulle. À la souris : fiche au survol, sans boutons.
+- Les médaillons en haut changent de héros (la bulle reste ouverte : on compare avec l'autre héros).
+- Réglages de mise en page en tête de `Hud.cs` (`Doll…`, `Bubble…`, `Icon…`).
+
+**Héros immobile de profil** (`Actor.cs`, `Art.cs`)
+- Vérifié : à l'arrêt, c'est bien la case de profil de la feuille de repos qui est affichée (0,08 s après le dernier pas). Mais le cycle de marche repassait par cette image entre marche1 et marche2. Maintenant la marche n'alterne plus que marche1 et marche2 (même rythme de pas) ; l'image de repos ne sert qu'à l'arrêt. Retour à l'ancien cycle : `Actor.WalkRestBetween`.
+- Feuille facultative `Sprites/heros_<classe>_profil.png` (1024 x 512, 2 cases : profil gauche, profil droit, pieds joints) : si elle existe, elle remplace les cases gauche et droite de la feuille de repos (en jeu et sur l'écran de choix du héros). Sinon rien ne change.
+
+**Écarts avec la demande**
+- Pas de glisser-déposer (le toucher suffit, comme convenu).
+- Pas de bouton « Vendre » dans le Sac : on vend dans la fenêtre du marchand (onglet Vendre, inchangé).
+- En 4:3, pour les colonnes 3 à 6 de la grille, la bulle passe devant le héros (pas la place à côté).
+- Rien de touché dans `Rig.cs` ni `RigProfils.cs`.
+
 ## Fait — bêta 0.11 « Les marchands, l'écran allégé » (19 déc. 2026) — code écrit sans compilateur, à compiler et tester sur le Mac
 Retours de Nicolas après la 0.10 sur iPhone. Chiffres et calculs : `specs/equilibrage-0.11.md`. Nouveaux fichiers : `Assets/Scripts/Marchands.cs` (réglages et logique) et `Assets/Scripts/HudShop.cs` (fenêtre). Images attendues, toutes facultatives : `Sprites/pnj_armuriere.png`, `pnj_joaillier.png`, `pnj_apothicaire.png`, `pnj_colporteur.png` (repli : un disque de couleur).
 
@@ -159,6 +187,12 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Version web en ligne, testée au démarrage sur ordinateur.
 
 ## Problèmes connus
+- Bêta 0.12 : écrite sans compilateur, jamais compilée ni jouée. À regarder en premier sur l'iPhone : les 4 icônes (taille au pouce, rien sur la mini-carte ni sur les portraits, barre de boss entre les deux), l'écran Sac (le héros ne doit pas passer sous ses cases, les 3 lignes de chiffres lisibles), la bulle (à droite de l'objet pour les colonnes 1 à 4, à gauche ensuite ; boutons ; fermeture en touchant ailleurs).
+- Bêta 0.12 : 4 icônes à générer (`UI/icone_sac`, `icone_competences`, `icone_quetes`, `icone_reglages`) et les profils immobiles des 6 héros (cases gauche et droite de `heros_<classe>.png`, ou feuille `heros_<classe>_profil.png`). Chiffrage d'abord.
+- Bêta 0.12 : marche en 2 images seulement (marche1, marche2). Si elle paraît saccadée, repasser `Actor.WalkRestBetween` à vrai une fois les profils pieds joints livrés.
+- Bêta 0.12 : avec les « Animations détaillées », le squelette anime aussi les jambes de profil à partir de l'image affichée ; à regarder avec les nouveaux profils (non touché).
+- Bêta 0.12 : les feuilles `_profil` des 6 classes sont chargées sur l'écran de choix du héros si elles existent (environ 2 Mo de mémoire chacune) ; à surveiller si Safari recharge la page.
+- Bêta 0.12 : l'onglet Réglages garde les boutons simples de la 0.11 (pas les plaques de bois).
 - Bêta 0.11 : écrite sans compilateur, jamais compilée ni jouée. À regarder en premier : la fenêtre d'un marchand en 16:9, 19,5:9 et 4:3 (rangée du haut : onglets, médaillons, or), la fiche d'un objet rare en vitrine (rien ne doit passer sous le bouton), le ré-enchantement d'un objet à 4 propriétés (les 3 boutons de choix doivent tenir), le parchemin de portail manette tenue puis relâchée.
 - Bêta 0.11 : aucun prix n'a été joué (vitrines à 2 fois la valeur, sacs du Colporteur, amélioration, fragments). Les objets en vitrine sont du niveau du héros : au début ils sont meilleurs que le butin de la Lisière (niveau d'objet 2 ou 3), c'est voulu mais à surveiller.
 - Bêta 0.11 : les armes de classe, l'anneau, les grandes potions et le parchemin d'identification empruntent l'image d'un autre objet (Arme de fer, Amulette de brume, petites potions, parchemin de portail). 4 images de PNJ et 10 icônes à commander au directeur-artistique, avec chiffrage. Sons attendus sans fichier : `portail_incantation` (repli `ui`).
@@ -222,7 +256,12 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Emblème d'éveil sans effet.
 - Pas de message « Tourne ton téléphone » pendant le chargement de la page (à faire dans le modèle de page web, car le build écrase `docs/`).
 
-## Prochaine étape proposée — valider la bêta 0.11
+## Prochaine étape proposée — valider la bêta 0.12
+1. Compiler sur le Mac (`Logs/Editor.log`, chercher `error CS`), corriger. Fichiers modifiés : `Hud.cs` (icônes, fenêtre, écran Sac), `Actor.cs` et `Art.cs` (profils, marche), `Game.cs` (touches), `Database.cs` (version, astuces), `InputBridge.cs` (commentaire).
+2. Jouer (testeur-qa) : les 4 icônes au pouce, I / C / K / Échap, équiper et retirer dans les 6 emplacements depuis le Sac, potion et parchemins depuis la bulle, Jeter, Trier, changement de héros bulle ouverte, sac plein, héros K.O., groupe de 1, une sauvegarde de la 0.11.
+3. Générer les 4 icônes et les profils immobiles (chiffrage d'abord), puis vérifier la marche et l'arrêt de profil.
+
+## Restait à faire pour valider la bêta 0.11
 1. Compiler sur le Mac (`Logs/Editor.log`, chercher `error CS`), corriger. Fichiers nouveaux : `Marchands.cs`, `HudShop.cs` ; `Game` et `Hud` sont devenus des classes partielles.
 2. Jouer (testeur-qa) : portail (manette tenue, coup reçu, boss loin, aller et retour), les 6 marchands (acheter, vendre, racheter, chaque service), une sauvegarde de la 0.10, le Cerf à 2 héros de niveau 4.
 3. Générer les 4 images de PNJ, puis les 10 icônes d'objets (chiffrage d'abord).

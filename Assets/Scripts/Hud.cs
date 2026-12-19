@@ -120,8 +120,10 @@ namespace Brumeval
 
         // ------------------------------------------------------------------ fenêtres de menu (bêta 0.8)
 
-        public const int TabChar = 0, TabBag = 1, TabSkills = 2, TabQuests = 3, TabOptions = 4;
-        static readonly string[] Tabs = { "Personnage", "Sac", "Compétences", "Quêtes", "Options" };
+        // Bêta 0.12 : le Sac réunit l'inventaire et l'équipement (l'ancien onglet Personnage a disparu) ; chaque
+        // fenêtre s'ouvre par son icône ronde, en haut à droite de l'écran de jeu.
+        public const int TabBag = 0, TabSkills = 1, TabQuests = 2, TabOptions = 3;
+        static readonly string[] Tabs = { "Sac", "Compétences", "Quêtes", "Réglages" };
         const float MenuOpenTime = 0.15f;      // ouverture de la fenêtre : léger zoom et sortie du noir
         const float MenuOpenZoom = 0.04f;
         const float MenuDark = 0.8f;           // voile sombre sur le jeu, derrière la fenêtre
@@ -148,8 +150,31 @@ namespace Brumeval
         const float IconInCell = 0.74f;        // côté de l'icône d'objet dans sa case
         const int BagCols = 8, BagRows = 4;
         const float BagGap = 6f;
+        const float BagHeadH = 36f;            // ligne « Sac 12/32, or, Trier » au-dessus de la grille
+        // --- Écran Sac (bêta 0.12) : à gauche le héros et ses 6 emplacements, à droite la grille.
+        const float DollShare = 0.4f, DollMinW = 280f, DollMaxW = 440f, DollGap = 16f;   // largeur de la partie héros
+        const float DollCellShare = 0.22f;     // côté d'une case d'équipement, en part de cette largeur (92 au plus)
+        const float DollRowGap = 8f;           // écart entre deux cases d'équipement
+        const float DollHeroZoom = 1.2f;       // le héros déborde un peu derrière les cases (ses marges sont vides)
+        const float DollStatRow = 22f, DollStatLabelW = 68f;   // caractéristiques sous le héros : 3 lignes de 2
+        const float DollStatsH = 3f * DollStatRow + 2f;
+        const float DollBonusMinW = 140f;      // colonne trop étroite (4:3) : le bonus d'équipement n'est pas affiché
+        // Bulle de l'objet touché : une fiche sur toute la hauteur, posée à côté de lui.
+        const float BubbleShare = 0.3f, BubbleMinW = 300f, BubbleMaxW = 360f, BubbleGap = 8f, BubbleBtnH = 46f;
+        static readonly string[] BagStatNames = { "Vie", "Attaque", "Défense", "Magie", "Critique" };
+        static readonly int[] BagStatSrc = { 0, 2, 3, 1, 4 };      // rang du bonus d'équipement dans chBonus
+        // Profils immobiles facultatifs (heros_<classe>_profil.png) : case gauche, case droite.
+        static readonly Rect SideLeft = new Rect(0.001f, 0.001f, 0.498f, 0.998f), SideRight = new Rect(0.501f, 0.001f, 0.498f, 0.998f);
+        // --- Icônes rondes de l'écran de jeu, en haut à droite (bêta 0.12) : Sac, Compétences, Quêtes, Réglages.
+        // 66 points virtuels : la taille d'un pouce sur l'iPhone, avec un écart qui évite de toucher la voisine.
+        const int IconCount = 4;
+        const float IconBtn = 66f, IconGap = 12f, IconTop = 6f, IconMargin = 10f;
+        const float IconPicScale = 1f;         // part du rond occupée par l'image (UI/icone_*)
+        static readonly int[] IconTabs = { TabBag, TabSkills, TabQuests, TabOptions };
+        static readonly string[] IconImages = { "icone_sac", "icone_competences", "icone_quetes", "icone_reglages" };
+        static readonly string[] IconLetters = { "S", "C", "Q", "R" };     // repli tant que l'image manque
         // --- Portraits d'équipe (en haut à gauche)
-        // Bêta 0.11 (écran allégé) : médaillons, suivi de quête, bouton Menu, mini-carte et boutons d'objets réduits.
+        // Bêta 0.11 (écran allégé) : médaillons, suivi de quête, mini-carte et boutons d'objets réduits.
         const float PortraitBig = 96f, PortraitSmall = 78f, PortraitGap = 6f, PortraitTop = 4f;
         const float QuestW = 320f, QuestH = 32f;
         const float ItemBtn = 64f, ItemBtnGap = 9f;        // potions et parchemin, en bas au centre
@@ -172,7 +197,6 @@ namespace Brumeval
         static readonly Color[] InkRarity = { new Color(0.20f, 0.13f, 0.07f), new Color(0.10f, 0.26f, 0.70f), new Color(0.52f, 0.40f, 0f), new Color(0.76f, 0.30f, 0.02f) };
         // Nombres déjà écrits (niveaux, quantités) : rien à fabriquer pendant le dessin.
         static readonly string[] Num = MakeNums("", 100), Qty = MakeNums("x", 100), LockShort = MakeNums("Niveau ", 31);
-        static readonly string[] CharLabels = { "Vie", "Mana", "Attaque", "Défense", "Critique", "Vitesse d'attaque", "Déplacement" };
         static readonly string[] SlotShort = { "Attaque", "Mobilité", "Comp. 1", "Comp. 2", "Ultime", "Passif" };
 
         static string[] MakeNums(string pre, int n)
@@ -211,12 +235,15 @@ namespace Brumeval
         Vector2 joyOrigin, joyPos, joyHome;
 
         // Zones du jeu
-        Rect rAttack, rDodge, rPotion, rMana, rPortal, rMenu, rMini, rQuest;
+        Rect rAttack, rDodge, rPotion, rMana, rPortal, rMini, rQuest;
+        readonly Rect[] rIcon = new Rect[IconCount];
+        readonly bool[] pIcon = new bool[IconCount];
+        readonly Texture2D[] uiIcon = new Texture2D[IconCount];
         readonly Rect[] rSkill = new Rect[3];
         readonly Rect[] rPortrait = new Rect[3];
         float topY = 86f;               // hauteur du bandeau de cible / barre de boss
         float bandBottom = 86f;         // bas de ce bandeau quand il est affiché (les notifications se rangent dessous)
-        bool pAttack, pDodge, pPotion, pMana, pPortal, pMenu;
+        bool pAttack, pDodge, pPotion, pMana, pPortal;
         readonly bool[] pSkill = new bool[3];
         int actionMode;                 // rôle du gros bouton (Act…), recalculé à chaque image
         string actionVerb = "";         // mot du gros bouton près d'un objet à toucher (« Allumer », « Ouvrir », « Lire »)
@@ -245,9 +272,8 @@ namespace Brumeval
         // Fenêtre de menu (bêta 0.8)
         float menuOpenAt = -10f;
         readonly float[] portraitTapAt = { -10f, -10f, -10f };
-        int charSel = -1;                   // onglet Personnage : emplacement d'équipement choisi (-1 = aucun)
-        string bagSel = "";                 // onglet Sac : objet choisi ("" = aucun)
-        int bagWorn = -1;                   // onglet Sac : emplacement porté choisi (-1 = aucun)
+        string bagSel = "";                 // écran Sac : objet du sac dont la bulle est ouverte ("" = aucun)
+        int bagWorn = -1;                   // écran Sac : emplacement porté dont la bulle est ouverte (-1 = aucun)
         bool dropArmed;                     // « Jeter » demande une confirmation
         readonly List<string> bagIds = new List<string>();
         // Bêta 0.9 : coffre, échoppe, choix de la partie, barre d'élite
@@ -266,8 +292,9 @@ namespace Brumeval
         // Textes de la fiche du héros, refaits seulement quand ses chiffres changent
         Actor chHero;
         int chKey;
-        string chTitle = "", chWorn = "", chLevel = "", chXp = "";
+        string chTitle = "", chWorn = "", chLevel = "";
         readonly string[] chVal = { "", "", "", "", "", "", "" }, chBonus = { "", "", "", "", "", "", "" };
+        readonly string[] bagVal = { "", "", "", "", "" };      // écran Sac : vie, attaque, défense, magie, critique
         // Textes de la fiche d'objet
         ItemDef itDef, itWorn;
         string itType = "", itSell = "", itVs = "", itClass = "";
@@ -293,6 +320,7 @@ namespace Brumeval
         int epoch, pressEpoch = -1;
         Vector2 guiOffset;              // décalage des boutons dessinés dans une liste défilante
         bool clipOn;                    // dans une liste : seuls les boutons visibles répondent
+        bool tapOff;                    // une bulle couvre ce qu'on dessine : ces boutons-là ne répondent pas
 
         // Choix du héros
         int pickIdx, pickPrev = -1, pickDir = 1;    // héros montré, héros qui sort, sens du passage
@@ -301,7 +329,7 @@ namespace Brumeval
         float[] pickBar, pickMed;                   // barres de caractéristiques (classe x 4), taille des médaillons
         string[] pickNum;                           // valeurs affichées au bout des barres
         int[] pickNameSize;
-        Texture2D[] pickTex;
+        Texture2D[] pickTex, pickSide;              // feuille de repos ; profils immobiles (facultatifs)
         Texture texPickBg;                          // carte floutée (ou la carte d'origine)
 
         // Fondu, carton de chapitre, fin de chapitre
@@ -426,7 +454,6 @@ namespace Brumeval
             menuTab = Mathf.Clamp(menuTab, 0, Tabs.Length - 1);
             menuHero = Mathf.Clamp(g.leaderIdx, 0, Mathf.Max(0, g.party.Count - 1));
             menuOpenAt = Time.unscaledTime;
-            charSel = -1;
             bagSel = "";
             bagWorn = -1;
             dropArmed = false;
@@ -615,8 +642,10 @@ namespace Brumeval
             }
             float underPortraits = PortraitTop + PortraitBig * MedalAspect + PortraitBarsH;
             rQuest = new Rect(10, underPortraits + 6f, QuestW, QuestH);
-            rMenu = new Rect(vw - 104, 8, 94, 46);
-            rMini = new Rect(vw - 172, 62, 162, 91);
+            // Icônes rondes en haut à droite (Sac, Compétences, Quêtes, Réglages), la mini-carte juste dessous.
+            float ix = vw - IconMargin - (IconBtn * IconCount + IconGap * (IconCount - 1));
+            for (int k = 0; k < IconCount; k++) rIcon[k] = new Rect(ix + k * (IconBtn + IconGap), IconTop, IconBtn, IconBtn);
+            rMini = new Rect(vw - 172, IconTop + IconBtn + 8f, 162, 91);
 
             // Pouce droit : l'attaque, la plus grosse, et autour d'elle la mobilité, les deux compétences et,
             // le plus loin du pouce (pas d'appui par erreur), l'emplacement doré de l'ultime.
@@ -678,12 +707,12 @@ namespace Brumeval
             return (ToGui(new Vector2(sp.x, sp.y)) - q).sqrMagnitude < ChestTapRadius * ChestTapRadius;
         }
 
-        /// Clavier dans le menu : I, C et K changent d'onglet, ou referment le menu si l'onglet est déjà ouvert.
+        /// Clavier dans le menu : I ou C (Sac) et K (Compétences) changent d'onglet, ou referment le menu si
+        /// l'onglet est déjà ouvert.
         void MenuKeys()
         {
             int want = -1;
-            if (InputBridge.Down(GKey.Bag)) want = TabBag;
-            else if (InputBridge.Down(GKey.Character)) want = TabChar;
+            if (InputBridge.Down(GKey.Bag) || InputBridge.Down(GKey.Character)) want = TabBag;
             else if (InputBridge.Down(GKey.SkillMenu)) want = TabSkills;
             if (want < 0) return;
             if (want == menuTab) CloseOverlay();
@@ -694,6 +723,8 @@ namespace Brumeval
         {
             menuTab = Mathf.Clamp(tab, 0, Tabs.Length - 1);
             g.Sfx(Feel.SfxUiTab, null);
+            bagSel = "";
+            bagWorn = -1;
             dropArmed = false;
             ResetList();
         }
@@ -719,6 +750,7 @@ namespace Brumeval
             uiLock = Art.UiImage("cadenas");
             uiCoin = Art.UiImage("piece");
             uiScroll = Art.UiImage("parchemin_portail");
+            for (int i = 0; i < IconCount; i++) uiIcon[i] = Art.UiImage(IconImages[i]);
             for (int i = 0; i < uiSil.Length; i++) uiSil[i] = Art.UiImage(Database.EquipSil[i]);
             // Cadre de portrait : son rond intérieur est plein ; on le troue pour voir le visage à travers.
             uiMedal = Art.Masked(Art.UiImage("cadre_portrait"), "ui_portrait_troue", MedalCx, MedalCy, MedalHole, MedalFeather, false);
@@ -755,8 +787,9 @@ namespace Brumeval
             Layout();
             joy = Vector2.zero;
             attackHeld = false;
-            pAttack = pDodge = pPotion = pMana = pPortal = pMenu = false;
+            pAttack = pDodge = pPotion = pMana = pPortal = false;
             pSkill[0] = pSkill[1] = pSkill[2] = false;
+            for (int k = 0; k < IconCount; k++) pIcon[k] = false;
             if (g == null) return;
             if (!uiReady) PrepareUi();
 
@@ -851,7 +884,10 @@ namespace Brumeval
                 {
                     int hero = PortraitAt(q);
                     if (hero >= 0) { g.Sfx("ui"); TakeControl(hero); continue; }
-                    if (Grow(rMenu, 6f).Contains(q)) { OpenMenu(); return; }
+                    // Icônes du haut : chacune ouvre directement sa fenêtre.
+                    int icon = -1;
+                    for (int k = 0; k < IconCount; k++) if (InDisc(rIcon[k], q)) { icon = k; break; }
+                    if (icon >= 0) { OpenMenu(IconTabs[icon]); return; }
                     if (questLine.Length > 0 && rQuest.Contains(q)) { OpenMenu(TabQuests); return; }
                     bool used = false;
                     for (int i = 0; i < 3; i++)
@@ -898,11 +934,11 @@ namespace Brumeval
                 else if (InDisc(rDodge, q)) pDodge = true;
                 else if (InDisc(rPotion, q)) pPotion = true;
                 else if (InDisc(rMana, q)) pMana = true;
-                else if (rMenu.Contains(q)) pMenu = true;
                 else if (InDisc(rPortal, q)) pPortal = true;
                 else
                 {
                     for (int i = 0; i < 3; i++) if (InDisc(rSkill[i], q)) pSkill[i] = true;
+                    for (int k = 0; k < IconCount; k++) if (InDisc(rIcon[k], q)) pIcon[k] = true;
                 }
             }
             if (InputBridge.Held(GKey.Attack)) pAttack = true;
@@ -1216,6 +1252,7 @@ namespace Brumeval
         /// Vrai si le toucher suivi a commencé sur « r » et s'y trouve encore (même écran, sans glissement).
         bool Over(Rect r)
         {
+            if (tapOff) return false;
             var hit = new Rect(r.x + guiOffset.x, r.y + guiOffset.y, r.width, r.height);
             return pressEpoch == epoch && !dragMoved && hit.Contains(uiStart) && hit.Contains(uiPos)
                    && (!clipOn || listRect.Contains(uiPos));
@@ -1331,6 +1368,7 @@ namespace Brumeval
             if (IsPortrait) { DrawRotate(); return; }
             guiOffset = Vector2.zero;
             clipOn = false;
+            tapOff = false;
 
             GUI.matrix = Matrix4x4.TRS(new Vector3(ox, oy, 0f), Quaternion.identity, new Vector3(s, s, 1f));
 
@@ -1387,7 +1425,7 @@ namespace Brumeval
 
             // L'aide clavier n'a de sens que sur ordinateur.
             if (!Application.isMobilePlatform)
-                GUI.Label(new Rect(20, VH - 88, vw - 40, 52), "Clavier : ZQSD ou flèches · Espace attaque · Maj mobilité · 1-2 compétences · 3 ultime · R potion · T portail · E parler · Tab héros · I sac · C personnage · K compétences · Échap menu", sCenterSmall);
+                GUI.Label(new Rect(20, VH - 88, vw - 40, 52), "Clavier : ZQSD ou flèches · Espace attaque · Maj mobilité · 1-2 compétences · 3 ultime · R potion · T portail · E parler · Tab héros · I ou C sac · K compétences · Échap réglages", sCenterSmall);
             GUI.Label(new Rect(20, VH - 36, vw - 40, 28), Database.Version, sCenterSmall);
         }
 
@@ -1422,6 +1460,7 @@ namespace Brumeval
             pickNum = new string[n * PickStats];
             pickNameSize = new int[n];
             pickTex = new Texture2D[n];
+            pickSide = new Texture2D[n];
             pickMed = new float[n];
             for (int k = 0; k < PickStats; k++)
             {
@@ -1445,6 +1484,7 @@ namespace Brumeval
                 var c = Database.Classes[i];
                 pickNameSize[i] = c.name.Length <= 12 ? 40 : 30;      // « Chasseur de l'ombre » doit tenir sur une ligne
                 pickTex[i] = Art.Texture("heros_" + c.id);
+                pickSide[i] = Art.Texture("heros_" + c.id + "_profil");     // facultatif : profils pieds joints
             }
         }
 
@@ -1610,7 +1650,11 @@ namespace Brumeval
             {
                 var old = GUI.color;
                 GUI.color = new Color(1f, 1f, 1f, alpha);
-                GUI.DrawTextureWithTexCoords(r, tex, PickCells[step % PickCells.Length]);
+                // De profil, la feuille des profils immobiles remplace les cases gauche et droite si elle existe.
+                int view = step % PickCells.Length;
+                var side = pickSide[idx];
+                if (side != null && (view == 1 || view == 3)) GUI.DrawTextureWithTexCoords(r, side, view == 1 ? SideLeft : SideRight);
+                else GUI.DrawTextureWithTexCoords(r, tex, PickCells[view]);
                 GUI.color = old;
             }
             else
@@ -1724,9 +1768,10 @@ namespace Brumeval
                 GUI.Label(new Rect(rQuest.x + 28, rQuest.y, rQuest.width - 34, rQuest.height), questLine, sTiny);
             }
 
-            DrawSmallButton(rMenu, "Menu", pMenu);
-            // Une compétence débloquée pas encore regardée : le bouton Menu clignote en doré.
-            if (AnyUnseen() && Mathf.Repeat(Time.unscaledTime, 1f) < 0.6f) Box(rMenu, bxGold);
+            // Icônes rondes : Sac, Compétences, Quêtes, Réglages. Une compétence débloquée pas encore regardée :
+            // un point doré clignote sur l'icône Compétences.
+            bool newSkill = AnyUnseen() && Mathf.Repeat(Time.unscaledTime, 1f) < 0.65f;
+            for (int k = 0; k < IconCount; k++) DrawHudIcon(k, rIcon[k], pIcon[k], newSkill && IconTabs[k] == TabSkills);
             DrawMiniMap(L);
             bandBottom = topY;
             DrawTargetBar(L);
@@ -1995,15 +2040,27 @@ namespace Brumeval
             GUI.color = old;
         }
 
-        void DrawSmallButton(Rect r, string label, bool pressed)
+        /// Icône ronde de l'écran de jeu (elle ouvre une fenêtre) : disque sombre à demi transparent, puis
+        /// l'image UI/icone_*. Tant que l'image manque : un liseré doré et l'initiale de la fenêtre.
+        /// « dot » : point doré (compétence pas encore regardée).
+        void DrawHudIcon(int k, Rect r, bool pressed, bool dot)
         {
-            if (pressed) r = Scaled(r, 0.94f);
-            var oldB = GUI.color;
-            GUI.color = new Color(1f, 1f, 1f, HudBackAlpha + 0.1f);
-            Box(r, bxDark);
-            GUI.color = oldB;
-            if (pressed) Panel(new Rect(r.x + 6, r.y + 6, r.width - 12, r.height - 12), new Color(1f, 1f, 1f, 0.25f));
-            GUI.Label(r, label, sCenterSmall);
+            var d = pressed ? Scaled(r, 0.93f) : r;
+            Tint(texDisc, d, pressed ? new Color(0.36f, 0.41f, 0.54f, 0.95f) : new Color(0.05f, 0.06f, 0.1f, HudBackAlpha));
+            var pic = uiIcon[k];
+            if (pic != null) GUI.DrawTexture(Scaled(d, IconPicScale), pic);
+            else
+            {
+                Tint(texRing, d, new Color(Gold.r, Gold.g, Gold.b, 0.85f));
+                var old = GUI.color;
+                GUI.color = Gold;
+                Shadow(d, IconLetters[k], sDiscBig);
+                GUI.color = old;
+            }
+            if (!dot) return;
+            var mark = new Rect(r.xMax - 20f, r.y, 20f, 20f);
+            Tint(texDisc, mark, new Color(0f, 0f, 0f, 0.7f));
+            Tint(texDisc, Scaled(mark, 0.78f), Gold);
         }
 
         /// Portrait d'équipe : médaillon du héros (plus grand et doré pour celui que l'on contrôle, grisé s'il est
@@ -2110,8 +2167,12 @@ namespace Brumeval
             if (boss != null)
             {
                 // Barre fine en haut : nom et vie, sans chiffres, pour garder le centre de l'écran dégagé.
-                float w = Mathf.Min(420f, vw - 480f);
-                var r = new Rect(vw * 0.5f - w * 0.5f, 8f, w, 44);
+                // Elle tient entre les portraits et les icônes : centrée sur l'écran quand il y a la place (16:9 et
+                // plus large), sinon centrée dans ce qui reste (4:3).
+                float x0 = rPortrait[2].xMax + 12f, x1 = rIcon[0].x - 12f;
+                float w = Mathf.Clamp(x1 - x0, 100f, 420f);
+                float cx = Mathf.Clamp(vw * 0.5f, x0 + w * 0.5f, Mathf.Max(x0 + w * 0.5f, x1 - w * 0.5f));
+                var r = new Rect(cx - w * 0.5f, 8f, w, 44);
                 var oldA = GUI.color;
                 GUI.color = new Color(1f, 1f, 1f, 0.85f);
                 Box(r, bxDark);
@@ -2584,8 +2645,9 @@ namespace Brumeval
 
         // ------------------------------------------------------------------ menus
 
-        /// Fenêtre de menu, plein écran : onglets en haut à gauche (Personnage, Sac, Compétences, Quêtes, Options),
-        /// médaillons des héros et bouton fermer en haut à droite, puis le contenu de l'onglet.
+        /// Fenêtre de menu, plein écran : onglets en haut à gauche (Sac, Compétences, Quêtes, Réglages) pour passer
+        /// de l'un à l'autre sans refermer, médaillons des héros (Sac et Compétences) et bouton fermer en haut à
+        /// droite, puis le contenu de l'onglet.
         void DrawMenu()
         {
             if (g.party.Count == 0) { CloseOverlay(); return; }
@@ -2623,7 +2685,6 @@ namespace Brumeval
                     if (Tap(mr) && i != menuHero)
                     {
                         menuHero = i;
-                        charSel = -1;
                         bagWorn = -1;
                         dropArmed = false;
                         ResetList();
@@ -2649,7 +2710,6 @@ namespace Brumeval
             {
                 switch (menuTab)
                 {
-                    case TabChar: DrawCharacter(h, body); break;
                     case TabBag: DrawBagTab(h, body); break;
                     case TabSkills: DrawSkillsTab(h, body); break;
                     case TabQuests: DrawQuests(body); break;
@@ -2661,7 +2721,7 @@ namespace Brumeval
             if (close) CloseOverlay();
         }
 
-        // ------------------------------------------------------------------ onglet Personnage
+        // ------------------------------------------------------------------ chiffres et équipement du héros
 
         static string BonusText(float v, bool percent)
         {
@@ -2680,7 +2740,6 @@ namespace Brumeval
             chTitle = h.displayName + " — " + h.cls.name;
             chWorn = "Porté par " + h.displayName;
             chLevel = "Niveau " + h.level;
-            chXp = h.xp + " / " + Game.XpNeed(h.level) + " XP";
             chVal[0] = Mathf.CeilToInt(Mathf.Max(0f, h.hp)) + " / " + Mathf.RoundToInt(h.maxHp);
             chVal[1] = Mathf.FloorToInt(h.mp) + " / " + Mathf.RoundToInt(h.maxMp);
             chVal[2] = Mathf.RoundToInt(h.atk).ToString();
@@ -2696,6 +2755,12 @@ namespace Brumeval
             chBonus[4] = BonusText(h.gearCrit, true);
             chBonus[5] = BonusText(h.gearAspd, true);
             chBonus[6] = BonusText(h.gearMove, true);
+            // Écran Sac : les cinq chiffres qui comptent, en court (vie et magie : le maximum).
+            bagVal[0] = Mathf.RoundToInt(h.maxHp).ToString();
+            bagVal[1] = chVal[2];
+            bagVal[2] = chVal[3];
+            bagVal[3] = Mathf.RoundToInt(h.maxMp).ToString();
+            bagVal[4] = chVal[4];
         }
 
         /// Case d'équipement : l'objet porté, ou la silhouette grise de l'emplacement vide.
@@ -2717,123 +2782,6 @@ namespace Brumeval
                 GUI.Label(r, Database.EquipNames[slot], sWSmallC);
                 GUI.color = old;
             }
-        }
-
-        /// Onglet Personnage : le héros en grand sur son socle, ses 6 cases d'équipement autour de lui (tête, torse
-        /// et mains à gauche ; arme, bijou et pieds à droite), et à droite ses caractéristiques. Toucher une case
-        /// montre la fiche de l'objet porté et le bouton « Retirer » ; la toucher de nouveau referme la fiche.
-        void DrawCharacter(Actor h, Rect a)
-        {
-            BuildCharTexts(h);
-            var old = GUI.color;
-            float dollW = Mathf.Floor(a.width * 0.52f);
-            var doll = new Rect(a.x, a.y, dollW, a.height);
-            var info = new Rect(doll.xMax + 18f, a.y, a.width - dollW - 18f, a.height);
-            if (charSel >= Database.EquipSlots) charSel = -1;
-
-            Shadow(new Rect(doll.x, doll.y, doll.width, 30f), chTitle, sWTitleC);
-
-            // --- Mesures : 3 cases par colonne, le nom de l'emplacement sous chacune.
-            const float labelH = 20f, rowGap = 8f;
-            float cell = Mathf.Clamp((doll.height - 36f - 3f * labelH - 2f * rowGap) / 3f, 48f, 96f);
-            float colH = 3f * (cell + labelH) + 2f * rowGap;
-            float y0 = doll.y + 36f + Mathf.Max(0f, (doll.height - 36f - colH) * 0.5f);
-
-            // --- Le héros en grand, de face, sur un socle sombre.
-            float midW = doll.width - 2f * cell - 28f;
-            float hs = Mathf.Max(60f, Mathf.Min(midW, colH));
-            var hc = new Vector2(doll.center.x, y0 + colH * 0.5f);
-            var hr = Around(hc, hs);
-            float feet = hr.yMax - hs * 0.06f;
-            var cc = h.cls.color;
-            Tint(texGlow, Around(hc, hs * 1.3f), new Color(0f, 0f, 0f, 0.6f));
-            Tint(texGlow, Around(hc, hs * 1.05f), new Color(cc.r, cc.g, cc.b, 0.25f));
-            Tint(texGlow, new Rect(hc.x - hs * 0.42f, feet - hs * 0.085f, hs * 0.84f, hs * 0.17f), new Color(0f, 0f, 0f, 0.9f));
-            Tint(texRing, new Rect(hc.x - hs * 0.34f, feet - hs * 0.075f, hs * 0.68f, hs * 0.15f), new Color(Gold.r, Gold.g, Gold.b, 0.75f));
-            if (h.face != null)
-            {
-                float breath = Mathf.Sin(Time.unscaledTime * 2.4f);
-                GUI.color = h.dead ? new Color(0.5f, 0.5f, 0.55f, 0.9f) : Color.white;
-                GUI.DrawTextureWithTexCoords(new Rect(hr.x, hr.y - 2f * breath, hr.width, hr.height * (1f + 0.012f * breath)), h.face, PickCells[0]);
-                GUI.color = old;
-            }
-            else Tint(texDisc, Scaled(hr, 0.5f), cc);
-
-            // --- Les 6 cases d'équipement
-            for (int slot = 0; slot < Database.EquipSlots; slot++)
-            {
-                var er = new Rect(slot < 3 ? doll.x + 4f : doll.xMax - 4f - cell, y0 + (slot % 3) * (cell + labelH + rowGap), cell, cell);
-                EquipCell(er, h, slot, slot == charSel);
-                GUI.color = slot == charSel ? Gold : Dim;
-                GUI.Label(new Rect(er.x - 14f, er.yMax, er.width + 28f, labelH), Database.EquipNames[slot], sWSmallC);
-                GUI.color = old;
-                if (Tap(er)) charSel = slot == charSel ? -1 : slot;
-            }
-
-            // --- Attributs : le total et, en vert, ce qu'apporte l'équipement.
-            float x = info.x, w = info.width, y = info.y;
-            GUI.color = Gold;
-            Shadow(new Rect(x, y, w, 28f), "Attributs", sWName);
-            GUI.color = old;
-            y += 30f;
-            Rule(new Rect(x, y, w, 6f), false);
-            y += 8f;
-            const float rowH = 24f;
-            float valX = x + Mathf.Min(190f, w * 0.48f);
-            for (int k = 0; k < CharLabels.Length; k++)
-            {
-                GUI.color = Cream;
-                GUI.Label(new Rect(x, y, valX - x, rowH), CharLabels[k], sWRow);
-                GUI.color = Color.white;
-                GUI.Label(new Rect(valX, y, 108f, rowH), chVal[k], sWRow);
-                if (chBonus[k].Length > 0)
-                {
-                    GUI.color = Good;
-                    GUI.Label(new Rect(valX + 108f, y, Mathf.Max(10f, x + w - valX - 108f), rowH), chBonus[k], sWRow);
-                }
-                y += rowH;
-            }
-            GUI.color = old;
-            y += 10f;
-
-            if (charSel < 0)
-            {
-                // --- Progression : niveau, barre d'expérience, or du groupe.
-                GUI.color = Gold;
-                Shadow(new Rect(x, y, w, 28f), "Progression", sWName);
-                GUI.color = old;
-                y += 30f;
-                Rule(new Rect(x, y, w, 6f), false);
-                y += 10f;
-                GUI.color = Cream;
-                GUI.Label(new Rect(x, y, 112f, 28f), chLevel, sWRow);
-                GUI.color = old;
-                int need = Game.XpNeed(h.level);
-                var xr = new Rect(x + 112f, y, w - 112f, 28f);
-                Gauge(xr, need > 0 ? (float)h.xp / need : 0f, Gold, uiBarXp);
-                Shadow(xr, chXp, sBarNum);
-                y += 36f;
-                GoldLine(new Rect(x, y, w, 28f));
-                return;
-            }
-
-            // --- Fiche de l'emplacement choisi (à la place de la progression).
-            var card = new Rect(x, y, w, info.yMax - y);
-            var inner = InfoBox(card);
-            var worn = Database.Item(h.gear[charSel]);
-            var btn = new Rect(inner.xMax - 136f, inner.y, 136f, 44f);
-            if (worn == null)
-            {
-                GUI.color = kTitle;
-                GUI.Label(new Rect(inner.x, inner.y, inner.width - 146f, 26f), Database.EquipNames[charSel], sWName);
-                GUI.color = kDim;
-                GUI.Label(new Rect(inner.x, inner.y + 50f, inner.width, inner.height - 50f), "Rien de porté ici. Ouvre le Sac pour équiper un objet.", sWSmall);
-                GUI.color = old;
-                if (WBtn(btn, "Sac")) SwitchTab(TabBag);
-                return;
-            }
-            ItemCard(inner, worn, h, false, 146f);
-            if (WBtn(btn, "Retirer")) g.Unequip(h, charSel);
         }
 
         // ------------------------------------------------------------------ fiche d'objet
@@ -2982,55 +2930,129 @@ namespace Brumeval
             GUI.color = old;
         }
 
-        // ------------------------------------------------------------------ onglet Sac
+        // ------------------------------------------------------------------ écran Sac
 
-        /// Onglet Sac : grille de 8 x 4 cases à gauche (image de l'objet, quantité en bas à droite). À droite :
-        /// les 6 emplacements portés par le héros, puis la fiche de l'objet touché (ou survolé à la souris) avec
-        /// ses boutons : Équiper ou Utiliser, et Jeter (qui demande confirmation).
+        static Rect BagCellRect(float gx, float gy, float cell, int i)
+        {
+            return new Rect(gx + (i % BagCols) * (cell + BagGap), gy + (i / BagCols) * (cell + BagGap), cell, cell);
+        }
+
+        /// Écran Sac (bêta 0.12), comme dans les jeux du genre : à gauche le héros choisi en pied, entouré de ses
+        /// 6 emplacements d'équipement, ses caractéristiques dessous ; à droite la grille du sac (8 x 4 cases).
+        /// On voit donc en même temps ce qu'on porte et ce qu'on possède. Toucher un objet du sac ouvre sa bulle
+        /// à côté de lui (fiche, comparaison avec l'objet porté, Équiper ou Utiliser, Jeter) et allume
+        /// l'emplacement où il irait ; toucher un emplacement porté ouvre la sienne (Retirer). Toucher de nouveau
+        /// le même objet, ou ailleurs, referme la bulle. À la souris : fiche au survol, sans boutons.
         void DrawBagTab(Actor h, Rect a)
         {
             BuildCharTexts(h);
             var old = GUI.color;
-            float sideW = Mathf.Clamp(a.width * 0.38f, 290f, 440f);
-            var grid = new Rect(a.x, a.y, a.width - sideW - 16f, a.height);
-            var side = new Rect(grid.xMax + 16f, a.y, sideW, a.height);
-
-            GUI.color = Gold;
-            Shadow(new Rect(grid.x, grid.y, 60f, 28f), "Sac", sWName);
-            GUI.color = old;
+            float dollW = Mathf.Floor(Mathf.Clamp(a.width * DollShare, DollMinW, DollMaxW));
+            var doll = new Rect(a.x, a.y, dollW, a.height);
+            var grid = new Rect(doll.xMax + DollGap, a.y, a.width - dollW - DollGap, a.height);
 
             // Contenu du sac, dans l'ordre où les objets y sont entrés (ou dans celui du dernier tri).
             bagIds.Clear();
             foreach (var kv in g.inv)
                 if (kv.Value > 0 && Database.Item(kv.Key) != null) bagIds.Add(kv.Key);
-            // Cases occupées, or du groupe, et bouton « Trier » (par type, puis du plus rare au moins rare).
-            GUI.color = bagIds.Count >= Database.BagSize ? Bad : Dim;
-            GUI.Label(new Rect(grid.x + 62f, grid.y, 64f, 28f), tBagCount.Pair(bagIds.Count, Database.BagSize), sWRow);
-            GUI.color = old;
-            GoldLine(new Rect(grid.x + 132f, grid.y, Mathf.Max(60f, grid.width - 132f - 112f), 28f));
-            if (WBtn(new Rect(grid.xMax - 104f, grid.y - 3f, 104f, 34f), "Trier"))
+
+            float cell = Mathf.Floor(Mathf.Min((grid.width - BagGap * (BagCols - 1)) / BagCols, (grid.height - BagHeadH - BagGap * (BagRows - 1)) / BagRows));
+            cell = Mathf.Clamp(cell, 40f, 96f);
+            float gridW = BagCols * cell + (BagCols - 1) * BagGap;
+            float gx = grid.x + Mathf.Max(0f, (grid.width - gridW) * 0.5f), gy = grid.y + BagHeadH;
+            int cells = BagCols * BagRows;
+
+            // --- Quel objet a sa bulle ouverte ? Celui du sac, sinon l'emplacement porté, sinon (souris) le survolé.
+            ItemDef show = null;
+            bool isWorn = false;
+            int showIdx = -1;
+            int selIdx = bagSel.Length > 0 ? bagIds.IndexOf(bagSel) : -1;
+            if (selIdx >= cells) selIdx = -1;
+            if (selIdx >= 0)
             {
-                g.SortBag();
-                bagSel = "";
-                dropArmed = false;
-                GUI.color = old;
-                return;
+                show = Database.Item(bagSel);
+                showIdx = selIdx;
             }
-            if (bagSel.Length > 0 && g.Count(bagSel) <= 0)
+            else
             {
+                // L'objet choisi n'est plus dans le sac (équipé, bu, jeté) : sa bulle se referme.
+                if (bagSel.Length > 0) dropArmed = false;
                 bagSel = "";
-                dropArmed = false;
+                if (bagWorn >= Database.EquipSlots) bagWorn = -1;
+                if (bagWorn >= 0)
+                {
+                    show = Database.Item(h.gear[bagWorn]);
+                    isWorn = show != null;
+                    if (!isWorn) bagWorn = -1;
+                }
+            }
+            bool pinned = show != null;
+            int hoverIdx = -1;
+            if (!pinned && InputBridge.HasHover)
+            {
+                Vector2 mouse = ToGui(InputBridge.HoverPos);
+                int filled = Mathf.Min(bagIds.Count, cells);
+                for (int i = 0; i < filled; i++)
+                {
+                    if (!BagCellRect(gx, gy, cell, i).Contains(mouse)) continue;
+                    hoverIdx = i;
+                    showIdx = i;
+                    show = Database.Item(bagIds[i]);
+                    break;
+                }
             }
 
-            float cell = Mathf.Floor(Mathf.Min((grid.width - BagGap * (BagCols - 1)) / BagCols, (grid.height - 36f - BagGap * (BagRows - 1)) / BagRows));
-            cell = Mathf.Clamp(cell, 40f, 96f);
-            float gy = grid.y + 36f;
-            // Souris : l'objet survolé montre sa fiche sans être choisi.
-            string hover = "";
-            Vector2 mouse = InputBridge.HasHover ? ToGui(InputBridge.HoverPos) : new Vector2(-9999f, -9999f);
-            for (int i = 0; i < BagCols * BagRows; i++)
+            // --- Place de la bulle : à côté de l'objet, du côté où elle tient sans cacher le héros.
+            var bubble = new Rect(0f, 0f, 0f, 0f);
+            if (show != null)
             {
-                var cr = new Rect(grid.x + (i % BagCols) * (cell + BagGap), gy + (i / BagCols) * (cell + BagGap), cell, cell);
+                float bw = Mathf.Clamp(a.width * BubbleShare, BubbleMinW, BubbleMaxW), bx;
+                if (isWorn)
+                {
+                    bx = doll.xMax + BubbleGap;
+                    bw = Mathf.Min(bw, Mathf.Max(BubbleMinW, a.xMax - bx));
+                }
+                else
+                {
+                    var anchor = BagCellRect(gx, gy, cell, showIdx);
+                    float roomRight = a.xMax - anchor.xMax - BubbleGap;
+                    float roomLeft = anchor.x - BubbleGap - (doll.xMax + BubbleGap);
+                    if (roomRight >= BubbleMinW)
+                    {
+                        bw = Mathf.Min(bw, roomRight);
+                        bx = anchor.xMax + BubbleGap;
+                    }
+                    else if (roomLeft >= BubbleMinW)
+                    {
+                        bw = Mathf.Min(bw, roomLeft);
+                        bx = anchor.x - BubbleGap - bw;
+                    }
+                    else bx = anchor.x - BubbleGap - bw;        // écran étroit (4:3) : elle passe devant le héros
+                }
+                bx = Mathf.Clamp(bx, a.x, Mathf.Max(a.x, a.xMax - bw));
+                bubble = new Rect(bx, a.y, bw, a.height);
+            }
+            // Un toucher posé sur la bulle ne doit rien déclencher de ce qu'elle recouvre.
+            tapOff = pinned && bubble.Contains(uiStart);
+
+            // --- Le héros et ses emplacements. L'emplacement allumé : celui de la bulle, ou celui où irait l'objet.
+            int lit = isWorn ? bagWorn : (show != null ? Database.EquipSlot(show.kind) : -1);
+            int slotTap = DrawBagDoll(h, doll, lit);
+
+            // --- En-tête de la grille : cases occupées, or du groupe, « Trier » (par type, puis du plus rare au moins rare).
+            GUI.color = Gold;
+            Shadow(new Rect(gx, grid.y, 60f, 28f), "Sac", sWName);
+            GUI.color = bagIds.Count >= Database.BagSize ? Bad : Dim;
+            GUI.Label(new Rect(gx + 62f, grid.y, 64f, 28f), tBagCount.Pair(bagIds.Count, Database.BagSize), sWRow);
+            GUI.color = old;
+            GoldLine(new Rect(gx + 132f, grid.y, Mathf.Max(60f, gridW - 132f - 112f), 28f));
+            bool sort = WBtn(new Rect(gx + gridW - 104f, grid.y - 3f, 104f, 34f), "Trier");
+
+            // --- La grille
+            string tapped = null;
+            for (int i = 0; i < cells; i++)
+            {
+                var cr = BagCellRect(gx, gy, cell, i);
                 if (i >= bagIds.Count)
                 {
                     Cell(cr, 0);
@@ -3038,109 +3060,188 @@ namespace Brumeval
                 }
                 string id = bagIds[i];
                 var d = Database.Item(id);
-                bool over = cr.Contains(mouse);
-                if (over) hover = id;
-                Cell(cr, CellState(d, id == bagSel, over));
+                Cell(cr, CellState(d, i == selIdx, i == hoverIdx));
                 RarityGlow(cr, d);
                 ItemIcon(cr, d, 1f);
                 DrawMark(cr, CompareMark(d, h));        // flèche verte ou rouge : mieux ou moins bien que l'objet porté
                 int n = g.Count(id);
                 if (n > 1) Shadow(new Rect(cr.x, cr.y, cr.width - 7f, cr.height - 5f), Qty[Mathf.Min(n, Qty.Length - 1)], sQty);
-                if (Tap(cr))
-                {
-                    bagSel = id;
-                    bagWorn = -1;
-                    dropArmed = false;
-                }
+                if (Tap(cr)) tapped = id;
             }
+            tapOff = false;
 
-            // --- Ce que porte le héros : on voit ce qu'on remplace en équipant.
-            float sx = side.x, sw = side.width, sy = side.y;
-            GUI.color = Dim;
-            GUI.Label(new Rect(sx, sy, sw, 24f), chWorn, sWLine);
-            GUI.color = old;
-            sy += 28f;
-            float wc = Mathf.Min(60f, (sw - BagGap * (Database.EquipSlots - 1)) / Database.EquipSlots);
-            for (int slot = 0; slot < Database.EquipSlots; slot++)
+            // Les choix se règlent ici, après le dessin : rien ne change sous les doigts au milieu d'une image.
+            if (sort)
             {
-                var wr = new Rect(sx + slot * (wc + BagGap), sy, wc, wc);
-                EquipCell(wr, h, slot, slot == bagWorn);
-                if (Tap(wr) && !string.IsNullOrEmpty(h.gear[slot]))
-                {
-                    bagWorn = slot;
-                    bagSel = "";
-                    dropArmed = false;
-                }
-            }
-            sy += wc + 10f;
-
-            // --- Fiche : l'objet survolé, sinon l'objet choisi dans le sac, sinon l'objet porté choisi.
-            if (bagWorn >= 0 && string.IsNullOrEmpty(h.gear[bagWorn])) bagWorn = -1;
-            string showId = hover.Length > 0 ? hover : bagSel;
-            bool isWorn = showId.Length == 0;
-            ItemDef show = isWorn ? (bagWorn >= 0 ? Database.Item(h.gear[bagWorn]) : null) : Database.Item(showId);
-            var card = new Rect(sx, sy, sw, side.yMax - sy);
-            if (show == null)
-            {
-                GUI.color = Dim;
-                GUI.Label(card, bagIds.Count == 0 ? "Le sac est vide." : "Touche un objet pour voir sa fiche.", sWSmall);
+                g.SortBag();
+                bagSel = "";
+                bagWorn = -1;
+                dropArmed = false;
                 GUI.color = old;
                 return;
             }
-            var inner = InfoBox(card);
-            ItemCard(new Rect(inner.x, inner.y, inner.width, inner.height - 52f), show, h, !isWorn, 0f);
-
-            // Les boutons agissent sur l'objet choisi, pas sur un simple survol.
-            if (hover.Length > 0 && hover != bagSel) return;
-            float bw = (inner.width - 10f) * 0.5f;
-            var b1 = new Rect(inner.x, inner.yMax - 46f, bw, 46f);
-            var b2 = new Rect(b1.xMax + 10f, b1.y, bw, 46f);
-            if (isWorn)
+            if (slotTap >= 0)
             {
-                if (WBtn(b1, "Retirer"))
-                {
-                    g.Unequip(h, bagWorn);
-                    bagWorn = -1;
-                }
+                // Emplacement porté : sa bulle s'ouvre ; le toucher de nouveau (ou un emplacement vide) la referme.
+                bagWorn = slotTap != bagWorn && !string.IsNullOrEmpty(h.gear[slotTap]) ? slotTap : -1;
+                bagSel = "";
+                dropArmed = false;
+                GUI.color = old;
                 return;
             }
-            if (show.unid)
+            if (tapped != null)
             {
-                // Objet caché : un parchemin d'identification le révèle sur place.
-                if (WBtn(b1, "Identifier")) g.IdentifyItem(bagSel, true);
+                bagSel = tapped == bagSel ? "" : tapped;
+                bagWorn = -1;
+                dropArmed = false;
+                GUI.color = old;
+                return;
             }
-            else if (Database.EquipSlot(show.kind) >= 0)
+            if (show == null)
             {
-                if (WBtn(b1, "Équiper")) g.UseItemOn(bagSel, h);
+                GUI.color = old;
+                return;
             }
-            else if (show.kind == ItemKind.Potion)
+
+            // --- La bulle, par-dessus le reste : fiche de l'objet, comparaison avec l'objet porté, boutons.
+            Panel(Grow(bubble, 5f), new Color(0f, 0f, 0f, 0.45f));
+            var inner = InfoBox(bubble);
+            ItemCard(new Rect(inner.x, inner.y, inner.width, inner.height - (pinned ? BubbleBtnH + 8f : 0f)), show, h, !isWorn, 0f);
+            GUI.color = old;
+            // Simple survol à la souris : la fiche seule, les boutons viennent quand on choisit l'objet.
+            if (!pinned) return;
+
+            float half = (inner.width - 10f) * 0.5f;
+            var b1 = new Rect(inner.x, inner.yMax - BubbleBtnH, half, BubbleBtnH);
+            var b2 = new Rect(b1.xMax + 10f, b1.y, half, BubbleBtnH);
+            if (isWorn)
             {
-                if (WBtn(b1, "Utiliser")) g.UseItemOn(bagSel, h);
+                // Sac plein : l'objet reste porté (Game.Unequip le dit) ; sinon la bulle se referme d'elle-même.
+                if (WBtn(b1, "Retirer")) g.Unequip(h, bagWorn);
             }
-            else if (show.kind == ItemKind.Parchemin)
+            else
             {
-                if (WBtn(b1, "Utiliser"))
+                if (show.unid)
                 {
-                    if (show.id == Database.PortalScroll)
+                    // Objet caché : un parchemin d'identification le révèle sur place.
+                    if (WBtn(b1, "Identifier")) g.IdentifyItem(bagSel, true);
+                }
+                else if (Database.EquipSlot(show.kind) >= 0)
+                {
+                    if (WBtn(b1, "Équiper")) g.UseItemOn(bagSel, h);
+                }
+                else if (show.kind == ItemKind.Potion)
+                {
+                    if (WBtn(b1, "Utiliser")) g.UseItemOn(bagSel, h);
+                }
+                else if (show.kind == ItemKind.Parchemin)
+                {
+                    if (WBtn(b1, "Utiliser"))
                     {
-                        // Le portail s'incante en jeu : on referme le menu.
-                        CloseOverlay();
-                        g.TryPortal();
+                        if (show.id == Database.PortalScroll)
+                        {
+                            // Le portail s'incante en jeu : on referme le menu.
+                            CloseOverlay();
+                            g.TryPortal();
+                            return;
+                        }
+                        // Parchemin d'identification : il révèle le premier objet caché du sac, et on montre sa fiche.
+                        string hidden = g.FirstUnid();
+                        if (hidden.Length == 0) Toast("Aucun objet à identifier dans le sac");
+                        else if (g.IdentifyItem(hidden, true)) bagSel = hidden;
                         return;
                     }
-                    // Parchemin d'identification : il révèle le premier objet caché du sac, et on montre sa fiche.
-                    string hidden = g.FirstUnid();
-                    if (hidden.Length == 0) Toast("Aucun objet à identifier dans le sac");
-                    else if (g.IdentifyItem(hidden, true)) bagSel = hidden;
-                    return;
+                }
+                if (show.kind != ItemKind.Quest && show.kind != ItemKind.Key && WBtn(b2, dropArmed ? "Confirmer ?" : "Jeter", dropArmed))
+                {
+                    if (dropArmed) g.Drop(bagSel);
+                    dropArmed = !dropArmed;
                 }
             }
-            if (show.kind == ItemKind.Quest || show.kind == ItemKind.Key) return;
-            if (WBtn(b2, dropArmed ? "Confirmer ?" : "Jeter", dropArmed))
+
+            // Toucher ailleurs que sur la bulle la referme.
+            if (Event.current.type == EventType.Repaint && uiReleased && !clickUsed && pressEpoch == epoch && !dragMoved && !bubble.Contains(uiStart))
             {
-                if (dropArmed) g.Drop(bagSel);
-                dropArmed = !dropArmed;
+                clickUsed = true;
+                bagSel = "";
+                bagWorn = -1;
+                dropArmed = false;
             }
+        }
+
+        /// Partie gauche de l'écran Sac : nom et classe du héros, le héros en pied (son image de face) sur un socle,
+        /// ses 6 cases d'équipement autour de lui (tête, torse et mains à gauche ; arme, bijou et pieds à droite ;
+        /// silhouette grise si la case est vide), puis ses caractéristiques en petit, avec en vert ce qu'apporte
+        /// l'équipement, et son niveau sur la jauge d'expérience. « lit » : emplacement allumé en doré (-1 = aucun).
+        /// Renvoie l'emplacement touché, ou -1.
+        int DrawBagDoll(Actor h, Rect doll, int lit)
+        {
+            var old = GUI.color;
+            int tapped = -1;
+            sWTitleC.fontSize = doll.width < 340f ? 17 : 22;       // « Ilan — Chasseur de l'ombre » doit tenir en 4:3
+            Shadow(new Rect(doll.x, doll.y, doll.width, 28f), chTitle, sWTitleC);
+
+            // --- Mesures : les caractéristiques en bas, le héros et ses cases dans ce qui reste.
+            float statsY = doll.yMax - DollStatsH;
+            float top = doll.y + 32f, areaH = Mathf.Max(60f, statsY - 12f - top);
+            float cell = Mathf.Floor(Mathf.Clamp(Mathf.Min((areaH - 2f * DollRowGap) / 3f, doll.width * DollCellShare), 44f, 92f));
+            float colH = 3f * cell + 2f * DollRowGap;
+            float y0 = top + Mathf.Max(0f, (areaH - colH) * 0.5f);
+
+            // --- Le héros en pied, de face, sur un socle sombre. Dessiné avant les cases : elles passent devant.
+            float hs = Mathf.Max(60f, Mathf.Min((doll.width - 2f * cell - 8f) * DollHeroZoom, areaH));
+            var hc = new Vector2(doll.center.x, top + areaH * 0.5f);
+            var hr = Around(hc, hs);
+            float feet = hr.yMax - hs * 0.06f;
+            var cc = h.cls.color;
+            Tint(texGlow, Around(hc, hs * 1.3f), new Color(0f, 0f, 0f, 0.6f));
+            Tint(texGlow, Around(hc, hs * 1.05f), new Color(cc.r, cc.g, cc.b, 0.25f));
+            Tint(texGlow, new Rect(hc.x - hs * 0.42f, feet - hs * 0.085f, hs * 0.84f, hs * 0.17f), new Color(0f, 0f, 0f, 0.9f));
+            Tint(texRing, new Rect(hc.x - hs * 0.34f, feet - hs * 0.075f, hs * 0.68f, hs * 0.15f), new Color(Gold.r, Gold.g, Gold.b, 0.75f));
+            if (h.face != null)
+            {
+                float breath = Mathf.Sin(Time.unscaledTime * 2.4f);
+                GUI.color = h.dead ? new Color(0.5f, 0.5f, 0.55f, 0.9f) : Color.white;
+                GUI.DrawTextureWithTexCoords(new Rect(hr.x, hr.y - 2f * breath, hr.width, hr.height * (1f + 0.012f * breath)), h.face, PickCells[0]);
+                GUI.color = old;
+            }
+            else Tint(texDisc, Scaled(hr, 0.5f), cc);
+
+            // --- Les 6 cases d'équipement
+            for (int slot = 0; slot < Database.EquipSlots; slot++)
+            {
+                var er = new Rect(slot < 3 ? doll.x + 4f : doll.xMax - 4f - cell, y0 + (slot % 3) * (cell + DollRowGap), cell, cell);
+                EquipCell(er, h, slot, slot == lit);
+                if (Tap(er)) tapped = slot;
+            }
+
+            // --- Caractéristiques : 2 colonnes, le total et, en vert à droite, la part de l'équipement.
+            Rule(new Rect(doll.x, statsY - 9f, doll.width, 6f), false);
+            float cw = doll.width * 0.5f;
+            bool bonusRoom = cw >= DollBonusMinW;
+            for (int k = 0; k < BagStatNames.Length; k++)
+            {
+                float x = doll.x + (k % 2) * cw, y = statsY + (k / 2) * DollStatRow;
+                GUI.color = Dim;
+                GUI.Label(new Rect(x, y, DollStatLabelW, DollStatRow), BagStatNames[k], sWLine);
+                GUI.color = Color.white;
+                GUI.Label(new Rect(x + DollStatLabelW, y, cw - DollStatLabelW, DollStatRow), bagVal[k], sWLine);
+                string bonus = chBonus[BagStatSrc[k]];
+                if (bonusRoom && bonus.Length > 0)
+                {
+                    GUI.color = Good;
+                    sWLine.alignment = TextAnchor.MiddleRight;
+                    GUI.Label(new Rect(x, y, cw - 8f, DollStatRow), bonus, sWLine);
+                    sWLine.alignment = TextAnchor.MiddleLeft;
+                }
+            }
+            GUI.color = old;
+            // Dernière case : le niveau, sur la jauge d'expérience.
+            int need = Game.XpNeed(h.level);
+            var xr = new Rect(doll.x + cw + 2f, statsY + 2f * DollStatRow, cw - 6f, DollStatRow);
+            Gauge(xr, need > 0 ? (float)h.xp / need : 0f, Gold, uiBarXp);
+            Shadow(xr, chLevel, sBarNum);
+            return tapped;
         }
 
         // ------------------------------------------------------------------ onglet Compétences

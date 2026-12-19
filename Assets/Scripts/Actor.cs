@@ -77,7 +77,10 @@ namespace Brumeval
         const float LeaderPull = 2f;                // le héros contrôlé attire les monstres jusqu'à repérage + 2 cases
         const int LeaderFocusLevel = 3;             // jusqu'à ce niveau, ils le visent toujours en priorité
         // --- Marche des héros. Feuilles optionnelles heros_<classe>_marche1.png et _marche2.png (même format que la
-        // feuille de repos). Cycle : repos, marche1, repos, marche2.
+        // feuille de repos). Bêta 0.12 : le cycle n'alterne plus que marche1 et marche2 ; l'image de repos ne sert
+        // qu'à l'arrêt (retour iPhone : un héros immobile ne doit pas avoir l'air de marcher, et inversement).
+        // Remettre « vrai » pour retrouver l'ancien cycle repos, marche1, repos, marche2.
+        static readonly bool WalkRestBetween = false;
         const float HeroUnits = 1.7f;               // taille d'une case de feuille de héros, en unités du monde
         const float WalkFps = 8f;                   // images par seconde à la vitesse de référence
         const float WalkRefSpeed = 3.6f;            // vitesse de marche normale d'un héros (cases par seconde)
@@ -340,6 +343,11 @@ namespace Brumeval
             var sheet = Art.Sheet("heros_" + c.id, HeroUnits);
             if (sheet != null)
             {
+                // Profils immobiles (feuille facultative heros_<classe>_profil.png : gauche, droite, pieds joints) :
+                // ils remplacent les cases gauche et droite de la feuille de repos. On travaille sur une copie,
+                // la feuille d'origine est partagée par tous les héros de la classe.
+                var sides = Art.SideSheet("heros_" + c.id + "_profil", HeroUnits);
+                if (sides != null) sheet = new[] { sheet[0], sheet[1], sides[0], sides[1] };
                 a.UseArt(sheet, null, 0.62f);
                 // Images de marche : chargées seulement pour les héros du groupe (mémoire de l'iPhone).
                 a.walk1 = Art.Sheet("heros_" + c.id + "_marche1", HeroUnits);
@@ -669,7 +677,7 @@ namespace Brumeval
             return null;
         }
 
-        /// Vrai si le héros a une compétence débloquée que le joueur n'a pas encore regardée (le Menu clignote).
+        /// Vrai si le héros a une compétence débloquée que le joueur n'a pas encore regardée (point doré sur l'icône Compétences).
         public bool HasUnseen
         {
             get
@@ -1480,14 +1488,20 @@ namespace Brumeval
             if (stepT >= 4f) stepT -= 4f * Mathf.Floor(stepT / 4f);
         }
 
-        /// Feuille à afficher maintenant : repos, ou une image de marche si le héros se déplace.
+        /// Feuille à afficher maintenant : repos à l'arrêt, sinon une image de marche. Avec les deux feuilles de
+        /// marche, le cycle ne passe plus par l'image de repos (marche1, marche1, marche2, marche2 : le même
+        /// rythme de pas qu'avant). Avec une seule feuille, il faut bien alterner repos et marche.
         Sprite[] WalkSheet()
         {
             if (walk1 == null || !wasMoving || dead) return dirSprites;
-            int f = (int)stepT;                     // 0 repos, 1 marche1, 2 repos, 3 marche2
-            if (f == 1) return walk1;
-            if (f == 3) return walk2 != null ? walk2 : walk1;
-            return dirSprites;
+            int f = (int)stepT;                     // quart du cycle, de 0 à 3
+            if (walk2 == null || WalkRestBetween)
+            {
+                if (f == 1) return walk1;
+                if (f == 3) return walk2 != null ? walk2 : walk1;
+                return dirSprites;
+            }
+            return f < 2 ? walk1 : walk2;
         }
 
         public void Move(Vector2 dir, float mult = 1f)

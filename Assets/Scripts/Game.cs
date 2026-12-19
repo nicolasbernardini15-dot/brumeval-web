@@ -519,9 +519,9 @@ namespace Brumeval
             // Près d'un PNJ ou du coffre, la touche d'attaque sert aussi à parler ou à ouvrir (comme le gros
             // bouton) ; E parle ou ouvre toujours.
             if (InputBridge.Down(GKey.Interact) || (hud.ActionMode != Hud.ActAttack && InputBridge.Down(GKey.Attack))) DoAction();
-            if (InputBridge.Down(GKey.Menu)) hud.OpenMenu();
-            if (InputBridge.Down(GKey.Bag)) hud.OpenMenu(Hud.TabBag);
-            if (InputBridge.Down(GKey.Character)) hud.OpenMenu(Hud.TabChar);
+            // Bêta 0.12 : Échap ouvre les Réglages, I et C le Sac (inventaire et équipement réunis), K les Compétences.
+            if (InputBridge.Down(GKey.Menu)) hud.OpenMenu(Hud.TabOptions);
+            if (InputBridge.Down(GKey.Bag) || InputBridge.Down(GKey.Character)) hud.OpenMenu(Hud.TabBag);
             if (InputBridge.Down(GKey.SkillMenu)) hud.OpenMenu(Hud.TabSkills);
             if (InputBridge.Down(GKey.Portal)) TryPortal();
             TickPortal(L);
@@ -1405,7 +1405,7 @@ namespace Brumeval
         }
 
         /// Compétences débloquées entre le niveau « fromLevel » (exclu) et le niveau actuel du héros : elles vont
-        /// d'elles-mêmes dans un emplacement libre, le Menu clignote, et un message l'annonce.
+        /// d'elles-mêmes dans un emplacement libre, un point doré clignote sur l'icône Compétences, et un message l'annonce.
         /// Renvoie vrai si quelque chose a été débloqué.
         bool CheckUnlocks(Actor p, int fromLevel)
         {
@@ -1423,7 +1423,7 @@ namespace Brumeval
                 {
                     hud.ToastGold(who + "Ultime débloqué : " + s.name + " !", UltToastTime);
                     // La compétence qui occupait l'emplacement doré n'est pas perdue : on le dit pour le héros du joueur.
-                    if (displaced != null && p == Leader) hud.Toast(displaced.name + " reste dans tes compétences (Menu)");
+                    if (displaced != null && p == Leader) hud.Toast(displaced.name + " reste dans tes compétences");
                 }
                 else hud.Toast(who + "nouvelle compétence : " + s.name);
             }
@@ -2583,7 +2583,7 @@ namespace Brumeval
             else World.Load(map, EntrySpawn(map));
             UpdateObjective();
             if (fromBackup) hud.Toast("Sauvegarde abîmée : la copie de secours a été chargée");
-            if (converted) hud.Toast("Nouveau : tes compétences montent à l'usage. Regarde Menu > Compétences");
+            if (converted) hud.Toast("Nouveau : tes compétences montent à l'usage. Regarde l'icône Compétences");
             if (oldFile) hud.Toast("Nouveau : " + Database.StartScrolls + " parchemins de portail dans ton sac");
             return true;
         }
@@ -2653,7 +2653,7 @@ namespace Brumeval
                 }
                 if (a.bar[Database.SlotAttack] < 0) a.bar[Database.SlotAttack] = attack;    // jamais sans attaque de base
             }
-            // Une compétence débloquée absente de la liste « vue » fait clignoter le Menu (par exemple une
+            // Une compétence débloquée absente de la liste « vue » fait clignoter l'icône Compétences (par exemple une
             // compétence ajoutée au jeu depuis la sauvegarde).
             if (h.skSeen != null)
             {

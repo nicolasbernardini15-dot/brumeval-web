@@ -146,6 +146,29 @@ namespace Brumeval
             return s;
         }
 
+        /// Feuille de profils immobiles, facultative (heros_<classe>_profil.png, 1024 x 512) : deux cases côte à
+        /// côte, profil gauche puis profil droit, pieds joints. Même échelle et même point d'ancrage que les cases
+        /// de la feuille de repos. Renvoie [gauche, droite], ou null si l'image n'existe pas.
+        public static Sprite[] SideSheet(string id, float units)
+        {
+            string key = id + "@profils";
+            Sprite[] s;
+            if (sheets.TryGetValue(key, out s)) return s;
+            var t = Tex(id);
+            if (t != null)
+            {
+                float w = t.width * 0.5f, h = t.height, ppu = h / units;
+                var piv = new Vector2(0.5f, 0.42f);
+                s = new[]
+                {
+                    Sprite.Create(t, new Rect(0, 0, w, h), piv, ppu),
+                    Sprite.Create(t, new Rect(w, 0, w, h), piv, ppu)
+                };
+            }
+            sheets[key] = s;
+            return s;
+        }
+
         /// Planche d'effets 2x2 (fx_coups : croissant fin, grand croissant, éclat en étoile, onde ronde), dans
         /// l'ordre haut-gauche, haut-droite, bas-gauche, bas-droite. Chaque case fait 1 unité de haut, pivot au
         /// centre : on la met à l'échelle au moment de l'utiliser. Null si l'image n'existe pas.

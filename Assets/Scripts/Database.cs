@@ -402,7 +402,7 @@ namespace Brumeval
             new LootDef { mob = "sonneur", item = "battant_sonneur", chance = 0.5f }
         };
 
-        // --- Équipement : 6 emplacements par héros, dans l'ordre de l'écran Personnage
+        // --- Équipement : 6 emplacements par héros, dans l'ordre de l'écran Sac (3 à gauche du héros, 3 à droite)
         // (à gauche du héros : tête, torse, mains ; à droite : arme, bijou, pieds).
         public const int EqTete = 0, EqTorse = 1, EqMains = 2, EqArme = 3, EqBijou = 4, EqPieds = 5, EquipSlots = 6;
         public static readonly string[] EquipNames = { "Tête", "Torse", "Mains", "Arme", "Bijou", "Pieds" };
@@ -442,7 +442,7 @@ namespace Brumeval
         public const string PortalRefused = "Impossible pendant un combat de boss";
 
         // --- Chapitre en cours et textes d'habillage
-        public const string Version = "Bêta 0.11";
+        public const string Version = "Bêta 0.12";
         public const string GameTitle = "Les Veilleurs de Brumeval";
         public const string GameSubtitle = "Quand la lanterne s'éteint, quelque chose remonte de la crypte.";
         public const string ChapterLabel = "Chapitre 1";
@@ -532,14 +532,14 @@ namespace Brumeval
         public static readonly string[] TipsTouch =
         {
             "Maintiens Attaque : ton héros va au contact",
-            "Nouvelle compétence : Menu > Compétences",
+            "Nouvelle compétence : icône Compétences, en haut à droite",
             "Touche Parler pour discuter",
             "Marche sur un objet tombé au sol pour le ramasser"
         };
         public static readonly string[] TipsKeys =
         {
             "Maintiens Espace : ton héros va au contact",
-            "Nouvelle compétence : Échap > Compétences",
+            "Nouvelle compétence : touche K",
             "Appuie sur E pour parler",
             "Marche sur un objet tombé au sol pour le ramasser"
         };
