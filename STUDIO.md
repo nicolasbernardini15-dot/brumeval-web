@@ -14,7 +14,33 @@
 | ux-mobile | Commandes tactiles, interface, lisibilité iPhone |
 | testeur-qa | Tests avant publication, rapports de bugs |
 
-## Fait — bêta 0.9 « Le butin » (19 déc. 2026) — code écrit sans compilateur, à compiler et tester sur le Mac
+## Fait — bêta 0.10 « Les coups » et Marais des Lanternes (19 déc. 2026) — code écrit sans compilateur, à compiler et tester sur le Mac
+Spécifications : `specs/coups-0.10.md` (lots A et B) et `specs/marais.md`. Deux commits : les coups, puis le Marais. Toutes les images et tous les sons sont facultatifs (repli en place).
+
+**Les coups** (réglages : `Assets/Scripts/Feel.cs`, combos dans `Database.cs`)
+- **Coup de base en 3 temps** : préparation (pose « armé » dès l'appui, héros immobile 0,05 à 0,18 s), contact (pose « frappe », élan réel vers l'avant, dégâts, trace), récupération. Feuilles `heros_<classe>_attaque.png` lues si elles existent (profil gauche en miroir, de dos : image de repos) ; sinon les mêmes déformations sur l'image de repos.
+- **Combo de mêlée** 1-2-3 (Barbare, Templier, Voleur) : deux coups vifs à 0,6, puis un coup appuyé (0,95 ou 0,9) plus large, plus long, qui repousse. Maintenir le bouton enchaîne ; le combo ne repart du coup 1 qu'après 0,45 s sans frapper. Tireurs : un tir plus vif, à dégâts par seconde inchangés ; ils marchent dès que le tir est parti. Pousser la manette coupe la récupération (sans frapper plus vite). Mobilité et compétences coupent le coup. PM et XP de l'attaque de base à la mesure de la puissance du coup.
+- **Paliers 5** : Taille = le 3e coup frappe sur 220° et 0,5 case plus loin ; Coup d'écu = le 3e coup étourdit 0,5 s.
+- **Impact** : arrêt sur image par nature de coup (0,05 à 0,13 s, jamais additionné, espacé de 0,08 s), recul après l'arrêt et selon le poids du monstre, secousse dirigée dans le sens du coup, flash plein puis fondu (rouge pâle sur le Cerf), écrasement et inclinaison, éclat au point de contact, particules de matière. Compagnons en retrait (pas d'arrêt, pas de secousse, petits éclats).
+- **Chiffres de dégâts** : gros et chauds pour le héros contrôlé, orange au coup 3, or et tremblés en critique, petits et pâles pour les compagnons, rouges et descendants pour les dégâts reçus ; ombre, cumul en 0,25 s, 14 à l'écran au plus.
+- **Morts** : loup projeté sur le flanc, champignon aplati, slime en éclaboussure avec flaque, Cerf en dissolution (image figée, écran blanchi, lueurs), éclatement pour un coup énorme ou une élite. Le butin jaillit 0,2 s après.
+- **Annonces** : champignon (0,35 s, se tasse), slime (0,4 s, gonfle par à-coups), loup (0,3 s), Cerf qui se cabre ou baisse la tête. Un coup 3 ou un critique du héros contrôlé interrompt un monstre ordinaire (puis 2 s d'immunité).
+- **Sons** : 6 pistes de combat, coup en trois couches (arme, matière du monstre, queue du coup), morts par monstre, annonces, ultimes, interface, portail. Tout a un repli.
+- **Options** : Secousses (non, douces, normales), Arrêt sur image, Effets (complets, réduits), Chiffres de dégâts (tous, les miens, aucun). Bords de l'écran rougis sur un gros coup reçu.
+- **Technique** : effets courts et chiffres pris dans une réserve d'objets réutilisés, plafond de 60 particules (30 en effets réduits).
+
+**Le Marais**
+- **3 cartes** (`tools/maps.py`, `MapData.cs`) : Marais des Lanternes, Chapelle engloutie, Puits des Lueurs. La Lisière a sa sortie est (lignes 10-11), fermée par la brume tant que « Le Cerf blanc » n'est pas rendue. Le script vérifie chaque carte avec ses propres meutes, PNJ, objets et boss.
+- **5 monstres** à attaques annoncées : Échassier pâle (coup de bec en ligne), Crapaud-falot (crachat lobé qui ralentit, flaque, saut en arrière), Follet de tourbe (fonce et explose, blesse aussi les monstres), Tourbier (écrasement en cône qui repousse), Lanternier noyé (lueur lente, appelle des follets qui s'éteignent à sa mort). **3 élites fixes** : Grand Tourbier (enraciné, carapace de vase), Ancien Lanternier (3 lueurs, plus de follets), Échassier-roi (rapide, double bec).
+- **Mini-boss Sonneur noyé** : volée en cône, glas en anneau avec disque bleu sûr à ses pieds ; sous 50 % double glas et noyés qui remontent des canaux (à 50 % et 25 %). **Boss Avaleuse de lueurs** : ne s'éveille que quand on entre dans la salle ; morsure, ruée en ligne, souffle en cône, plongée (cercle qui suit puis se fige) ; sous 50 % pluie de lueurs et follets des bassins (en faire exploser un contre elle l'étourdit 2 s), enragée sous 20 %.
+- **Objets à toucher** (même bouton que Parler : Allumer, Ouvrir, Lire) : 3 balises à rallumer avec la Braise de Veille (soin de 50 %, plus de retour de monstres à 4 cases, la 3e lève la brume de la chapelle), 4 coffres dont un secret sur l'îlot du milieu et celui du boss, page du journal d'Ancel, sceau du Guetteur, feu de veille (soin complet, point de retour après une défaite dans le donjon).
+- **Oriane** à l'entrée du marais (potions, parchemins). **Quêtes** : Le chemin du marais (Maëlle → Oriane), Les balises éteintes, Ce que boit la brume (étapes affichées), Des leurres pour Gaël. 8 objets nouveaux. Bram et Lison ont une réplique de plus.
+- **Musique** : `marais` (repli `mystere` tant qu'elle manque), `crypte` pour la chapelle et le puits, `boss` pour les deux boss ; boucles d'ambiance `ambiance_marais` et `ambiance_crypte`.
+- **Fin de la démo** : la flamme mère rapportée à Orso, le phare se rallume en bleu, carton « Fin de la démo — Chapitre 2 : la Crypte du Guetteur », puis l'écran de fin. Rendre « Le Cerf blanc » n'affiche plus d'écran de fin.
+- **Dialogues** réécrits plus courts (village, quêtes, introduction).
+- **Sauvegarde** : un champ de plus (`flags` : balises, coffres, cartes visitées, répliques dites). Les anciennes sauvegardes se chargent telles quelles.
+
+## Fait — bêta 0.9 « Le butin » (19 déc. 2026) — compile sans erreur sur le Mac (commit 14f257d), pas encore jouée
 Spécification et tous les chiffres : `specs/butin-0.9.md`. Nouveau fichier `Assets/Scripts/Loot.cs` (réglages, générateur d'objets, butin au sol, coffre). Aucune image ni aucun son nouveau : uniquement les images existantes, avec des replis notés plus bas.
 - **Butin au sol** : les monstres lâchent l'or et les objets par terre. L'image bondit, rebondit et se pose, avec une lueur à la couleur de la rareté (blanc, bleu, jaune, orange) et un faisceau vertical pour le rare et l'unique. Nom affiché à l'approche. Le héros contrôlé ramasse un objet en marchant dessus ; l'or est ramassé par tout héros à moins de 2 cases. Le butin reste jusqu'au changement de carte. Message si le sac (32 cases) est plein.
 - **Objets générés** : niveau d'objet selon le monstre et la zone, 4 raretés (commun 0 propriété, magique 1 ou 2, rare 3 ou 4, unique = objet fixe), 11 propriétés (attaque, défense, PV, PM, critique, vitesse d'attaque, déplacement, PV par coup, PM par coup, dégâts d'une compétence, réduction de recharge), noms tirés (« Gants perçants du Guetteur »). 4 nouveaux uniques et une base de bijou (Amulette de verre). Fiche d'objet : propriétés en bleu, comparaison sur deux colonnes.
@@ -98,6 +124,15 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Version web en ligne, testée au démarrage sur ordinateur.
 
 ## Problèmes connus
+- Bêta 0.10 et Marais : écrits sans compilateur (un vérificateur maison contrôle seulement accolades, noms et variables en double). Jamais joués : tous les chiffres (durées du combo, poids, PV et dégâts du Marais, rythme des boss) sont des premières valeurs.
+- Bêta 0.10 : pas de décalage de l'image seule (recul de 0,04 case en préparation, recul du tireur) : l'image est posée sur le héros lui-même. Double frappe reste un seul coup. La manette ne tourne pas le héros pendant le début de la récupération.
+- Bêta 0.10 : sens du croissant de `fx_coups.png` réglé à l'aveugle (`Feel.SlashArtAngle = -135`, bosse en haut à gauche dans l'image) ; à vérifier à l'écran, comme le balayage inversé du 2e coup.
+- Bêta 0.10 : « coup énorme » = 60 % des PV du monstre : à haut niveau, presque tous les monstres de la Lisière éclatent (voulu par la spec, à juger en jeu).
+- Marais : les élites gardent les chiffres de la 0.9 (PV x 3, dégâts x 1,5 ; la spec du Marais disait x 1,3). Le Grand Tourbier a donc 960 PV.
+- Marais : pas d'image pour la cloche qui barre l'escalier de la chapelle ni pour la brume (un voile clair fait de halos). La silhouette sans visage du coffre secret n'est pas faite.
+- Marais : la flèche d'objectif montre la balise éteinte la plus proche, puis la porte de la chapelle ; dans le donjon elle montre la sortie vers la carte suivante.
+- Marais : un follet qui explose ne donne ni XP ni butin ; les follets et noyés invoqués non plus.
+- Marais : après une défaite dans le donjon avec le feu de veille allumé, on revient à l'entrée du Puits (à côté du feu), pas au feu exactement.
 - Bêta 0.9 : écrite sans compilateur, jamais compilée ni jouée. À regarder en premier : l'écran « Choisir une partie » avec une sauvegarde de la 0.8 (elle doit apparaître en Partie 1), le butin qui tombe (bond, lueur, faisceau, nom), le ramassage, la fiche d'un objet rare dans le Sac (rien ne doit déborder sur les boutons), une élite de chaque trait, relever un compagnon, la fenêtre du coffre en 16:9, 19,5:9 et 4:3.
 - Bêta 0.9 : images qui manquent, remplacées par un repli. Coffre : la case d'objet de l'interface posée au sol. Pierre tombale : une pierre grise dessinée par le code. Amulette de verre et 4 uniques (Cotte du Dernier Veilleur, Heaume de la Longue Veille, Poigne de Bram, Semelles de brume) : l'image d'un autre objet. À commander au directeur-artistique, avec chiffrage.
 - Bêta 0.9 : sons qui manquent (repli en place) : `portail`, `butin_rare`, `or`, `relever`. À commander au sound-designer, avec chiffrage.
@@ -142,11 +177,15 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Le boss peut être attiré loin de son coin : il abandonne alors le combat et se soigne (comportement de la 0.3, non revu).
 - Une partie reprise repart de l'entrée de la carte où elle a été sauvegardée (au village : la place), pas de l'endroit exact.
 - Version web lourde (environ 80 Mo) : chargement long.
-- La musique de la crypte n'est pas encore utilisée.
 - Emblème d'éveil sans effet.
 - Pas de message « Tourne ton téléphone » pendant le chargement de la page (à faire dans le modèle de page web, car le build écrase `docs/`).
 
-## Prochaine étape proposée — valider la 0.9
+## Prochaine étape proposée — valider la bêta 0.10 complète (0.9 + coups + Marais)
+1. Compiler sur le Mac (`Logs/Editor.log`, chercher `error CS`), corriger.
+2. Jouer (testeur-qa) : les 9 points de `specs/coups-0.10.md` § 9, puis le Marais de bout en bout (Maëlle → Oriane → 3 balises → chapelle → Sonneur → puits → Avaleuse → Orso), avec une sauvegarde de la 0.9 où « Le Cerf blanc » est déjà rendue.
+3. Équilibrer : `Feel.cs`, les `combo` des classes et les monstres du Marais dans `Database.cs`.
+
+## Restait à faire pour valider la 0.9
 1. Compiler sur le Mac (`Logs/Editor.log`, chercher `error CS`), corriger, puis jouer (testeur-qa) : une sauvegarde de la 0.8 en Partie 1, un tour de Lisière complet (butin, élites, relèvement), coffre, tri, vente des communs, quitter et revenir (sauvegarde automatique), copie de secours (abîmer la clé principale à la main).
 2. Équilibrer les chiffres du butin après ce premier tour (game-designer) : `Assets/Scripts/Loot.cs`.
 3. Commander les images et les sons qui manquent (chiffrage d'abord) : coffre, pierre tombale, 5 objets ; `portail`, `butin_rare`, `or`, `relever`.
@@ -158,8 +197,7 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 
 ## Plus tard
 - Suite de la refonte hack'n'slash : combos, annonces pour tous les monstres, rôles variés, meutes mixtes et chefs de meute (combat-designer).
-- Marais des Lanternes, Crypte du Guetteur (3 étages), boss final, prologue.
-- Animations d'attaque.
+- Crypte du Guetteur (3 étages), boss final, prologue.
 - Emblèmes d'éveil, fusion à la forge, portails entre zones.
 - Version iPhone native.
 

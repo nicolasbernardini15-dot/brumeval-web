@@ -52,6 +52,9 @@ namespace Brumeval
         public List<string> stashIds = new List<string>();          // coffre de l'auberge
         public List<int> stashCounts = new List<int>();
         public string mapId = "";                                   // carte où la partie a été sauvegardée
+        // Ajouté avec le Marais (absent avant : aucun drapeau) : balises allumées, coffres ouverts, pages lues,
+        // cartes déjà visitées, répliques déjà dites.
+        public List<string> flags = new List<string>();
     }
 
     /// Réglages du joueur, enregistrés à part de la sauvegarde (ils survivent à une nouvelle partie).
@@ -117,6 +120,10 @@ namespace Brumeval
         public readonly Dictionary<string, int> qState = new Dictionary<string, int>();   // 0 = non prise, 1 = en cours, 2 = terminée
         public readonly Dictionary<string, int> qProg = new Dictionary<string, int>();
         public readonly HashSet<string> bosses = new HashSet<string>();
+        // Marais : drapeaux de la partie (balises allumées, coffres ouverts, cartes visitées…) et objets à toucher
+        // de la carte en cours.
+        public readonly HashSet<string> flags = new HashSet<string>();
+        public readonly List<Prop> props = new List<Prop>();
         readonly Dictionary<string, int> talkIdx = new Dictionary<string, int>();
         // Bêta 0.9 : coffre de l'auberge (commun à tout le groupe), butin posé sur la carte en cours, coffre de la carte.
         public readonly Dictionary<string, int> stash = new Dictionary<string, int>();
@@ -161,7 +168,8 @@ namespace Brumeval
 
         Camera cam;
         Transform vignette;
-        AudioSource musicCur, musicOld, sfx;
+        AudioSource musicCur, musicOld, sfx, ambience;
+        string curAmbience = "";
         float musicCurK, musicOldK;         // avancement des fondus (0 à 1)
         string curMusic;
         bool wiping, snapCam, inInn;
@@ -299,6 +307,11 @@ namespace Brumeval
             musicCur.volume = musicOld.volume = 0f;
             sfx = gameObject.AddComponent<AudioSource>();
             sfx.playOnAwake = false;
+            // Boucle d'ambiance de la zone (grenouilles du marais, gouttes de la crypte), sous la musique.
+            ambience = gameObject.AddComponent<AudioSource>();
+            ambience.playOnAwake = false;
+            ambience.loop = true;
+            ambience.volume = 0f;
             for (int i = 0; i < combatSrc.Length; i++)
             {
                 combatSrc[i] = gameObject.AddComponent<AudioSource>();
@@ -367,6 +380,7 @@ namespace Brumeval
             qState.Clear();
             qProg.Clear();
             bosses.Clear();
+            flags.Clear();
             talkIdx.Clear();
             playTime = 0f;
             kills = 0;
@@ -453,7 +467,7 @@ namespace Brumeval
             bool wasModal = modal;
             hud.Tick();
             FadeMusic();
-            if (!started) { PlayMusic("titre"); return; }
+            if (!started) { PlayMusic("titre"); SetAmbience(""); return; }
 
             // Le temps de jeu ne compte pas les longues pauses (onglet en arrière-plan).
             playTime += Mathf.Min(Time.unscaledDeltaTime, 0.25f);
@@ -532,10 +546,12 @@ namespace Brumeval
             {
                 case Hud.ActTalk: TryTalk(); break;
                 case Hud.ActChest: hud.OpenStash(); break;
+                case Hud.ActProp: UseProp(PropTarget()); break;
                 case Hud.ActRevive: break;          // rien à faire : il suffit de rester à côté
                 default:
                     if (TalkTarget() != null) TryTalk();
                     else if (ChestNear()) hud.OpenStash();
+                    else UseProp(PropTarget());
                     break;
             }
         }
@@ -549,6 +565,198 @@ namespace Brumeval
         }
 
         public bool ChestNear() { return ChestDistance() <= Database.ChestRange; }
+
+        // ------------------------------------------------------------------ conditions, objets à toucher (Marais)
+
+        /// Condition écrite dans les données : « quest:id » (quête rendue), « boss:id » (boss vaincu), « item:id »
+        /// (objet dans le sac), « flag:id » ou « id » seul (drapeau levé). Vide : toujours vraie.
+        public bool Cond(string c)
+        {
+            if (string.IsNullOrEmpty(c)) return true;
+            if (c.StartsWith("quest:")) return St(c.Substring(6)) == 2;
+            if (c.StartsWith("boss:")) return bosses.Contains(c.Substring(5));
+            if (c.StartsWith("item:")) return Count(c.Substring(5)) > 0;
+            if (c.StartsWith("flag:")) return flags.Contains(c.Substring(5));
+            return flags.Contains(c);
+        }
+
+        /// Objet à toucher à portée du héros contrôlé (le plus proche), ou null.
+        public Prop PropTarget()
+        {
+            var L = Leader;
+            if (L == null || L.dead) return null;
+            Prop best = null;
+            float bd = TalkRange;
+            for (int i = 0; i < props.Count; i++)
+            {
+                var p = props[i];
+                if (p == null || !p.shown) continue;
+                float d = (p.Pos - L.Pos).magnitude;
+                if (d <= bd) { bd = d; best = p; }
+            }
+            return best;
+        }
+
+        /// Vrai si une balise (ou un feu de veille) allumée se trouve à moins de « dist » cases de « at » : les
+        /// monstres ne reviennent pas à côté d'elle.
+        public bool BeaconNear(Vector2 at, float dist)
+        {
+            for (int i = 0; i < props.Count; i++)
+            {
+                var p = props[i];
+                if (p == null || !p.lit || p.def.kind > Database.PropFire) continue;
+                if ((p.Pos - at).sqrMagnitude <= dist * dist) return true;
+            }
+            return false;
+        }
+
+        /// Le héros touche un objet de la carte : il rallume la balise, ouvre le coffre, lit la page.
+        public void UseProp(Prop p)
+        {
+            if (p == null || !p.shown) return;
+            var d = p.def;
+            switch (d.kind)
+            {
+                case Database.PropBeacon:
+                case Database.PropFire:
+                    if (!p.lit)
+                    {
+                        if (d.need.Length > 0 && Count(d.need) <= 0) { hud.Toast(d.needMsg); return; }
+                        p.SetLit(true);
+                        p.used = true;
+                        flags.Add(d.flag);
+                        Sfx(d.sfx, "quete");
+                        Fx.Ring(p.Pos, 3f, new Color(1f, 0.8f, 0.4f, 0.6f), 0.7f);
+                        HealParty(d.heal);
+                        if (d.quest.Length > 0) QuestEvent(d.quest);
+                        if (d.kind == Database.PropBeacon) BeaconLit();
+                        else hud.ToastGold("Feu de veille allumé : le groupe est soigné. En cas de défaite, vous reviendrez ici.", 4f);
+                        Save();
+                    }
+                    else if (!p.used && !inCombat)
+                    {
+                        // Lieu sûr : la flamme soigne le groupe une fois par visite, hors combat.
+                        p.used = true;
+                        HealParty(d.heal);
+                        hud.Toast("Vous soufflez près de la flamme.");
+                    }
+                    else hud.Toast(inCombat ? "Pas en plein combat." : "La flamme brûle doucement.");
+                    break;
+                case Database.PropChest:
+                    if (p.lit) { hud.Toast("Le coffre est vide."); return; }
+                    p.SetLit(true);
+                    flags.Add(d.flag);
+                    Sfx(d.sfx, "ui");
+                    string got = "";
+                    var it = Database.Item(d.item);
+                    if (it != null) { GiveItem(it.id, Mathf.Max(1, d.count)); got = it.name + (d.count > 1 ? " x" + d.count : ""); }
+                    var it2 = Database.Item(d.item2);
+                    if (it2 != null) { GiveItem(it2.id, Mathf.Max(1, d.count2)); got += (got.Length > 0 ? ", " : "") + it2.name + (d.count2 > 1 ? " x" + d.count2 : ""); }
+                    if (d.gold > 0)
+                    {
+                        gold += d.gold;
+                        got += (got.Length > 0 ? ", " : "") + d.gold + " or";
+                        Fx.Coins(p.Pos, 8);
+                    }
+                    Fx.Ring(p.Pos, 1.4f, new Color(1f, 0.85f, 0.4f, 0.6f), 0.5f);
+                    hud.ToastGold(d.name + " : " + got, 4f);
+                    Save();
+                    break;
+                default:
+                    // Page, gravure : on la lit ; la première fois, on emporte l'objet qui va avec.
+                    if (!flags.Contains(d.flag))
+                    {
+                        flags.Add(d.flag);
+                        p.SetLit(true);
+                        var page = Database.Item(d.item);
+                        if (page != null)
+                        {
+                            GiveItem(page.id, Mathf.Max(1, d.count));
+                            hud.Toast("Reçu : " + page.name);
+                        }
+                    }
+                    if (d.lines != null && d.lines.Length > 0) hud.Say(d.name, d.lines, null);
+                    break;
+            }
+        }
+
+        /// Une balise vient d'être rallumée. La troisième rallume toutes les lanternes du marais, lève la brume
+        /// de la porte de la chapelle (voir ExitGate)… et fait sonner une cloche qui n'existe plus.
+        void BeaconLit()
+        {
+            int n = 0;
+            for (int i = 0; i < props.Count; i++)
+                if (props[i] != null && props[i].def.kind == Database.PropBeacon && props[i].lit) n++;
+            if (n < Database.BeaconsNeeded || flags.Contains(Database.FlagBeacons))
+            {
+                hud.Toast("Balise rallumée : " + n + "/" + Database.BeaconsNeeded + ". Le groupe est soigné.");
+                return;
+            }
+            flags.Add(Database.FlagBeacons);
+            for (int i = 0; i < props.Count; i++)
+                if (props[i] != null && props[i].lit) Fx.Ring(props[i].Pos, 5f, new Color(1f, 0.85f, 0.45f, 0.5f), 1.2f);
+            Shake(0.1f);
+            hud.ToastGold("Toutes les lanternes du marais se rallument… et une cloche sonne, dans un clocher vide.", 5f);
+        }
+
+        /// Rend au groupe « ratio » de ses PV et de ses PM (balise, feu de veille).
+        void HealParty(float ratio)
+        {
+            if (ratio <= 0f) return;
+            for (int i = 0; i < party.Count; i++)
+            {
+                var h = party[i];
+                if (h.dead) continue;
+                h.Heal(h.maxHp * ratio);
+                h.mp = Mathf.Min(h.maxMp, h.mp + h.maxMp * ratio);
+            }
+            Sfx("soin");
+        }
+
+        /// Avance les quêtes « à faire » (QuestType.Do) qui attendent l'événement « what » (« balise »).
+        public void QuestEvent(string what)
+        {
+            foreach (var q in Database.Quests)
+            {
+                if (St(q.id) != 1 || q.type != QuestType.Do || q.target != what) continue;
+                int v = Mathf.Min(q.count, Prog(q.id) + 1);
+                qProg[q.id] = v;
+                hud.Toast(q.title + " : " + v + "/" + q.count);
+            }
+            RefreshMarkers();
+            UpdateObjective();
+        }
+
+        /// Fait apparaître un monstre invoqué par « caller » (follets du Lanternier, noyés du Sonneur). On réutilise
+        /// un invoqué mort de la même espèce quand il y en a un : un long combat n'entasse pas les objets.
+        public Actor SpawnMinion(MonsterDef md, Vector2 pos, Actor caller)
+        {
+            Actor m = null;
+            for (int i = 0; i < mobs.Count; i++)
+            {
+                var o = mobs[i];
+                if (o != null && o.summoned && o.Gone && o.mob == md) { m = o; break; }
+            }
+            if (m == null)
+            {
+                m = Actor.CreateMob(md, pos);
+                if (World.Root != null) m.transform.SetParent(World.Root, true);
+                mobs.Add(m);
+            }
+            m.BeSummoned(pos, caller);
+            return m;
+        }
+
+        /// Texte du suivi d'une quête : son étape en cours si elle en a (la première dont la condition n'est pas
+        /// encore remplie), sinon son résumé.
+        public string Summary(QuestDef q)
+        {
+            if (q.stepTexts == null || q.stepTexts.Length == 0) return q.summary;
+            int n = q.stepConds != null ? q.stepConds.Length : 0;
+            for (int i = 0; i < n && i < q.stepTexts.Length; i++)
+                if (!Cond(q.stepConds[i])) return q.stepTexts[i];
+            return q.stepTexts[q.stepTexts.Length - 1];
+        }
 
         // ------------------------------------------------------------------ relever un héros K.O.
 
@@ -809,6 +1017,7 @@ namespace Brumeval
             portal = null;                  // l'ancien a disparu avec la carte précédente
             portalCasting = false;
             inCombat = false;
+            flags.Add("vu_" + mapId);       // carte visitée (étapes de quête : « Entrer dans la chapelle »)
             PurgeLoot();                    // le butin resté au sol sur la carte précédente est oublié
             if (mapId == Database.TownMap)
             {
@@ -1199,6 +1408,12 @@ namespace Brumeval
         public void OnKill(Actor m)
         {
             var md = m.mob;
+            if (m.summoned || m.noReward)
+            {
+                // Invoqué, ou follet qui a explosé : il s'éteint, sans XP, ni butin, ni compte de quête.
+                CombatSfx(md.sfxDeath, Database.SfxKill, null);
+                return;
+            }
             kills++;
             // Chaque monstre a sa mort et son bruit (repli : le son de mort générique).
             CombatSfx(m.burst ? Feel.SfxBurst : md.sfxDeath, Database.SfxKill, null);
@@ -1216,11 +1431,21 @@ namespace Brumeval
                 hud.Toast(q.title + " : " + v + "/" + q.count);
             }
 
-            // Objet de quête : il va tout droit dans le sac (il ne doit pas pouvoir être oublié au sol).
-            if (md.id == "champignon" && St("q_remedes") == 1 && Count("chapeau") < 4 && Random.value < 0.65f)
+            // Objets de quête (chapeaux de champignon, leurres de falot) : ils vont tout droit dans le sac, pour ne
+            // pas pouvoir être oubliés au sol.
+            foreach (var q in Database.Quests)
             {
-                AddItem("chapeau", 1);
-                hud.Toast("Chapeau de champignon : " + Count("chapeau") + "/4");
+                if (q.type != QuestType.Collect || q.dropMob != md.id || St(q.id) != 1) continue;
+                if (Count(q.target) >= q.count || Random.value >= q.dropChance) continue;
+                AddItem(q.target, 1);
+                var drop = Database.Item(q.target);
+                hud.Toast((drop != null ? drop.name : q.target) + " : " + Count(q.target) + "/" + q.count);
+            }
+            // Objet clé d'un boss (la Flamme mère) : droit dans le sac, lui aussi.
+            if (md.keyItem.Length > 0 && Count(md.keyItem) <= 0)
+            {
+                AddItem(md.keyItem, 1);
+                if (md.keyMsg.Length > 0) hud.ToastGold(md.keyMsg, 4.5f);
             }
             StartCoroutine(DropLootLater(m));       // le butin jaillit un instant après le début de la mort
             if (m.elite) hud.Toast(m.displayName + " est vaincu : regarde ce qu'il a laissé");
@@ -1389,10 +1614,15 @@ namespace Brumeval
             yield return hud.Fade(1f);
             gold = gold * 9 / 10;
             foreach (var p in party) p.Revive(0.5f);
-            World.Load("brumeval", '@');
+            // Dans le donjon, si le feu de veille est allumé, le groupe se réveille près de lui ; sinon à l'auberge.
+            MapDef here;
+            bool atFire = Database.Maps.TryGetValue(mapId, out here) && here.restFlag.Length > 0 && flags.Contains(here.restFlag) && Database.Maps.ContainsKey(here.restMap);
+            if (atFire) World.Load(here.restMap, '<');
+            else World.Load(Database.TownMap, '@');
             UpdateObjective();
             hud.EnterPlay();
-            hud.Say("Corentin, aubergiste", new[] { "On vous a ramenés de la lisière, à moitié gelés. La brume vous a pris un peu d'or au passage." }, null);
+            if (atFire) hud.Say("Feu de veille", new[] { "Vous rouvrez les yeux près des braises. La brume a pris un peu d'or au passage." }, null);
+            else hud.Say("Corentin, aubergiste", new[] { "On vous a ramenés à moitié gelés. La brume s'est servie dans votre bourse, au passage." }, null);
             busy = false;
             wiping = false;
             yield return hud.Fade(0f);
@@ -1639,6 +1869,7 @@ namespace Brumeval
                 case QuestType.Talk: return true;
                 // Un boss déjà vaincu avant de prendre la quête compte quand même (il ne réapparaît pas).
                 case QuestType.Kill: return Prog(q.id) >= q.count || (q.count == 1 && bosses.Contains(q.target));
+                case QuestType.Do: return Prog(q.id) >= q.count;
                 default: return Count(q.target) >= q.count;
             }
         }
@@ -1649,6 +1880,7 @@ namespace Brumeval
             {
                 case QuestType.Talk: return "";
                 case QuestType.Kill: return " (" + Mathf.Min(q.count, Complete(q) ? q.count : Prog(q.id)) + "/" + q.count + ")";
+                case QuestType.Do: return " (" + Mathf.Min(q.count, Prog(q.id)) + "/" + q.count + ")";
                 default: return " (" + Mathf.Min(Count(q.target), q.count) + "/" + q.count + ")";
             }
         }
@@ -1719,11 +1951,30 @@ namespace Brumeval
                     qProg[qq.id] = 0;
                     lastQuestId = qq.id;
                     hud.Toast("Nouvelle quête : " + qq.title);
+                    var given = Database.Item(qq.giveItem);
+                    if (given != null && Count(given.id) <= 0)
+                    {
+                        AddItem(given.id, 1);
+                        hud.Toast("Reçu : " + given.name);
+                    }
                     Sfx("quete");
                     RefreshMarkers();
                     UpdateObjective();
                 }));
                 return;
+            }
+
+            // Réplique dite une seule fois, quand sa condition est remplie (Bram devant la page d'Ancel…).
+            var extras = n.def.extras;
+            if (extras != null)
+            {
+                for (int k = 0; k < extras.Length; k++)
+                {
+                    if (flags.Contains(extras[k].flag) || !Cond(extras[k].cond)) continue;
+                    flags.Add(extras[k].flag);
+                    hud.Say(who, extras[k].lines, null);
+                    return;
+                }
             }
 
             int i;
@@ -1736,6 +1987,7 @@ namespace Brumeval
         void FinishQuest(QuestDef q)
         {
             if (q.type == QuestType.Collect) RemoveItem(q.target, q.count);
+            if (q.takeItem.Length > 0) RemoveItem(q.takeItem, 1);
             qState[q.id] = 2;
             gold += q.gold;
             foreach (var p in party) GainXp(p, q.xp);
@@ -1749,8 +2001,20 @@ namespace Brumeval
             Sfx("quete");
             RefreshMarkers();
             UpdateObjective();
-            // Fin du chapitre : on sauvegarde d'abord, puis l'écran de fin.
-            if (q.id == Database.ChapterEndQuest) { Save(); hud.ShowChapterEnd(); }
+            // Fin de la démo : le phare se rallume, en bleu. On sauvegarde d'abord, puis l'écran de fin.
+            if (q.id == Database.ChapterEndQuest)
+            {
+                for (int i = 0; i < npcs.Count; i++)
+                {
+                    if (npcs[i].def.id != Database.LighthouseNpc) continue;
+                    World.BlueLight(npcs[i].Pos);
+                    Fx.Ring(npcs[i].Pos + Vector2.up * 2.1f, 6f, new Color(0.4f, 0.65f, 1f, 0.6f), 1.5f);
+                }
+                Sfx(Database.SfxBeacon, "quete");
+                hud.ToastGold("Le phare se rallume. Sa flamme est bleue.", 4f);
+                Save();
+                hud.ShowChapterEnd();
+            }
         }
 
         void RoleAction(Npc n)
@@ -1771,7 +2035,7 @@ namespace Brumeval
                     });
                     break;
                 case "shop":
-                    hud.OpenShop();
+                    hud.OpenShop(n.def);
                     break;
             }
         }
@@ -1860,6 +2124,33 @@ namespace Brumeval
             }
             if (q.type == QuestType.Talk || Complete(q)) PointNpc(q.turnIn);
             else if (q.type == QuestType.Kill) PointMob(q.target);
+            else if (q.type == QuestType.Do) PointUnlit();
+        }
+
+        /// Objectif d'une quête « à faire » : la balise éteinte la plus proche ; sur une autre carte, la sortie
+        /// qui mène vers celle où il y en a.
+        void PointUnlit()
+        {
+            Vector2 from = Leader.Pos;
+            float bd = float.MaxValue;
+            for (int i = 0; i < props.Count; i++)
+            {
+                var p = props[i];
+                if (p == null || p.lit || p.def.kind != Database.PropBeacon) continue;
+                float d = (p.Pos - from).sqrMagnitude;
+                if (d < bd) { bd = d; objPos = p.Pos; objValid = true; }
+            }
+            if (objValid) return;
+            foreach (var kv in Database.Maps)
+            {
+                bool has = false;
+                foreach (var pr in kv.Value.props)
+                {
+                    PropDef pd;
+                    if (Database.Props.TryGetValue(pr.Value, out pd) && pd.kind == Database.PropBeacon) has = true;
+                }
+                if (has) { PointExit(kv.Key); return; }
+            }
         }
 
         void PointNpc(string id)
@@ -1891,7 +2182,40 @@ namespace Brumeval
         void PointExit(string toMap)
         {
             Vector2 p;
-            if (toMap != mapId && World.ExitTo(toMap, out p)) { objPos = p; objValid = true; }
+            if (toMap == mapId) return;
+            // La carte visée n'est pas toujours voisine (le village vu du Puits) : on montre la première sortie du chemin.
+            string hop = NextHop(mapId, toMap);
+            if (hop.Length > 0 && World.ExitTo(hop, out p)) { objPos = p; objValid = true; }
+        }
+
+        readonly List<string> hopQueue = new List<string>();
+        readonly Dictionary<string, string> hopFirst = new Dictionary<string, string>();
+
+        /// Carte voisine de « from » par laquelle passe le plus court chemin vers « to » ("" s'il n'y en a pas).
+        string NextHop(string from, string to)
+        {
+            MapDef start;
+            if (!Database.Maps.TryGetValue(from, out start)) return "";
+            hopQueue.Clear();
+            hopFirst.Clear();
+            hopFirst[from] = "";
+            hopQueue.Add(from);
+            for (int head = 0; head < hopQueue.Count; head++)
+            {
+                string cur = hopQueue[head];
+                MapDef md;
+                if (!Database.Maps.TryGetValue(cur, out md)) continue;
+                foreach (var kv in md.exits)
+                {
+                    string next = kv.Value.map;
+                    if (hopFirst.ContainsKey(next)) continue;
+                    // Première carte du chemin : la voisine de départ par laquelle on est passé.
+                    hopFirst[next] = cur == from ? next : hopFirst[cur];
+                    if (next == to) return hopFirst[next];
+                    hopQueue.Add(next);
+                }
+            }
+            return "";
         }
 
         void CheckTips()
@@ -1965,6 +2289,7 @@ namespace Brumeval
             foreach (var kv in stash) { s.stashIds.Add(kv.Key); s.stashCounts.Add(kv.Value); }
             foreach (var kv in qState) { s.qIds.Add(kv.Key); s.qStates.Add(kv.Value); s.qProg.Add(Prog(kv.Key)); }
             s.bosses.AddRange(bosses);
+            s.flags.AddRange(flags);
             // Objets générés : on écrit ceux du sac, du coffre et de l'équipement (le butin au sol n'est pas gardé).
             foreach (var kv in inv) SaveGenerated(s, kv.Key);
             foreach (var kv in stash) SaveGenerated(s, kv.Key);
@@ -2084,6 +2409,8 @@ namespace Brumeval
             }
             bosses.Clear();
             if (s.bosses != null) foreach (var b in s.bosses) bosses.Add(b);
+            flags.Clear();
+            if (s.flags != null) foreach (var f in s.flags) flags.Add(f);
             talkIdx.Clear();
             playTime = Mathf.Max(0f, s.playTime);
             kills = Mathf.Max(0, s.kills);
@@ -2221,11 +2548,16 @@ namespace Brumeval
 
         /// Les musiques se rangent dans Assets/Resources/Music/ (titre, village, auberge, lisiere, boss, mystere, victoire...).
         /// Le nouveau morceau monte pendant que l'ancien s'éteint (fondu enchaîné, voir FadeMusic).
-        public void PlayMusic(string id)
+        public void PlayMusic(string id) { PlayMusic(id, ""); }
+
+        /// « alt » : morceau de repli si « id » n'existe pas encore dans le projet (le Marais joue « mystere »
+        /// tant que sa musique n'est pas livrée).
+        public void PlayMusic(string id, string alt)
         {
             if (id == curMusic) return;
             curMusic = id;
             var clip = Resources.Load<AudioClip>("Music/" + id);
+            if (clip == null && !string.IsNullOrEmpty(alt)) clip = Resources.Load<AudioClip>("Music/" + alt);
 
             // La piste en cours devient celle qui s'éteint ; l'autre repart de zéro avec le nouveau morceau.
             var t = musicOld;
@@ -2346,10 +2678,30 @@ namespace Brumeval
             }
             if (inInn && !hud.InDialogue) inInn = false;      // le choix de l'auberge est refermé
 
+            // Chaque zone a son morceau (MapDef.music, par défaut l'id de la carte) et parfois une boucle d'ambiance.
+            MapDef zone;
+            Database.Maps.TryGetValue(mapId, out zone);
             if (bossActive != null) PlayMusic("boss");
             else if (hud.IntroPlaying || hud.CardShowing) PlayMusic("mystere");
             else if (inInn) PlayMusic("auberge");
-            else PlayMusic(mapId == "brumeval" ? "village" : mapId);
+            else if (zone != null) PlayMusic(zone.music.Length > 0 ? zone.music : mapId, zone.musicAlt);
+            else PlayMusic(mapId);
+            SetAmbience(zone != null ? zone.ambience : "");
+        }
+
+        /// Boucle d'ambiance de la zone (Assets/Resources/Sfx/<id>), jouée bas sous la musique. "" : silence.
+        void SetAmbience(string id)
+        {
+            if (id == null) id = "";
+            if (id != curAmbience)
+            {
+                curAmbience = id;
+                var clip = id.Length > 0 ? Resources.Load<AudioClip>("Sfx/" + id) : null;
+                ambience.Stop();
+                ambience.clip = clip;
+                if (clip != null) ambience.Play();
+            }
+            ambience.volume = Settings.sfx * Database.AmbienceVolume;
         }
     }
 }

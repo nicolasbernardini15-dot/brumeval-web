@@ -171,6 +171,72 @@ namespace Brumeval
             return q;
         }
 
+        /// Secteur de disque blanc (annonce d'une attaque en cône), ouvert de « angleDeg » degrés autour de la
+        /// droite de l'image. 1 unité de côté, pivot au centre (la pointe du cône) : on le tourne et on l'étire
+        /// (rayon x 2) au moment de l'utiliser. Fabriqué une fois par angle.
+        public static Sprite Sector(int angleDeg)
+        {
+            string key = "fx_secteur_" + angleDeg;
+            Sprite sp;
+            if (cache.TryGetValue(key, out sp) && sp != null) return sp;
+            const int n = 128;
+            float c = (n - 1) * 0.5f, half = angleDeg * 0.5f;
+            var px = new Color32[n * n];
+            for (int y = 0; y < n; y++)
+            {
+                for (int x = 0; x < n; x++)
+                {
+                    float dx = (x - c) / c, dy = (y - c) / c;
+                    float d = Mathf.Sqrt(dx * dx + dy * dy);
+                    float off = Mathf.Abs(Mathf.Atan2(dy, dx) * Mathf.Rad2Deg);
+                    // Bord adouci sur le rayon et sur les deux côtés du cône.
+                    float a = Mathf.Clamp01((1f - d) * 24f) * Mathf.Clamp01((half - off) * 0.5f);
+                    px[y * n + x] = new Color(1f, 1f, 1f, a);
+                }
+            }
+            sp = MakeSprite(key, px, n);
+            cache[key] = sp;
+            return sp;
+        }
+
+        /// Anneau plein blanc (annonce d'une attaque en anneau) : plein entre « inner01 » x le rayon et le bord,
+        /// vide au centre (la zone sûre). 1 unité de côté, pivot au centre.
+        public static Sprite Annulus(float inner01)
+        {
+            int step = Mathf.Clamp(Mathf.RoundToInt(inner01 * 20f), 0, 19);     // un anneau par vingtième : peu d'images
+            string key = "fx_couronne_" + step;
+            Sprite sp;
+            if (cache.TryGetValue(key, out sp) && sp != null) return sp;
+            const int n = 128;
+            float c = (n - 1) * 0.5f, inner = step / 20f;
+            var px = new Color32[n * n];
+            for (int y = 0; y < n; y++)
+            {
+                for (int x = 0; x < n; x++)
+                {
+                    float dx = (x - c) / c, dy = (y - c) / c;
+                    float d = Mathf.Sqrt(dx * dx + dy * dy);
+                    float a = Mathf.Clamp01((1f - d) * 24f) * Mathf.Clamp01((d - inner) * 24f);
+                    px[y * n + x] = new Color(1f, 1f, 1f, a);
+                }
+            }
+            sp = MakeSprite(key, px, n);
+            cache[key] = sp;
+            return sp;
+        }
+
+        static Sprite MakeSprite(string name, Color32[] px, int n)
+        {
+            var tex = new Texture2D(n, n, TextureFormat.RGBA32, false);
+            tex.filterMode = FilterMode.Bilinear;
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.SetPixels32(px);
+            tex.Apply();
+            var made = Sprite.Create(tex, new Rect(0, 0, n, n), new Vector2(0.5f, 0.5f), n);
+            made.name = name;
+            return made;
+        }
+
         /// Image unique (PNJ, monstre) ramenée à « units » unités de haut. Null si absente.
         public static Sprite Single(string id, float units)
         {

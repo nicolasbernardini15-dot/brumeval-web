@@ -17,7 +17,8 @@ namespace Brumeval
     // Bêta 0.8 : équipement à 6 emplacements. Arme = ancien « Weapon », Torse = ancien « Armor ». Les sauvegardes
     // retiennent l'id des objets, jamais ce type : la liste peut changer sans rien casser.
     public enum ItemKind { Potion, Arme, Torse, Quest, Key, Tete, Mains, Pieds, Bijou, Parchemin }
-    public enum QuestType { Talk, Kill, Collect }
+    // « Do » : une action à répéter (rallumer 3 balises), comptée par Game.QuestEvent.
+    public enum QuestType { Talk, Kill, Collect, Do }
     /// Façon de mourir d'un monstre (bêta 0.10) : fondu simple, projeté sur le flanc, aplati, éclaboussure,
     /// dissolution (boss), éclatement (coup énorme, élites).
     public enum DeathStyle { Fondu, Projete, Pouf, Eclabousse, Dissolution, Eclatement }
@@ -137,6 +138,33 @@ namespace Brumeval
         public DeathStyle death = DeathStyle.Fondu;
         public string sfxDeath, sfxAnnounce;    // « mort_<id> », « annonce_<id> » (préparés dans BuildMonsters)
 
+        // --- Marais (specs/marais.md § 9) : façon de se battre et attaques annoncées
+        public int ai;                          // Database.AiMelee (défaut), AiRanged (tire de loin), AiKamikaze (fonce et explose)
+        public int basic;                       // forme du coup de base : Database.Basic… (bond, ligne, tir lobé, projectile lent, cône)
+        public float keep;                      // tireur : distance à laquelle il se tient de sa cible (0 = il ne recule pas)
+        public float shotLen = 2f;              // coup en ligne : longueur de la ligne
+        public float shotDelay = 0.8f, shotRadius = 1.1f;      // tir lobé : temps de vol, rayon du cercle
+        public float shotSpeed = 6f;            // projectile lent : cases par seconde
+        public float slowTime, slowK = 0.7f, puddleTime;        // ralentissement à l'impact, flaque qui reste et ralentit
+        public float hopAt, hopDist = 2f, hopEvery = 5f;        // saut en arrière quand un héros approche
+        public float fuseTime = 1f, fuseRadius = 1.8f, fuseAllies = 0.5f;   // kamikaze : mèche, rayon, part des dégâts sur les autres monstres
+        public float fuseStun;                  // durée de l'étourdissement de CE monstre quand un follet explose contre lui
+        public int eliteShots = 1;              // nombre de lignes ou de projectiles quand le monstre est une élite
+        public float eliteSpread = 20f;         // écart entre eux, en degrés
+        public MobSkill basicSkill;             // coup de base en cône (Sonneur)
+        public MobSkill[] skills;               // attaques spéciales, de la plus prioritaire à la moins prioritaire
+        public int wakeX;                       // boss : il ne s'éveille que quand un héros passe cette colonne (0 = repérage normal)
+        public float[] addsAt;                  // renforts : parts de PV sous lesquelles ils arrivent
+        public string addsMob = "";
+        public int addsCount = 2;
+        public int[] addsCells;                 // cases d'arrivée (colonne, ligne)
+        public string addsMsg = "";
+        public float enrageAt, enrageSpeed = 1.2f;              // boss : enragé sous cette part de PV
+        public string enrageMsg = "";
+        public string sfxBasic = "", sfxImpact = "", sfxPhase2 = "", sfxWake = "";
+        public string keyItem = "";             // objet clé donné à sa mort
+        public string keyMsg = "";
+
         // --- Réglages des boss (ignorés pour les monstres ordinaires)
         public float slamRadius = 2.4f, slamDelay = 0.9f, slamMult = 1.7f;                              // piétinement
         public float ring2Radius = 3.6f, ring2Delay = 0.6f, ring2Mult = 1.2f;                           // 2e anneau (phase 2)
@@ -144,6 +172,30 @@ namespace Brumeval
         public float specialEvery = 6f, specialEveryP2 = 3.8f;                                          // rythme des attaques spéciales
         public float phase2At = 0.5f, phase2Speed = 1.2f;                                               // phase 2 sous ce ratio de PV
         public string phase2Msg = "";
+    }
+
+    /// Attaque spéciale annoncée d'un monstre du Marais : une zone rouge se remplit au sol pendant « delay »
+    /// secondes, puis le coup tombe. Les formes : cône, anneau (avec un disque sûr au centre), invocation,
+    /// ruée en ligne, plongée (un cercle suit le héros puis se fige), pluie de petits cercles.
+    public class MobSkill
+    {
+        public int kind;                        // Database.Sk…
+        public float every = 8f, everyP2;       // rythme (et rythme en phase 2, 0 = le même)
+        public float first = 3f;                // délai avant la première fois, à partir de l'engagement
+        public float delay = 1f;                // durée de l'annonce
+        public float mult = 1f;                 // dégâts, en x l'attaque du monstre
+        public float radius = 2f, inner;        // rayon (extérieur) ; rayon intérieur d'un anneau
+        public float radius2, inner2, gap;      // second anneau, « gap » secondes après le premier (0 = pas de second)
+        public float angle = 120f;              // ouverture d'un cône, en degrés
+        public float length = 6f, width = 1.2f; // ruée en ligne
+        public float reach, minReach;           // lancée seulement si la cible est entre ces distances (0 = toujours)
+        public float stun, slow, slowK = 0.6f, knock;           // suites du coup sur un héros touché
+        public int phase;                       // 0 = toujours, 1 = phase 1 seulement, 2 = phase 2 seulement
+        public bool background;                 // se fait sans interrompre le monstre (lueurs relâchées par les bassins)
+        public string summon = "";              // invocation : monstre appelé
+        public int count = 2, max = 3;          // nombre par appel, nombre vivant au plus
+        public int[] cells;                     // cases d'apparition (sinon : autour du monstre)
+        public string sfx = "";
     }
 
     public class ItemDef
@@ -160,6 +212,7 @@ namespace Brumeval
         public float aspd, lifeHit, manaHit, skillDmg, cdr;
         public string skillId = "";
         public int rarity;                      // 0 commun, 1 magique, 2 rare, 3 unique : couleur du nom
+        public bool fixedDrop;                  // butin d'un seul endroit (coffre, boss) : jamais tiré au hasard
         // --- Objets générés (bêta 0.9)
         public int baseLv;                      // > 0 : cet objet sert de base aux objets générés, à partir de ce niveau d'objet
         public string noun = "";                // nom court de la base pour les noms générés (« Capuche », « Gants »)
@@ -195,6 +248,20 @@ namespace Brumeval
         public QuestType type;
         public int count, xp, gold, rewardCount;
         public string[] offer, progress, done;
+        // Marais : objet clé donné en acceptant, objet repris en rendant la quête.
+        public string giveItem = "", takeItem = "";
+        // Collecte : l'objet « target » tombe du monstre « dropMob » avec cette chance, droit dans le sac.
+        public string dropMob = "";
+        public float dropChance;
+        // Étapes affichées dans le suivi : le texte de la première condition pas encore remplie (voir Game.Cond).
+        public string[] stepConds, stepTexts;
+    }
+
+    /// Réplique d'un PNJ dite une seule fois, quand une condition est remplie (« item:page_ancel »…).
+    public class NpcTalk
+    {
+        public string cond = "", flag = "";
+        public string[] lines;
     }
 
     public class NpcDef
@@ -202,12 +269,38 @@ namespace Brumeval
         public string id, name, role = "";
         public Color color;
         public string[] lines;
+        public string[] shop;                   // rôle « shop » : ce qu'il vend (ids d'objets)
+        public string shopTitle = "";
+        public NpcTalk[] extras;                // répliques dites une fois, sous condition
     }
 
     public class ExitDef
     {
         public string map;
         public char spawn;
+        // Sortie fermée tant que « cond » n'est pas remplie (voir Game.Cond) : ses cases et les cases « gate »
+        // (colonne, ligne, par paires) se comportent comme un mur, couvert de brume. « lockMsg » s'affiche quand
+        // le héros bute dessus, « openMsg » quand elle s'ouvre.
+        public string cond = "", lockMsg = "", openMsg = "";
+        public int[] gate;
+    }
+
+    /// Objet à toucher posé sur une carte (même bouton et même portée que « Parler ») : balise ou feu de veille
+    /// à rallumer, coffre, page ou gravure à lire. Son état (allumé, ouvert, lu) est sauvegardé par un drapeau.
+    public class PropDef
+    {
+        public string id, name = "", verb = "Examiner";
+        public int kind;                        // Database.Prop…
+        public string[] lines;                  // texte lu en le touchant
+        public string item = "", item2 = "";    // contenu d'un coffre, objet ramassé avec une page
+        public int count = 1, count2 = 1, gold;
+        public string cond = "";                // n'apparaît que si la condition est remplie (coffre d'un boss)
+        public string need = "", needMsg = "";  // objet qu'il faut avoir pour s'en servir
+        public float heal;                      // part des PV et PM rendue au groupe
+        public string quest = "";               // événement de quête déclenché (Game.QuestEvent)
+        public string sfx = "";
+        public bool blue;                       // lueur bleue (la lanterne du secret)
+        public string flag = "";                // « prop_<id> », préparé une fois
     }
 
     /// Meute : des monstres du même type placés tout près les uns des autres. Ils passent à l'attaque ensemble.
@@ -215,6 +308,10 @@ namespace Brumeval
     {
         public string mob;
         public int[] cells;         // cases des membres, par paires : colonne, ligne (ligne 0 = haut de la grille)
+        // Chef d'élite fixé par le level-designer (le premier membre) : toujours là, avec ce trait et ce nom.
+        public bool elite;
+        public int trait;           // Database.Trait… (0 = tiré au hasard)
+        public string eliteName = "";
     }
 
     public class MapDef
@@ -229,6 +326,18 @@ namespace Brumeval
         // Meutes de la zone. Quand il y en a, ce sont elles qui placent les monstres ordinaires : les lettres de
         // monstres de la grille ne servent plus qu'aux boss (la grille est générée, on n'y touche pas).
         public PackDef[] packs;
+        // Objets à toucher : par lettre de la grille, ou par case quand deux objets partagent la même lettre.
+        public Dictionary<char, string> props = new Dictionary<char, string>();
+        public Dictionary<int, string> propCells = new Dictionary<int, string>();
+        public string music = "", musicAlt = "";    // morceau de la zone ("" = l'id de la carte) et repli s'il manque
+        public string ambience = "";                // boucle d'ambiance (Assets/Resources/Sfx)
+        // Donjon : après une défaite, le groupe revient sur « restMap » si le drapeau « restFlag » est levé (feu de veille).
+        public string restFlag = "", restMap = "";
+
+        public static int CellKey(int x, int row) { return x + row * 1000; }
+
+        /// Pose l'objet « prop » sur la case (colonne, ligne), quelle que soit sa lettre dans la grille.
+        public void PropAt(int x, int row, string prop) { propCells[CellKey(x, row)] = prop; }
     }
 
     /// Tout le contenu du jeu (classes, monstres, objets, quêtes, PNJ, cartes).
@@ -241,6 +350,26 @@ namespace Brumeval
         public static readonly List<QuestDef> Quests = new List<QuestDef>();
         public static readonly Dictionary<string, NpcDef> Npcs = new Dictionary<string, NpcDef>();
         public static readonly Dictionary<string, MapDef> Maps = new Dictionary<string, MapDef>();
+        public static readonly Dictionary<string, PropDef> Props = new Dictionary<string, PropDef>();
+        // Cabane d'Oriane, à l'entrée du Marais : de quoi tenir avant le donjon.
+        public static readonly string[] ShopOriane = { "potion_soin", "potion_mana", "parchemin_portail" };
+
+        // --- Marais : façons de se battre, formes du coup de base, attaques spéciales, objets à toucher
+        public const int AiMelee = 0, AiRanged = 1, AiKamikaze = 2;
+        public const int BasicBite = 0, BasicLine = 1, BasicLob = 2, BasicBolt = 3, BasicCone = 4;
+        public const int SkCone = 0, SkRing = 1, SkSummon = 2, SkRush = 3, SkDive = 4, SkRain = 5;
+        public const int PropBeacon = 0, PropFire = 1, PropChest = 2, PropNote = 3;
+        public const string FlagBeacons = "balises";        // les 3 balises du Marais sont allumées
+        public const int BeaconsNeeded = 3;
+        public const float BeaconSafe = 4f;                 // aucun monstre ne revient à moins de 4 cases d'une balise allumée
+        public const float CrustTime = 3f, CrustGuard = 0.5f;       // Grand Tourbier : carapace de vase à chaque quart de PV perdu
+        public const float SkillGap = 1.4f;                 // un monstre laisse ce temps entre deux attaques spéciales
+        public const float AddsBubble = 1.5f;               // l'eau bouillonne avant l'arrivée des renforts
+        public const float DiveSink = 0.3f;                 // plongée : temps pour s'enfoncer avant que le cercle apparaisse
+        public const float TooHeavy = 2.5f;                 // à partir de ce poids, le Bond ne repousse plus
+        public const float AmbienceVolume = 0.35f;
+        public const string LighthouseNpc = "orso";         // le phare se rallume au-dessus de lui à la fin de la démo
+        public const string SfxMistLift = "brume_levee", SfxChest = "coffre", SfxBeacon = "balise_allumee";
         // Échoppe d'Ysolde : consommables, puis les pièces de cuir et de fer des 6 emplacements, et l'amulette.
         public static readonly string[] Shop =
         {
@@ -254,7 +383,8 @@ namespace Brumeval
         {
             new LootDef { item = "potion_soin", chance = 0.06f },
             new LootDef { item = "parchemin_portail", chance = 0.03f },
-            new LootDef { mob = "cerf", item = "amulette_brume", chance = 0.4f }
+            new LootDef { mob = "cerf", item = "amulette_brume", chance = 0.4f },
+            new LootDef { mob = "sonneur", item = "battant_sonneur", chance = 0.5f }
         };
 
         // --- Équipement : 6 emplacements par héros, dans l'ordre de l'écran Personnage
@@ -293,8 +423,12 @@ namespace Brumeval
         public const string GameSubtitle = "Quand la lanterne s'éteint, quelque chose remonte de la crypte.";
         public const string ChapterLabel = "Chapitre 1";
         public const string ChapterName = "La lanterne éteinte";
-        public const string ChapterEndQuest = "q_cerf";
-        public const string ChapterTeaser = "Le Marais des Lanternes vous attend… (chapitre 2 en préparation)";
+        // La démo s'arrête quand la flamme mère est rapportée à Orso : le phare se rallume, en bleu.
+        public const string ChapterEndQuest = "q_avaleuse";
+        public const string EndTitle = "Fin de la démo";
+        public const string EndCardBig = "Chapitre 2 : la Crypte du Guetteur";
+        public const string ChapterTeaser = "La flamme brûle, mais elle ne chauffe pas. Derrière la porte scellée, quelqu'un attend…\nÀ suivre — Chapitre 2 : la Crypte du Guetteur.";
+        public const float EndCardTime = 4f;
         public const float ChapterCardTime = 2.5f;
 
         // --- Bruitages génériques (fichiers dans Assets/Resources/Sfx). Liste des sons par classe : specs/sons-classes.md
@@ -520,6 +654,7 @@ namespace Brumeval
             BuildItems();
             BuildNpcs();
             BuildQuests();
+            BuildProps();
             BuildMaps();
             BuildLootData();            // bases d'objets générés, uniques, compétences à dégâts (Loot.cs)
         }
@@ -769,6 +904,84 @@ namespace Brumeval
             // à frapper, calcul dans STUDIO.md) : le combat dure à peu près 55 à 65 s sur le papier, un peu plus avec
             // des compagnons qui ne lancent pas tout dès que c'est prêt. À 520 PV, il tombait en 5 s.
             Monsters["cerf"] = new MonsterDef { id = "cerf", level = 6, name = "Grand Cerf blanc", color = new Color(0.92f, 0.93f, 0.98f), hp = 8000, atk = 20, def = 6, speed = 3.2f, range = 1.5f, interval = 1.4f, aggro = 6f, xp = 220, goldMin = 60, goldMax = 90, boss = true, scale = 1.6f, phase2Msg = "Le Cerf se cabre !", weight = 0f, matter = Feel.MatOs, squash = 0.4f, flash = new Color(1f, 0.6f, 0.6f), flashAlpha = 0.7f, death = DeathStyle.Dissolution };
+            // --- Marais des Lanternes (specs/marais.md § 9). Héros attendus : niveaux 6 à 8. Chiffres de départ.
+            // Échassier pâle : mêlée rapide. Il replie le cou (fine ligne rouge de 2 cases), puis pique en ligne.
+            Monsters["echassier"] = new MonsterDef
+            {
+                id = "echassier", level = 6, name = "Échassier pâle", color = new Color(0.78f, 0.80f, 0.84f), hp = 95, atk = 13, def = 4, speed = 3.4f, range = 1.6f, interval = 1.3f, aggro = 4.5f, xp = 22, goldMin = 3, goldMax = 7, scale = 1f,
+                basic = BasicLine, windup = 0.45f, shotLen = 2f, lunge = 0.8f, windSx = 0.94f, windSy = 1.08f, eliteShots = 2, eliteSpread = 20f,
+                weight = 0.9f, matter = Feel.MatOs, death = DeathStyle.Projete, sfxBasic = "echassier_bec"
+            };
+            // Crapaud-falot : tireur. Il crache une boule de vase en cloche (cercle rouge), qui ralentit et laisse
+            // une flaque ; il bondit en arrière quand on l'approche.
+            Monsters["crapaud"] = new MonsterDef
+            {
+                id = "crapaud", level = 6, name = "Crapaud-falot", color = new Color(0.45f, 0.50f, 0.30f), hp = 75, atk = 12, def = 3, speed = 1.4f, range = 5.5f, interval = 2.2f, aggro = 6f, xp = 24, goldMin = 3, goldMax = 8, scale = 0.9f,
+                ai = AiRanged, basic = BasicLob, windup = 0.6f, shotDelay = 0.8f, shotRadius = 1.1f, slowTime = 2f, slowK = 0.7f, puddleTime = 3f,
+                hopAt = 2f, hopDist = 2f, hopEvery = 5f, windSx = 1.15f, windSy = 1.1f,
+                weight = 1.2f, matter = Feel.MatGelee, squash = 1.3f, death = DeathStyle.Eclabousse, sfxBasic = "crapaud_crachat", sfxImpact = "crapaud_impact"
+            };
+            // Follet de tourbe : kamikaze. À 1,2 case il s'arrête, gonfle 1 s (anneau rouge de 1,8 case) et explose :
+            // dégâts aux héros, et la moitié aux autres monstres. Tué avant : il s'éteint sans exploser.
+            Monsters["follet"] = new MonsterDef
+            {
+                id = "follet", level = 6, name = "Follet de tourbe", color = new Color(0.45f, 0.95f, 0.85f), hp = 24, atk = 30, def = 0, speed = 3.9f, range = 1.2f, aggro = 5.5f, xp = 8, goldMin = 0, goldMax = 2, scale = 0.7f,
+                ai = AiKamikaze, fuseTime = 1f, fuseRadius = 1.8f, fuseAllies = 0.5f,
+                weight = 0.6f, matter = Feel.MatBrume, death = DeathStyle.Pouf, sfxBasic = "follet_gonfle", sfxImpact = "follet_explosion"
+            };
+            // Tourbier : tank lent. Poing annoncé, et toutes les 7 s un écrasement en cône qui repousse.
+            Monsters["tourbier"] = new MonsterDef
+            {
+                id = "tourbier", level = 7, name = "Tourbier", color = new Color(0.36f, 0.28f, 0.20f), hp = 320, atk = 18, def = 9, speed = 1.3f, range = 1.4f, interval = 1.6f, aggro = 4f, xp = 55, goldMin = 8, goldMax = 15, scale = 1.25f,
+                windup = 0.4f, lunge = 0.25f, windSx = 1.08f, windSy = 0.92f,
+                skills = new[] { new MobSkill { kind = SkCone, every = 7f, first = 3f, delay = 1f, radius = 2.6f, angle = 120f, mult = 1.8f, knock = 1.5f, reach = 2.3f, sfx = "tourbier_ecrasement" } },
+                weight = 3f, matter = Feel.MatTourbe, squash = 0.6f, death = DeathStyle.Pouf
+            };
+            // Lanternier noyé : invocateur. Il reste à 4 cases, tire une lueur lente qu'on peut éviter, et appelle
+            // des follets toutes les 10 s (cercle violet). Ses follets s'éteignent quand il meurt.
+            Monsters["lanternier"] = new MonsterDef
+            {
+                id = "lanternier", level = 7, name = "Lanternier noyé", color = new Color(0.55f, 0.45f, 0.75f), hp = 130, atk = 11, def = 4, speed = 2f, range = 5f, interval = 2.4f, aggro = 6f, xp = 40, goldMin = 6, goldMax = 12, scale = 1.05f,
+                ai = AiRanged, keep = 4f, basic = BasicBolt, windup = 0.5f, shotSpeed = 6f, eliteShots = 3, eliteSpread = 18f, windSx = 1.05f, windSy = 0.96f,
+                skills = new[] { new MobSkill { kind = SkSummon, every = 10f, first = 4f, delay = 1.2f, summon = "follet", count = 2, max = 3, sfx = "lanternier_invocation" } },
+                weight = 1.1f, matter = Feel.MatOs, death = DeathStyle.Fondu
+            };
+            // Le Sonneur noyé (mini-boss de la chapelle) : volée de cloche en cône, glas en anneau dont on se
+            // protège en se collant à lui (disque bleu). Sous 50 % : double glas, et des noyés remontent des canaux.
+            Monsters["sonneur"] = new MonsterDef
+            {
+                id = "sonneur", level = 8, name = "Le Sonneur noyé", color = new Color(0.50f, 0.60f, 0.70f), hp = 5200, atk = 22, def = 7, speed = 2.3f, range = 1.8f, interval = 2.6f, aggro = 6f, xp = 260, goldMin = 70, goldMax = 100, boss = true, scale = 1.7f,
+                basic = BasicCone,
+                basicSkill = new MobSkill { kind = SkCone, delay = 0.8f, radius = 2.8f, angle = 140f, mult = 1.6f, knock = 1f, sfx = "sonneur_volee" },
+                skills = new[]
+                {
+                    new MobSkill { kind = SkRing, phase = 1, every = 9f, first = 5f, delay = 1.2f, inner = 1.8f, radius = 5.5f, mult = 1.4f, stun = 1f, sfx = "sonneur_glas" },
+                    new MobSkill { kind = SkRing, phase = 2, every = 9f, first = 2f, delay = 1.2f, inner = 1.8f, radius = 4f, inner2 = 4f, radius2 = 7f, gap = 0.8f, mult = 1.4f, stun = 1f, sfx = "sonneur_glas" }
+                },
+                phase2At = 0.5f, phase2Speed = 1.25f, phase2Msg = "La cloche se fend !", sfxPhase2 = "sonneur_cloche_brisee",
+                addsAt = new[] { 0.5f, 0.25f }, addsMob = "echassier", addsCount = 2, addsCells = new[] { 3, 5, 28, 5 }, addsMsg = "Les noyés remontent des canaux !",
+                weight = 0f, matter = Feel.MatChair, squash = 0.4f, death = DeathStyle.Dissolution
+            };
+            // L'Avaleuse de lueurs (boss du Puits) : morsure, ruée en ligne, souffle en cône qui ralentit, plongée
+            // (un cercle suit le héros contrôlé puis se fige : il suffit de bouger après). Sous 50 % : pluie de
+            // lueurs, follets relâchés par les bassins (en faire exploser un contre elle l'étourdit), puis enragée.
+            Monsters["avaleuse"] = new MonsterDef
+            {
+                id = "avaleuse", level = 9, name = "L'Avaleuse de lueurs", fem = true, color = new Color(0.85f, 0.88f, 0.98f), hp = 11000, atk = 26, def = 8, speed = 2.8f, range = 2f, interval = 1.5f, aggro = 20f, xp = 450, goldMin = 120, goldMax = 160, boss = true, scale = 1.9f,
+                windup = 0.5f, lunge = 0.6f, windSx = 1.06f, windSy = 0.94f, wakeX = 14, fuseStun = 2f,
+                skills = new[]
+                {
+                    new MobSkill { kind = SkDive, every = 14f, everyP2 = 10f, first = 8f, delay = 1.2f, radius = 2f, mult = 1.8f, sfx = "avaleuse_plongee" },
+                    new MobSkill { kind = SkRain, phase = 2, every = 7f, first = 2f, delay = 0.9f, radius = 1f, count = 6, mult = 1f, sfx = "avaleuse_pluie" },
+                    new MobSkill { kind = SkSummon, phase = 2, background = true, every = 12f, first = 3f, summon = "follet", count = 4, max = 4, cells = new[] { 16, 4, 26, 4, 16, 13, 26, 13 } },
+                    new MobSkill { kind = SkCone, every = 8f, first = 4f, delay = 1f, radius = 4f, angle = 90f, mult = 1f, slow = 3f, slowK = 0.6f, reach = 3.6f, sfx = "avaleuse_souffle" },
+                    new MobSkill { kind = SkRush, every = 6f, first = 2f, delay = 0.9f, length = 6f, width = 1.2f, mult = 1.6f, minReach = 2.2f, reach = 6.5f }
+                },
+                phase2At = 0.5f, phase2Speed = 1f, phase2Msg = "Elle recrache les lueurs !", sfxPhase2 = "avaleuse_cri", sfxWake = "avaleuse_cri",
+                enrageAt = 0.2f, enrageSpeed = 1.2f, enrageMsg = "Enragée !",
+                keyItem = "flamme_mere", keyMsg = "Une flamme dorée tombe au sol : la Flamme mère.",
+                weight = 0f, matter = Feel.MatBrume, squash = 0.4f, flash = new Color(1f, 0.6f, 0.6f), flashAlpha = 0.7f, death = DeathStyle.Dissolution
+            };
             // Noms des bruitages de chaque monstre, préparés une fois (replis dans Game : « mort_monstre », rien).
             foreach (var kv in Monsters)
             {
@@ -810,6 +1023,15 @@ namespace Brumeval
             // --- Quête et objets clés
             Items["chapeau"] = new ItemDef { id = "chapeau", name = "Chapeau de champignon", desc = "Ingrédient pour Ysolde.", kind = ItemKind.Quest };
             Items["embleme"] = new ItemDef { id = "embleme", name = "Emblème d'éveil", desc = "Éveillera une compétence cachée (prochaine version).", kind = ItemKind.Key };
+            // --- Marais des Lanternes
+            Items["leurre_falot"] = new ItemDef { id = "leurre_falot", name = "Leurre de falot", desc = "Une petite lanterne de chair, encore tiède. Pour Gaël.", kind = ItemKind.Quest };
+            Items["braise_veille"] = new ItemDef { id = "braise_veille", name = "Braise de Veille", desc = "Elle ne s'éteint pas dans la main. Elle rallume les balises du marais.", kind = ItemKind.Key };
+            Items["page_ancel"] = new ItemDef { id = "page_ancel", name = "Page du journal d'Ancel", desc = "« Ce n'est pas la brume qui nous prend. Quelqu'un, derrière, attend qu'on éteigne tout. »", kind = ItemKind.Key };
+            Items["flamme_mere"] = new ItemDef { id = "flamme_mere", name = "Flamme mère", desc = "La flamme où les Veilleurs allumaient leurs lanternes. À rapporter à Orso.", kind = ItemKind.Key };
+            Items["bottes_echassier"] = new ItemDef { id = "bottes_echassier", name = "Bottes d'échassier", desc = "Hautes et légères : la vase ne les retient pas.", kind = ItemKind.Pieds, price = 160, def = 4, move = 0.08f, rarity = 1, fixedDrop = true };
+            Items["medaillon_passeur"] = new ItemDef { id = "medaillon_passeur", name = "Médaillon de passeur", desc = "Les passeurs le serraient en traversant de nuit.", kind = ItemKind.Bijou, price = 180, mp = 15, crit = 0.03f, rarity = 1, fixedDrop = true };
+            Items["battant_sonneur"] = new ItemDef { id = "battant_sonneur", name = "Battant du Sonneur", desc = "Il résonne encore quand on le pose.", kind = ItemKind.Arme, price = 220, atk = 11, rarity = 1, fixedDrop = true };
+            Items["croc_avaleuse"] = new ItemDef { id = "croc_avaleuse", name = "Croc de l'Avaleuse", desc = "Pâle, presque transparent. Une lueur y tourne encore.", kind = ItemKind.Arme, price = 300, atk = 14, crit = 0.05f, rarity = 3, fixedDrop = true };
 
             // Textes et noms d'image préparés une fois pour toutes.
             foreach (var kv in Items)
@@ -836,14 +1058,26 @@ namespace Brumeval
 
         static void BuildNpcs()
         {
-            Npcs["maelle"] = new NpcDef { id = "maelle", name = "Maëlle l'Ancienne", color = new Color(0.75f, 0.70f, 0.85f), lines = new[] { "La brume a une mémoire, petit. Elle rend toujours ce qu'on lui confie.", "Ne traverse pas la lisière après la tombée du jour." } };
-            Npcs["aubergiste"] = new NpcDef { id = "aubergiste", name = "Corentin, aubergiste", role = "inn", color = new Color(0.80f, 0.55f, 0.35f), lines = new[] { "Un lit, une soupe, et on ne pose pas de questions. Reposez-vous." } };
-            Npcs["marchande"] = new NpcDef { id = "marchande", name = "Ysolde, marchande", role = "shop", color = new Color(0.45f, 0.70f, 0.60f), lines = new[] { "Tout ce que la brume n'a pas encore pris est à vendre." } };
-            Npcs["forgeron"] = new NpcDef { id = "forgeron", name = "Bram, forgeron", color = new Color(0.60f, 0.45f, 0.40f), lines = new[] { "Le fer rouille plus vite depuis que la lanterne faiblit. Ce n'est pas normal.", "Mon père forgeait pour les Veilleurs. Il n'a jamais voulu me dire contre quoi." } };
-            Npcs["portails"] = new NpcDef { id = "portails", name = "Sibre, Maître des portails", role = "portal", color = new Color(0.50f, 0.40f, 0.80f), lines = new[] { "Les portails dorment. Quelque chose, de l'autre côté, retient son souffle.", "Reviens quand tu auras vu la crypte. Alors nous parlerons." } };
-            Npcs["orso"] = new NpcDef { id = "orso", name = "Orso, gardien du phare", color = new Color(0.85f, 0.65f, 0.30f), lines = new[] { "La porte de l'est donne sur la Lisière des Saules. Garde ta lame à portée de main.", "Vingt ans que je monte la garde. La flamme ne s'était jamais éteinte." } };
-            Npcs["enfant"] = new NpcDef { id = "enfant", name = "Lison", color = new Color(0.90f, 0.75f, 0.70f), lines = new[] { "Cette nuit, j'ai vu quelqu'un dans le marais. Il n'avait pas de visage.", "Maman dit que j'ai rêvé. Mais les rêves, ça ne laisse pas de traces dans la boue." } };
-            Npcs["pecheur"] = new NpcDef { id = "pecheur", name = "Vieux Gaël", color = new Color(0.45f, 0.55f, 0.70f), lines = new[] { "Les poissons ne mordent plus. Ils restent au fond, tournés vers le nord.", "Il y a vingt ans, un Veilleur est descendu dans la crypte. Personne n'en parle." } };
+            Npcs["maelle"] = new NpcDef { id = "maelle", name = "Maëlle l'Ancienne", color = new Color(0.75f, 0.70f, 0.85f), lines = new[] { "La brume rend toujours ce qu'on lui confie, petit. Toujours.", "Rentre avant la nuit. La lisière n'aime pas les curieux." } };
+            Npcs["aubergiste"] = new NpcDef { id = "aubergiste", name = "Corentin, aubergiste", role = "inn", color = new Color(0.80f, 0.55f, 0.35f), lines = new[] { "Un lit, une soupe, pas de questions. Entrez." } };
+            Npcs["marchande"] = new NpcDef { id = "marchande", name = "Ysolde, marchande", role = "shop", shop = Shop, shopTitle = "Échoppe d'Ysolde", color = new Color(0.45f, 0.70f, 0.60f), lines = new[] { "Tout ce que la brume n'a pas pris est à vendre. Dépêche-toi." } };
+            Npcs["forgeron"] = new NpcDef
+            {
+                id = "forgeron", name = "Bram, forgeron", color = new Color(0.60f, 0.45f, 0.40f),
+                lines = new[] { "Le fer rouille en une nuit, maintenant. Ça, ce n'est pas normal.", "Mon père forgeait pour les Veilleurs. Contre quoi ? Il ne l'a jamais dit." },
+                extras = new[] { new NpcTalk { cond = "item:page_ancel", flag = "vu_page_bram", lines = new[] { "Montre… C'est l'écriture d'Ancel.", "La cotte que je t'ai donnée… c'était pour lui." } } }
+            };
+            Npcs["portails"] = new NpcDef { id = "portails", name = "Sibre, Maître des portails", role = "portal", color = new Color(0.50f, 0.40f, 0.80f), lines = new[] { "Les portails dorment. De l'autre côté, quelque chose retient son souffle.", "Reviens quand tu auras vu la crypte. On causera." } };
+            Npcs["orso"] = new NpcDef { id = "orso", name = "Orso, gardien du phare", color = new Color(0.85f, 0.65f, 0.30f), lines = new[] { "Par là, c'est la Lisière. Garde ta lame à la main.", "Vingt ans de garde. La flamme ne s'était jamais éteinte. Jamais." } };
+            Npcs["enfant"] = new NpcDef
+            {
+                id = "enfant", name = "Lison", color = new Color(0.90f, 0.75f, 0.70f),
+                lines = new[] { "J'ai vu quelqu'un dans le marais, cette nuit. Il n'avait pas de visage.", "Maman dit que j'ai rêvé. Les rêves, ça ne laisse pas de traces dans la boue." },
+                extras = new[] { new NpcTalk { cond = "quest:q_balises", flag = "vu_lison_marais", lines = new[] { "Tu reviens du marais ! Tu l'as vu, toi aussi ?", "Celui qui n'a pas de visage ?" } } }
+            };
+            Npcs["pecheur"] = new NpcDef { id = "pecheur", name = "Vieux Gaël", color = new Color(0.45f, 0.55f, 0.70f), lines = new[] { "Ça ne mord plus. Les poissons restent au fond, tournés vers le nord.", "Il y a vingt ans, un Veilleur est descendu dans la crypte. Chut. On n'en parle pas." } };
+            // Marais : Oriane compte tout (les planches, les lanternes, les jours). Elle a connu Ancel.
+            Npcs["oriane"] = new NpcDef { id = "oriane", name = "Oriane, cueilleuse de joncs", role = "shop", shop = ShopOriane, shopTitle = "Cabane d'Oriane", color = new Color(0.50f, 0.62f, 0.45f), lines = new[] { "Trente-deux balises, autrefois. Il en reste trois debout. Je les compte chaque soir.", "Ne marche jamais là où la lumière ne va pas." } };
         }
 
         static void BuildQuests()
@@ -853,50 +1087,121 @@ namespace Brumeval
                 id = "q_veille", title = "La nuit de la Veille", main = true, type = QuestType.Talk,
                 giver = "maelle", turnIn = "orso", xp = 20, gold = 10, rewardItem = "potion_soin", rewardCount = 2,
                 summary = "Parler à Orso, près de la porte de l'est.",
-                offer = new[] { "Te voilà. Ce soir, c'est ta Veille : une nuit de garde au phare, comme tous ceux du village avant toi.", "Mais la lanterne s'est éteinte à l'aube. Seule. Sans un souffle de vent.", "Va voir Orso à la porte de l'est. Il te dira ce qu'il a vu... s'il l'ose." },
-                done = new[] { "C'est Maëlle qui t'envoie ? Alors elle a peur, elle aussi.", "J'ai vu une silhouette traverser la brume. Elle marchait sans bruit, et elle n'avait pas de visage.", "Tiens, prends ça. Si tu veux être Veilleur, il va falloir tenir debout." }
+                offer = new[] { "Te voilà. Ce soir, c'est ta Veille : une nuit de garde au phare.", "Sauf que la lanterne s'est éteinte à l'aube. Seule. Sans un souffle de vent.", "Va voir Orso, à la porte de l'est. Il a vu quelque chose." },
+                done = new[] { "Maëlle t'envoie ? Alors elle a peur, elle aussi.", "J'ai vu une silhouette dans la brume. Pas un bruit. Pas de visage.", "Tiens. Un Veilleur, ça tient debout." }
             });
             Quests.Add(new QuestDef
             {
                 id = "q_loups", title = "Des hurlements à la lisière", main = true, type = QuestType.Kill, target = "loup", count = 5,
                 giver = "orso", turnIn = "orso", prereq = "q_veille", xp = 60, gold = 25, rewardItem = "arme_veilleur", rewardCount = 1,
                 summary = "Chasser 5 loups gris à la Lisière des Saules.",
-                offer = new[] { "Depuis que la flamme est morte, les loups sortent de la forêt. Ils fuient quelque chose.", "Chasse-en cinq à la Lisière, avant qu'ils n'atteignent les maisons." },
-                progress = new[] { "Les loups rôdent toujours. Cinq, pas un de moins." },
-                done = new[] { "Bien. Tu as vu leurs yeux ? Ils n'avaient pas faim. Ils avaient peur.", "Cette arme appartenait à un Veilleur. Elle est à toi, maintenant. Retourne voir Maëlle." }
+                offer = new[] { "Depuis que la flamme est morte, les loups sortent de la forêt.", "Chasse-en cinq avant qu'ils n'arrivent aux maisons." },
+                progress = new[] { "Cinq loups. Pas un de moins." },
+                done = new[] { "Tu as vu leurs yeux ? Ils n'avaient pas faim. Ils avaient peur.", "Cette arme était à un Veilleur. Elle est à toi. Retourne voir Maëlle." }
             });
             Quests.Add(new QuestDef
             {
                 id = "q_remedes", title = "Remèdes de brume", type = QuestType.Collect, target = "chapeau", count = 4,
                 giver = "marchande", turnIn = "marchande", xp = 40, gold = 20, rewardItem = "potion_mana", rewardCount = 2,
+                dropMob = "champignon", dropChance = 0.65f,
                 summary = "Rapporter 4 chapeaux de champignon rôdeur à Ysolde.",
-                offer = new[] { "Les champignons rôdeurs de la Lisière ont des chapeaux qui calment la fièvre de brume.", "Rapporte-m'en quatre. Je te paierai, et je te garderai mes meilleures fioles." },
-                progress = new[] { "Quatre chapeaux. Ils se promènent près des hautes herbes." },
-                done = new[] { "Parfaits. Ils sentent la pluie d'avant... tu ne trouves pas ? Tiens, voilà pour toi." }
+                offer = new[] { "Les chapeaux des champignons rôdeurs calment la fièvre de brume.", "Rapporte-m'en quatre. Je paie, et je te garde mes meilleures fioles." },
+                progress = new[] { "Quatre chapeaux. Ils traînent près des hautes herbes." },
+                done = new[] { "Parfaits. Ça sent la pluie d'avant… Tiens, c'est pour toi." }
             });
             Quests.Add(new QuestDef
             {
                 id = "q_mousse", title = "La mousse qui rampe", type = QuestType.Kill, target = "slime", count = 6,
                 giver = "forgeron", turnIn = "forgeron", xp = 55, gold = 20, rewardItem = "armure_ecailles", rewardCount = 1,
                 summary = "Éliminer 6 slimes de mousse à l'est de la Lisière.",
-                offer = new[] { "Des slimes de mousse rongent mes réserves de charbon, à l'est de la Lisière.", "Écrases-en six et je te donne une cotte que je gardais pour quelqu'un qui ne reviendra pas." },
+                offer = new[] { "Des slimes de mousse bouffent mon charbon, à l'est de la Lisière.", "Écrases-en six. J'ai une cotte qui attend quelqu'un depuis trop longtemps." },
                 progress = new[] { "Six slimes. Vise bien, ça glisse." },
-                done = new[] { "Du bon travail. Cette cotte attendait depuis vingt ans. Porte-la mieux que lui." }
+                done = new[] { "Beau travail. Cette cotte attendait depuis vingt ans. Porte-la mieux que lui." }
             });
             Quests.Add(new QuestDef
             {
                 id = "q_cerf", title = "Le Cerf blanc", main = true, type = QuestType.Kill, target = "cerf", count = 1,
                 giver = "maelle", turnIn = "maelle", prereq = "q_loups", xp = 150, gold = 60, rewardItem = "embleme", rewardCount = 1,
                 summary = "Vaincre le Grand Cerf blanc, au sud-est de la Lisière.",
-                offer = new[] { "Les loups fuyaient le Grand Cerf blanc. Autrefois il gardait la forêt. Quelque chose l'a rendu fou.", "Il se tient au bout du sentier, au sud-est. Quand il se cabre, écarte-toi.", "Libère-le. Et regarde bien ce qu'il porte autour du cou." },
-                progress = new[] { "Le Cerf t'attend au bout du sentier. Écarte-toi quand le sol rougit." },
-                done = new[] { "Une lanterne brisée, pendue à ses bois... Celle du Veilleur disparu.", "Alors c'est vrai. Ce qui est descendu dans la crypte il y a vingt ans est en train d'en remonter.", "Prends cet emblème. Le chemin du marais s'ouvrira bientôt. Repose-toi : la suite sera plus sombre." }
+                offer = new[] { "Les loups fuyaient le Grand Cerf blanc. Il gardait la forêt. Quelque chose l'a rendu fou.", "Il est au bout du sentier, au sud-est. Quand il se cabre, écarte-toi.", "Libère-le. Et regarde ce qu'il porte dans ses bois." },
+                progress = new[] { "Le Cerf t'attend au bout du sentier. Quand le sol rougit, bouge." },
+                done = new[] { "Une lanterne brisée, pendue à ses bois… Celle du Veilleur disparu.", "Alors c'est vrai. Ce qui est descendu il y a vingt ans est en train de remonter.", "Prends cet emblème. Et reviens me voir : la brume vient de bouger, à l'est." }
             });
+            // --- Marais des Lanternes
+            Quests.Add(new QuestDef
+            {
+                id = "q_chemin", title = "Le chemin du marais", main = true, type = QuestType.Talk,
+                giver = "maelle", turnIn = "oriane", prereq = "q_cerf", xp = 40, gold = 0,
+                summary = "Sortir de la Lisière par l'est et trouver Oriane, à l'entrée du Marais des Lanternes.",
+                offer = new[] { "La brume s'est retirée de l'est de la Lisière. Elle n'a jamais fait ça.", "Au bout du sentier, il y a le marais. Et une femme qui y vit encore.", "Dis-lui que c'est moi qui t'envoie." },
+                done = new[] { "Maëlle ? Vingt ans qu'elle attend pour envoyer quelqu'un.", "Tu as vu les lanternes, en venant ? Les mortes, je veux dire." }
+            });
+            Quests.Add(new QuestDef
+            {
+                id = "q_balises", title = "Les balises éteintes", main = true, type = QuestType.Do, target = "balise", count = 3,
+                giver = "oriane", turnIn = "oriane", prereq = "q_chemin", xp = 180, gold = 60, rewardItem = "potion_soin", rewardCount = 2,
+                giveItem = "braise_veille",
+                summary = "Rallumer les 3 balises du Marais avec la Braise de Veille (îlot sud, îlot est, îlot nord).",
+                offer = new[] { "Trois balises tiennent encore debout. Sud, est, nord.", "Prends cette braise. Rallume-les, et la porte de la chapelle te laissera passer.", "Une balise allumée, c'est un endroit sûr. Souffle là, pas ailleurs." },
+                progress = new[] { "Trois balises. Je les compte chaque soir, je saurai." },
+                done = new[] { "Tu l'as entendue ? Il n'y a plus de cloche là-haut depuis vingt ans.", "Quelque chose t'attend là-dedans. Et il veut que tu le saches." }
+            });
+            Quests.Add(new QuestDef
+            {
+                id = "q_avaleuse", title = "Ce que boit la brume", main = true, type = QuestType.Kill, target = "avaleuse", count = 1,
+                giver = "oriane", turnIn = "orso", prereq = "q_balises", xp = 400, gold = 120, takeItem = "flamme_mere",
+                summary = "Descendre sous la Chapelle engloutie et rapporter la flamme mère.",
+                stepConds = new[] { "flag:vu_chapelle", "boss:sonneur", "boss:avaleuse" },
+                stepTexts = new[] { "Entrer dans la Chapelle engloutie, au nord-est du Marais.", "Vaincre le Sonneur noyé, dans le chœur de la chapelle.", "Descendre sous la chapelle, derrière l'autel.", "Rapporter la flamme mère à Orso, au village." },
+                offer = new[] { "La flamme mère brûlait sous la chapelle. Ancel y descendait chaque hiver.", "Si elle est éteinte, ton phare ne se rallumera jamais.", "Descends. Et ne te fie pas aux lumières, en bas." },
+                progress = new[] { "Sous la chapelle. Derrière l'autel. Vas-y avant que je change d'avis." },
+                done = new[] { "C'est elle. Je reconnaîtrais cette flamme entre mille.", "Regarde… le phare se rallume.", "…Elle est bleue. Elle brûle. Mais elle ne chauffe pas." }
+            });
+            Quests.Add(new QuestDef
+            {
+                id = "q_leurres", title = "Des leurres pour Gaël", type = QuestType.Collect, target = "leurre_falot", count = 4,
+                giver = "pecheur", turnIn = "pecheur", prereq = "q_chemin", xp = 90, gold = 40, rewardItem = "parchemin_portail", rewardCount = 3,
+                dropMob = "crapaud", dropChance = 0.6f,
+                summary = "Rapporter à Gaël 4 leurres de crapaud-falot (Marais des Lanternes).",
+                offer = new[] { "Les crapauds du marais pêchent avec une lanterne sur la tête.", "Rapporte-m'en quatre. Je veux voir ce que mes poissons regardent." },
+                progress = new[] { "Quatre leurres. Attention, ça crache." },
+                done = new[] { "Pose-les là… Tiens. Ils se tournent tout seuls. Vers le nord.", "…Comme mes poissons. Garde tes parchemins, petit. Moi, je ne pêche pas ce soir." }
+            });
+        }
+
+        static void AddProp(PropDef d)
+        {
+            d.flag = "prop_" + d.id;
+            Props[d.id] = d;
+        }
+
+        /// Objets à toucher du Marais et du donjon. Les textes sont courts : on les lit en plein danger.
+        static void BuildProps()
+        {
+            string cold = "La balise est froide et éteinte. Il faudrait une flamme pour la rallumer.";
+            AddProp(new PropDef { id = "balise_sud", name = "Balise du sud", verb = "Allumer", kind = PropBeacon, need = "braise_veille", needMsg = cold, heal = 0.5f, quest = "balise", sfx = "balise_allumee" });
+            AddProp(new PropDef { id = "balise_est", name = "Balise de l'est", verb = "Allumer", kind = PropBeacon, need = "braise_veille", needMsg = cold, heal = 0.5f, quest = "balise", sfx = "balise_allumee" });
+            AddProp(new PropDef { id = "balise_nord", name = "Balise du nord", verb = "Allumer", kind = PropBeacon, need = "braise_veille", needMsg = cold, heal = 0.5f, quest = "balise", sfx = "balise_allumee" });
+            AddProp(new PropDef { id = "coffre_nord", name = "Coffre", verb = "Ouvrir", kind = PropChest, item = "bottes_echassier", gold = 40, sfx = "coffre" });
+            AddProp(new PropDef { id = "coffre_secret", name = "Coffre du passeur", verb = "Ouvrir", kind = PropChest, item = "medaillon_passeur", item2 = "parchemin_portail", count2 = 2, sfx = "coffre", blue = true });
+            AddProp(new PropDef { id = "coffre_chapelle", name = "Coffre", verb = "Ouvrir", kind = PropChest, item = "potion_soin", count = 3, item2 = "potion_mana", count2 = 1, gold = 60, sfx = "coffre" });
+            AddProp(new PropDef
+            {
+                id = "page_ancel", name = "Lutrin de l'ossuaire", verb = "Lire", kind = PropNote, item = "page_ancel",
+                lines = new[] { "Une page arrachée, d'une écriture serrée.", "« Ce n'est pas la brume qui nous prend. Quelqu'un, derrière, attend qu'on éteigne tout. — Ancel »" }
+            });
+            AddProp(new PropDef { id = "feu_veille", name = "Feu de veille", verb = "Allumer", kind = PropFire, heal = 1f, sfx = "balise_allumee" });
+            AddProp(new PropDef
+            {
+                id = "sceau_guetteur", name = "Porte scellée", verb = "Examiner", kind = PropNote,
+                lines = new[] { "Un œil gravé dans une lanterne.", "La pierre est tiède… comme si quelqu'un, derrière, venait d'y poser la main." }
+            });
+            AddProp(new PropDef { id = "coffre_boss", name = "Coffre de l'Avaleuse", verb = "Ouvrir", kind = PropChest, cond = "boss:avaleuse", item = "croc_avaleuse", gold = 150, sfx = "coffre" });
         }
 
         static void BuildMaps()
         {
-            var v = new MapDef { id = "brumeval", name = "Brumeval", level = 1, rows = MapBrumeval };
+            var v = new MapDef { id = "brumeval", name = "Brumeval", level = 1, rows = MapBrumeval, music = "village" };
             v.exits['1'] = new ExitDef { map = "lisiere", spawn = '<' };
             v.npcs['a'] = "maelle"; v.npcs['i'] = "aubergiste"; v.npcs['m'] = "marchande"; v.npcs['b'] = "forgeron";
             v.npcs['p'] = "portails"; v.npcs['o'] = "orso"; v.npcs['e'] = "enfant"; v.npcs['f'] = "pecheur";
@@ -904,14 +1209,21 @@ namespace Brumeval
 
             var l = new MapDef { id = "lisiere", name = "Lisière des Saules", level = 2, rows = MapLisiere };
             l.exits['1'] = new ExitDef { map = "brumeval", spawn = '>' };
+            // Sortie est vers le Marais : fermée par la brume tant que « Le Cerf blanc » n'est pas rendue (l'arène
+            // reste donc fermée pendant le combat). La brume couvre les cases 29-30, lignes 9 à 12.
+            l.exits['2'] = new ExitDef
+            {
+                map = "marais", spawn = '<', cond = "quest:q_cerf",
+                lockMsg = "Une brume épaisse barre le passage vers l'est.",
+                openMsg = "La brume s'est retirée : un sentier part vers l'est.",
+                gate = new[] { 29, 9, 29, 10, 30, 10, 29, 11, 30, 11, 29, 12 }
+            };
             l.mobs['w'] = "loup"; l.mobs['c'] = "champignon"; l.mobs['s'] = "slime"; l.mobs['x'] = "cerf";
             // Meutes de 3 à 5 (23 monstres : 8 loups, 6 champignons, 9 slimes). Cases vérifiées praticables et
             // atteignables par tools/maps.py. Aucune à moins de 7 cases de l'arrivée ; les deux premières (coude
             // ouest du sentier, puis devant le tronc couché au nord) sont des trios de champignons, puis les loups
             // sur le sentier (sous la 2e lanterne, puis avant l'arène), les slimes à l'écart (pré de l'étang, sud
             // de l'arène). Le Cerf repère à 6 cases : seule la meute de slimes du sud est presque à sa portée.
-            // Grilles recalées sur la peinture (19 déc.) : la 2e meute était dans les buissons du sud-ouest, la 3e
-            // sur le tronc couché et le sapin, la 4e dans la falaise ; elles ont été replacées sur le sol peint.
             l.packs = new[]
             {
                 new PackDef { mob = "champignon", cells = new[] { 8, 7, 9, 7, 9, 8 } },
@@ -922,6 +1234,67 @@ namespace Brumeval
                 new PackDef { mob = "slime", cells = new[] { 19, 14, 20, 14, 21, 14, 22, 14 } }
             };
             Maps[l.id] = l;
+
+            // --- Marais des Lanternes (specs/marais.md § 3). Route éclairée par le sud (échassiers, crapauds qui
+            // tirent sur la passerelle, puis le Grand Tourbier et ses follets), vieille passerelle sombre par le
+            // nord (Ancien Lanternier, échassiers). Les 3 balises ouvrent la porte de la chapelle.
+            var m = new MapDef { id = "marais", name = "Marais des Lanternes", level = 6, rows = MapMarais, musicAlt = "mystere", ambience = "ambiance_marais" };
+            m.exits['1'] = new ExitDef { map = "lisiere", spawn = '>' };
+            m.exits['2'] = new ExitDef
+            {
+                map = "chapelle", spawn = '<', cond = "flag:" + FlagBeacons,
+                lockMsg = "La porte est prise dans une brume froide. Il faut rallumer les trois balises.",
+                openMsg = "La brume se lève devant la porte de la chapelle."
+            };
+            m.npcs['n'] = "oriane";
+            m.props['y'] = "balise_sud"; m.props['q'] = "balise_est"; m.props['j'] = "balise_nord";
+            m.PropAt(9, 2, "coffre_nord");
+            m.PropAt(17, 8, "coffre_secret");
+            m.packs = new[]
+            {
+                new PackDef { mob = "echassier", cells = new[] { 9, 12, 10, 13, 9, 14 } },
+                new PackDef { mob = "crapaud", cells = new[] { 19, 12, 20, 14, 18, 14 } },
+                new PackDef { mob = "tourbier", cells = new[] { 28, 11 }, elite = true, trait = TraitRooted, eliteName = "Grand Tourbier" },
+                new PackDef { mob = "follet", cells = new[] { 26, 12, 27, 13, 29, 13 } },
+                new PackDef { mob = "echassier", cells = new[] { 17, 4, 18, 5, 18, 4 } },
+                new PackDef { mob = "lanternier", cells = new[] { 11, 2 }, elite = true, trait = TraitElder, eliteName = "Ancien Lanternier" }
+            };
+            Maps[m.id] = m;
+
+            // --- Chapelle engloutie (donjon, étage 1). La cloche tombée bouche la nef : on la contourne par un
+            // bas-côté (crapauds à l'ouest, lanterniers à l'est) jusqu'au chœur, où attend le Sonneur noyé.
+            var c = new MapDef { id = "chapelle", name = "Chapelle engloutie", level = 7, rows = MapChapelle, music = "crypte", ambience = "ambiance_crypte", restFlag = "prop_feu_veille", restMap = "crypte" };
+            c.exits['1'] = new ExitDef { map = "marais", spawn = '>' };
+            c.exits['2'] = new ExitDef
+            {
+                map = "crypte", spawn = '<', cond = "boss:sonneur",
+                lockMsg = "La cloche du Sonneur barre l'escalier.",
+                openMsg = "La cloche roule sur le côté : l'escalier est dégagé."
+            };
+            c.mobs['r'] = "sonneur";
+            c.props['z'] = "coffre_chapelle"; c.props['g'] = "page_ancel";
+            c.packs = new[]
+            {
+                new PackDef { mob = "echassier", cells = new[] { 8, 14 }, elite = true, trait = TraitFast, eliteName = "Échassier-roi" },
+                new PackDef { mob = "echassier", cells = new[] { 7, 13, 7, 15 } },
+                new PackDef { mob = "tourbier", cells = new[] { 23, 14, 24, 13 } },
+                new PackDef { mob = "crapaud", cells = new[] { 4, 6, 6, 7, 5, 8 } },
+                new PackDef { mob = "lanternier", cells = new[] { 25, 6, 27, 7 } }
+            };
+            Maps[c.id] = c;
+
+            // --- Puits des Lueurs (donjon, étage 2). Une galerie à colonnes (un tourbier devant, deux lanterniers
+            // derrière), puis la salle ronde de l'Avaleuse, qui ne s'éveille que quand un héros y entre.
+            var k = new MapDef { id = "crypte", name = "Puits des Lueurs", level = 8, rows = MapCrypte, music = "crypte", ambience = "ambiance_crypte", restFlag = "prop_feu_veille", restMap = "crypte" };
+            k.exits['1'] = new ExitDef { map = "chapelle", spawn = '>' };
+            k.mobs['x'] = "avaleuse";
+            k.props['j'] = "feu_veille"; k.props['g'] = "sceau_guetteur"; k.props['z'] = "coffre_boss";
+            k.packs = new[]
+            {
+                new PackDef { mob = "tourbier", cells = new[] { 10, 9 } },
+                new PackDef { mob = "lanternier", cells = new[] { 12, 8, 13, 10 } }
+            };
+            Maps[k.id] = k;
         }
     }
 }

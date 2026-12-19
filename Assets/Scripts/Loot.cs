@@ -104,17 +104,21 @@ namespace Brumeval
         public const int EliteMinLevel = 2;                 // pas d'élite tant que le héros contrôlé est de niveau 1
         public const float EliteScale = 1.3f, EliteHp = 3f, EliteAtk = 1.5f;
         public const int TraitNone = 0, TraitFast = 1, TraitEnrage = 2, TraitShield = 3, TraitVampire = 4, EliteTraitCount = 4;
+        // Traits réservés aux élites placées par le level-designer (jamais tirés au hasard) : « Enraciné » (ni
+        // recul ni étourdissement, carapace de vase), « Ancien » (appelle plus de follets). TraitMax = le dernier.
+        public const int TraitRooted = 5, TraitElder = 6, TraitMax = 6;
         public const float EliteFastMove = 1.35f, EliteFastInterval = 0.75f;    // Rapide : court et frappe plus vite
         public const float EliteEnrageAt = 0.5f, EliteEnrageInterval = 0.6f;    // Enragé : sous 50 % de PV, coups 40 % plus rapprochés
         public const float EliteShieldGuard = 0.6f;         // Bouclier : -60 % de dégâts tant qu'un compagnon de meute vit
         public const float EliteVampShare = 0.5f;           // Vampirique : se soigne de la moitié des dégâts infligés
-        public static readonly string[] TraitNames = { "", "Rapide", "Enragé", "Bouclier", "Vampirique" };
+        public static readonly string[] TraitNames = { "", "Rapide", "Enragé", "Bouclier", "Vampirique", "Enraciné", "Ancien" };
         // Adjectif ajouté au nom du monstre (masculin, féminin).
-        public static readonly string[] TraitAdjMasc = { "", "véloce", "enragé", "cuirassé", "assoiffé" };
-        public static readonly string[] TraitAdjFem = { "", "véloce", "enragée", "cuirassée", "assoiffée" };
+        public static readonly string[] TraitAdjMasc = { "", "véloce", "enragé", "cuirassé", "assoiffé", "enraciné", "ancien" };
+        public static readonly string[] TraitAdjFem = { "", "véloce", "enragée", "cuirassée", "assoiffée", "enracinée", "ancienne" };
         public static readonly Color[] TraitColors =
         {
-            Color.white, new Color(0.75f, 1f, 0.45f), new Color(1f, 0.42f, 0.32f), new Color(0.5f, 0.72f, 1f), new Color(0.82f, 0.45f, 0.92f)
+            Color.white, new Color(0.75f, 1f, 0.45f), new Color(1f, 0.42f, 0.32f), new Color(0.5f, 0.72f, 1f), new Color(0.82f, 0.45f, 0.92f),
+            new Color(0.72f, 0.55f, 0.35f), new Color(0.7f, 0.6f, 1f)
         };
 
         // --- Relever un héros K.O.
@@ -156,7 +160,8 @@ namespace Brumeval
                 var d = kv.Value;
                 if (EquipSlot(d.kind) < 0) continue;
                 if (d.baseLv > 0) genBases.Add(d);
-                if (d.rarity >= RarUnique) uniques.Add(d);
+                // Les objets d'un seul endroit (coffre secret, boss du Marais) ne sortent pas des tirages.
+                if (d.rarity >= RarUnique && !d.fixedDrop) uniques.Add(d);
             }
             foreach (var c in Classes)
             {
@@ -656,7 +661,9 @@ namespace Brumeval
             var b = new GameObject("image");
             b.transform.SetParent(go.transform, false);
             var sr = b.AddComponent<SpriteRenderer>();
-            var art = Art.UiSprite("case", Size, 0.3f);
+            // L'image du coffre fermé ; à défaut, la case d'objet de l'interface, posée au sol.
+            var art = Art.UiSprite("coffre_ferme", Size, 0.3f);
+            if (art == null) art = Art.UiSprite("case", Size, 0.3f);
             if (art != null) sr.sprite = art;
             else
             {

@@ -15,9 +15,14 @@ Bêta web : https://nicolasbernardini15-dot.github.io/brumeval-web/ (jouée sur 
 - `Assets/Scripts` : tout le jeu. Il se construit seul au lancement (`Game.Boot`), aucune scène à préparer.
   - `Database.cs` : tout le contenu (classes, compétences, monstres, objets, quêtes, PNJ, cartes). Ajouter du contenu = ajouter des données ici.
   - `MapData.cs` : grilles de collision 32 x 18, **générées** par `tools/maps.py` (ne pas modifier à la main).
-  - `World.cs` (cartes, PNJ), `Actor.cs` (héros, monstres, IA, compétences), `Game.cs` (groupe, quêtes, objets, sauvegarde PlayerPrefs, musique), `Hud.cs` (interface IMGUI tactile), `Art.cs` (images), `Fx.cs` (effets), `InputBridge.cs` (tactile + clavier).
-- `Assets/Resources/Sprites` : `heros_<classe>.png` (feuille 2x2 : face, dos, gauche, droite), `monstre_<id>.png`, `pnj_<id>.png`, `carte_<zone>.png` (carte peinte d'un seul tenant, 16:9).
-- `Assets/Resources/Music/<nom>.ogg` : titre, village, auberge, lisiere, mystere, crypte, boss, victoire.
+  - `MapData.cs` se régénère par `python3 tools/maps.py` (5 cartes : brumeval, lisiere, marais, chapelle, crypte). Le script vérifie, carte par carte, PNJ, objets à toucher, sorties, meutes et boss.
+  - `World.cs` (cartes, PNJ, objets à toucher `Prop`, brume des sorties fermées `ExitGate`), `Actor.cs` (héros, monstres, IA, compétences, coup de base en 3 temps, attaques annoncées des monstres), `Game.cs` (groupe, quêtes, objets, drapeaux, sauvegarde PlayerPrefs, musique), `Hud.cs` (interface IMGUI tactile), `Art.cs` (images), `Fx.cs` (effets en réserve d'objets, chiffres de dégâts, annonces au sol, tirs), `InputBridge.cs` (tactile + clavier).
+  - `Loot.cs` : butin (réglages, générateur d'objets à propriétés, butin au sol `GroundLoot`, coffre de l'auberge), élites, relèvement, emplacements de sauvegarde. Partie de `Database` (classe partielle).
+  - `Feel.cs` : toutes les valeurs du ressenti des combats (arrêt sur image, secousses, recul, flash, chiffres, poses, morts). Régler ici, pas dans `Actor`.
+- Tout fichier de `Assets/Resources` est facultatif : le code a un repli quand une image ou un son manque. Garder cette règle.
+- `Assets/Resources/Sprites` : `heros_<classe>.png` (feuille 2x2 : face, dos, gauche, droite), `heros_<classe>_marche1/2.png`, `heros_<classe>_attaque.png` (2x2 : armé de face, frappe de face, armé de profil droit, frappe de profil droit), `monstre_<id>.png`, `pnj_<id>.png`, `carte_<zone>.png` (carte peinte d'un seul tenant, 16:9), `fx_coups.png` (2x2 blanc à teinter), `flamme_balise.png`.
+- `Assets/Resources/UI` (cadres, cases, `coffre_ferme`, `coffre_ouvert`), `Assets/Resources/Icons` (`comp_<id>`, `obj_<id>`), `Assets/Resources/Sfx/<nom>.ogg`.
+- `Assets/Resources/Music/<nom>.ogg` : titre, village, auberge, lisiere, marais, mystere, crypte (chapelle et puits), boss, victoire.
 - `docs/` : version web compilée, publiée par GitHub Pages.
 
 ## Publier une version

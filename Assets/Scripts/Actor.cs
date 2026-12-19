@@ -212,6 +212,28 @@ namespace Brumeval
         bool winding;                 // en pleine préparation de son coup : un coup fort peut l'interrompre
         float staggerSafeUntil;       // après une interruption, il ne peut plus être interrompu pendant un moment
         bool eliteSeen;
+        // --- Marais : attaques spéciales, invocations, plongée, carapace
+        float[] skillAt;              // heure à laquelle chaque attaque spéciale du monstre redevient prête
+        float hopReadyAt;             // prochain saut en arrière d'un tireur
+        int addsDone;                 // vagues de renforts déjà appelées
+        bool bossEnraged;
+        public bool summoned;         // invoqué par un autre monstre : ni XP, ni butin, ni retour
+        public Actor owner;           // celui qui l'a invoqué : il s'éteint avec lui
+        public bool noReward;         // mort sans récompense (follet qui a explosé)
+        bool submerged;               // boss en pleine plongée : intouchable
+        int crustStep;                // quarts de PV déjà perdus par une élite « Enracinée »
+        float crustUntil;
+        string customName = "";
+        Vector2[] rainSpots;
+        static readonly Color SummonTint = new Color(0.78f, 0.6f, 1f);
+        static readonly Color FuseTint = new Color(1f, 0.45f, 0.35f);
+        static readonly Color SpitTint = new Color(1f, 0.7f, 0.35f);
+        static readonly Color CrustTint = new Color(0.62f, 0.48f, 0.32f);
+        static readonly Color VioletEdge = new Color(0.7f, 0.45f, 1f, 0.9f);
+        static readonly Color VioletFill = new Color(0.6f, 0.35f, 1f, 0.35f);
+        static readonly Color WaterEdge = new Color(0.5f, 0.8f, 1f, 0.9f);
+        static readonly Color WaterFill = new Color(0.35f, 0.65f, 1f, 0.35f);
+        static readonly Color BoltColor = new Color(0.72f, 0.6f, 1f, 1f);
         public DmgNumber dmgNum;      // chiffre de dégâts posé sur lui en ce moment (pour le cumul)
         // Compagnon en train de rattraper le héros contrôlé
         bool catchUp;
@@ -245,6 +267,14 @@ namespace Brumeval
 
         /// Sens du dernier coup reçu (de celui qui frappait vers ce combattant).
         public Vector2 HitDir { get { return hitDir; } }
+
+        /// Vrai quand l'image d'un monstre mort a fini de s'effacer (il peut être réutilisé pour une invocation).
+        public bool Gone { get { return dead && !dying; } }
+
+        /// Élite « Enracinée » (Grand Tourbier) : ni recul, ni étourdissement.
+        public bool Rooted { get { return elite && eliteTrait == Database.TraitRooted; } }
+
+        bool Elder { get { return elite && eliteTrait == Database.TraitElder; } }
 
         // ------------------------------------------------------------------ création
 
@@ -737,7 +767,7 @@ namespace Brumeval
         /// Étourdit pendant « seconds » (sans effet sur un Colosse).
         public void Stun(float seconds)
         {
-            if (seconds <= 0f || Time.time < colossusUntil) return;
+            if (seconds <= 0f || Time.time < colossusUntil || Rooted) return;
             stunUntil = Mathf.Max(stunUntil, Time.time + seconds);
         }
 
@@ -855,10 +885,11 @@ namespace Brumeval
 
             if (dead)
             {
-                if (team == Team.Enemy && !mob.boss)
+                if (team == Team.Enemy && !mob.boss && !summoned)
                 {
-                    // Pendant un combat de boss, les monstres ordinaires ne reviennent pas.
-                    if (g.bossActive != null) respawnAt = Mathf.Max(respawnAt, Time.time + BossRespawnHold);
+                    // Pendant un combat de boss, les monstres ordinaires ne reviennent pas ; ni à côté d'une balise
+                    // allumée (lieu sûr où souffler).
+                    if (g.bossActive != null || g.BeaconNear(home, Database.BeaconSafe)) respawnAt = Mathf.Max(respawnAt, Time.time + BossRespawnHold);
                     else if (Time.time >= respawnAt) Respawn();
                 }
                 return;
@@ -1067,6 +1098,7 @@ namespace Brumeval
                 if (f.dead || f.mob == null || f.mob.boss) continue;
                 if (s.slow > 0f) f.Slow(s.slow);
                 if (stuns) f.Stun(Database.BondStun);
+                if (f.mob.weight >= Database.TooHeavy || f.Rooted) continue;        // trop lourd pour être repoussé
                 if (away.sqrMagnitude < 0.0001f) away = facing;
                 // Vitesse de départ qui donne le recul voulu une fois amortie (les murs l'arrêtent, voir Push).
                 f.knock = away.normalized * (s.knockback * KnockDecay);
@@ -1340,7 +1372,9 @@ namespace Brumeval
             {
                 // Teinte : rouge bref sur un héros touché ; pour un monstre, le flash passe par-dessus.
                 Color c = casting ? castTint : tint;
+                if (Time.time < crustUntil) c = CrustTint;      // carapace de vase : bien visible
                 if (hit && (team == Team.Party || flash == null)) c = HeroHurt;
+                if (submerged) c = new Color(c.r, c.g, c.b, 0.12f);     // en plongée : on ne voit plus que son ombre
                 sr.color = c;
             }
             if (flash != null)
@@ -1379,7 +1413,7 @@ namespace Brumeval
                 if (eliteHalo.enabled != glowOn) eliteHalo.enabled = glowOn;
                 if (glowOn)
                 {
-                    Color hc = Database.TraitColors[Mathf.Clamp(eliteTrait, 0, Database.EliteTraitCount)];
+                    Color hc = Database.TraitColors[Mathf.Clamp(eliteTrait, 0, Database.TraitMax)];
                     eliteHalo.color = new Color(hc.r, hc.g, hc.b, 0.4f + 0.2f * Mathf.Sin(Time.time * 4f));
                 }
             }
@@ -1796,6 +1830,17 @@ namespace Brumeval
         void EnemyThink()
         {
             var g = Game.I;
+            // Un invoqué s'éteint avec celui qui l'a appelé.
+            if (summoned && owner != null && owner.dead) { Die(); return; }
+            if (mob.wakeX > 0 && target == null && !Taunted)
+            {
+                // Boss endormi : il ne s'éveille que quand un héros entre dans sa salle (ou le frappe).
+                bool inside = false;
+                for (int i = 0; i < g.party.Count; i++)
+                    if (!g.party[i].dead && g.party[i].Pos.x >= mob.wakeX - 0.5f) inside = true;
+                if (!inside) return;
+                g.Sfx(mob.sfxWake, null);
+            }
             if (Taunted) target = tauntBy;
             else if (!mob.boss && target != null && !target.dead) target = Preferred(target);
             if (target != null && (target.dead || (target.Pos - Pos).magnitude > 11f)) target = null;
@@ -1866,8 +1911,26 @@ namespace Brumeval
             if (mob.boss)
             {
                 if (!phase2 && hp < maxHp * mob.phase2At) EnterPhase2();
-                if (Time.time > nextSpecial && BossSpecial(d)) return;
+                // Le Cerf garde son combat d'origine (piétinement, charge) ; les boss du Marais ont leurs « skills ».
+                if (mob.skills == null && Time.time > nextSpecial && BossSpecial(d)) return;
             }
+            if (mob.addsAt != null && addsDone < mob.addsAt.Length && hp < maxHp * mob.addsAt[addsDone])
+            {
+                addsDone++;
+                StartCoroutine(CallAdds());
+            }
+            if (mob.enrageAt > 0f && !bossEnraged && hp < maxHp * mob.enrageAt)
+            {
+                // Dernier souffle : il accélère et rougit.
+                bossEnraged = true;
+                speed *= mob.enrageSpeed;
+                tint = Color.Lerp(Color.white, Database.TraitColors[Database.TraitEnrage], EnrageTintK);
+                Fx.Text(Pos + Vector2.up * 0.6f, mob.enrageMsg, new Color(1f, 0.45f, 0.35f), 0.42f);
+                Fx.Ring(Pos, 2.5f, new Color(1f, 0.35f, 0.25f, 0.5f), 0.4f);
+            }
+            if (mob.skills != null && MobSkills(d)) return;
+            if (mob.ai == Database.AiKamikaze) { KamikazeThink(d); return; }
+            if (mob.ai == Database.AiRanged) { RangedThink(d); return; }
 
             // Encerclement : à plusieurs sur la même cible, chacun vise sa place sur un anneau autour d'elle.
             // L'angle de départ est celui du premier monstre (il arrive donc tout droit) ; les suivants se placent
@@ -1904,8 +1967,597 @@ namespace Brumeval
                 Vector2 orbit = target.Pos + new Vector2(Mathf.Cos(oa), Mathf.Sin(oa)) * ringR;
                 if (World.Walkable(orbit, BodyRadius)) MoveToward(orbit, RingShuffle);
             }
-            else if (mob.windup > 0f) StartCoroutine(Bite(target));
-            else BasicAttack(target);
+            else StartBasic(target);
+        }
+
+        // ------------------------------------------------------------------ monstres du Marais
+
+        /// Lance le coup de base du monstre, selon sa forme : bond annoncé, coup de bec en ligne, tir lobé,
+        /// projectile lent, ou coup en cône (Sonneur).
+        void StartBasic(Actor t)
+        {
+            switch (mob.basic)
+            {
+                case Database.BasicLine: StartCoroutine(Peck(t)); break;
+                case Database.BasicLob: StartCoroutine(Spit(t)); break;
+                case Database.BasicBolt: StartCoroutine(Bolt(t)); break;
+                case Database.BasicCone:
+                    if (mob.basicSkill == null) { BasicAttack(t); break; }
+                    nextAttack = Time.time + MobInterval() + mob.basicSkill.delay;
+                    StartCoroutine(MobCone(mob.basicSkill));
+                    break;
+                default:
+                    if (mob.windup > 0f) StartCoroutine(Bite(t));
+                    else BasicAttack(t);
+                    break;
+            }
+        }
+
+        /// Direction numéro « n » d'un éventail de « count » directions centré sur « dir », espacées de « spread » degrés.
+        static Vector2 Fan(Vector2 dir, int n, int count, float spread)
+        {
+            if (count <= 1) return dir;
+            float a = (n - (count - 1) * 0.5f) * spread * Mathf.Deg2Rad;
+            float ca = Mathf.Cos(a), sa = Mathf.Sin(a);
+            return new Vector2(dir.x * ca - dir.y * sa, dir.x * sa + dir.y * ca);
+        }
+
+        /// Attente de la préparation d'un coup de base de monstre. Renvoie par « winding » resté vrai que rien ne
+        /// l'a interrompue : un étourdissement (ou une interruption par un coup fort) remet « winding » à faux.
+        IEnumerator WindUp(float seconds)
+        {
+            float e = 0f;
+            while (e < seconds)
+            {
+                if (!Halted)
+                {
+                    if (Time.time < stunUntil) { winding = false; yield break; }
+                    e += Time.deltaTime;
+                }
+                yield return null;
+            }
+        }
+
+        /// Tireur (Crapaud-falot, Lanternier) : il garde ses distances, bondit en arrière quand un héros arrive
+        /// sur lui, et tire quand son tour vient.
+        void RangedThink(float d)
+        {
+            Vector2 away = Pos - target.Pos;
+            away = away.sqrMagnitude > 0.0001f ? away.normalized : Vector2.down;
+            if (mob.hopAt > 0f && d < mob.hopAt && Time.time >= hopReadyAt)
+            {
+                // Saut en arrière : un recul qu'il se donne lui-même (les murs et l'eau l'arrêtent).
+                hopReadyAt = Time.time + mob.hopEvery;
+                knock = away * (mob.hopDist * KnockDecay);
+                punch = 0.14f;
+                return;
+            }
+            if (d > range) { MoveToward(target.Pos); return; }
+            if (mob.keep > 0f && d < mob.keep - 0.8f) Move(away, 0.8f);     // trop près : il recule
+            if (Time.time < nextAttack) return;
+            if (!target.TakeAttackToken()) return;
+            StartBasic(target);
+        }
+
+        /// Kamikaze (Follet de tourbe) : il fonce sur sa cible ; arrivé à portée, il s'arrête et allume sa mèche.
+        void KamikazeThink(float d)
+        {
+            if (d > range) { MoveToward(target.Pos); return; }
+            StartCoroutine(Fuse());
+        }
+
+        /// Embrasement du follet : il gonfle et rougit, un anneau rouge se remplit autour de lui, puis il explose.
+        /// Tué avant la fin, il s'éteint sans exploser (la mort arrête cette routine).
+        IEnumerator Fuse()
+        {
+            casting = true;
+            castTint = FuseTint;
+            castSx = 1.4f;
+            castSy = 1.4f;
+            castTilt = 0f;
+            Vector2 at = Pos;
+            Game.I.CombatSfx(mob.sfxBasic, null, null);
+            Fx.Zone(at, mob.fuseRadius, mob.fuseTime);
+            yield return Wait(mob.fuseTime);
+            Explode(at);
+        }
+
+        /// Explosion du follet : dégâts aux héros dans l'anneau, et une part aux autres monstres. Contre un boss
+        /// qui y est sensible (l'Avaleuse), elle l'étourdit : c'est la bonne réponse à ses follets.
+        void Explode(Vector2 at)
+        {
+            var g = Game.I;
+            float r2 = mob.fuseRadius * mob.fuseRadius;
+            g.CombatSfx(mob.sfxImpact, Database.SfxTrapBoom, null);
+            var heroes = g.party;
+            for (int i = 0; i < heroes.Count; i++)
+            {
+                var h = heroes[i];
+                if (h != null && !h.dead && (h.Pos - at).sqrMagnitude <= r2) g.Damage(this, h, 1f);
+            }
+            var others = g.mobs;
+            for (int i = 0; i < others.Count; i++)
+            {
+                var o = others[i];
+                if (o == null || o == this || o.dead || (o.Pos - at).sqrMagnitude > r2) continue;
+                if (g.Damage(this, o, mob.fuseAllies) <= 0f || o.dead) continue;
+                if (o.mob.fuseStun > 0f)
+                {
+                    o.stunUntil = Mathf.Max(o.stunUntil, Time.time + o.mob.fuseStun);
+                    Fx.Text(o.Pos + Vector2.up * 0.7f, o.mob.fem ? "Étourdie !" : "Étourdi !", new Color(1f, 0.95f, 0.6f), 0.45f);
+                }
+            }
+            Fx.Ring(at, mob.fuseRadius, new Color(mob.color.r, mob.color.g, mob.color.b, 0.6f), 0.35f);
+            Fx.Burst(at, mob.color, 8, 3.5f, 0.16f, 0.4f, 4f);
+            g.Shake(0.08f);
+            // Il s'est consumé : ni XP ni butin pour une explosion.
+            noReward = true;
+            hitDmg = 0f;
+            hitDir = Vector2.up;
+            Die();
+        }
+
+        /// Coup de bec (Échassier) : il replie le cou, une fine ligne rouge montre où il va piquer, puis il pique
+        /// en ligne. Un pas de côté suffit. Une élite pique sur deux lignes écartées.
+        IEnumerator Peck(Actor t)
+        {
+            casting = true;
+            winding = true;
+            castTint = WindupTint;
+            castSx = mob.windSx;
+            castSy = mob.windSy;
+            castTilt = 8f;
+            nextAttack = Time.time + MobInterval() + mob.windup;
+            Vector2 dir = (t.Pos - Pos).normalized;
+            if (dir.sqrMagnitude < 0.01f) dir = Vector2.down;
+            facing = dir;
+            Vector2 origin = Pos;
+            int lines = elite ? Mathf.Max(1, mob.eliteShots) : 1;
+            Game.I.CombatSfx(mob.sfxAnnounce, null, null);
+            for (int n = 0; n < lines; n++)
+                Fx.Line(origin, origin + Fan(dir, n, lines, mob.eliteSpread) * mob.shotLen, 0.22f, mob.windup);
+            yield return WindUp(mob.windup);
+            if (!winding) { casting = false; yield break; }
+            winding = false;
+            castTilt = -8f;
+            punch = 0.14f;
+            Game.I.CombatSfx(mob.sfxBasic, null, null);
+            var foes = Game.I.Foes(this);
+            for (int i = 0; i < foes.Count; i++)
+            {
+                var f = foes[i];
+                if (f == null || f.dead) continue;
+                for (int n = 0; n < lines; n++)
+                {
+                    if (!Fx.OnLine(origin, Fan(dir, n, lines, mob.eliteSpread), mob.shotLen, f.Pos, 0.3f + BodyRadius)) continue;
+                    Game.I.Damage(this, f, 1f);
+                    break;
+                }
+            }
+            // Il suit son coup d'un petit bond.
+            float e = 0f, jump = mob.lunge / LungeTime;
+            while (e < LungeTime)
+            {
+                if (!Halted)
+                {
+                    Push(dir * jump * Time.deltaTime);
+                    e += Time.deltaTime;
+                }
+                yield return null;
+            }
+            casting = false;
+        }
+
+        /// Crachat de vase (Crapaud-falot) : sa gorge gonfle, puis il crache en cloche là où se tient sa cible.
+        /// Le cercle rouge se remplit pendant le vol (voir LobShot).
+        IEnumerator Spit(Actor t)
+        {
+            casting = true;
+            winding = true;
+            castTint = SpitTint;
+            castSx = mob.windSx;
+            castSy = mob.windSy;
+            castTilt = 0f;
+            nextAttack = Time.time + MobInterval() + mob.windup;
+            if ((t.Pos - Pos).sqrMagnitude > 0.01f) facing = (t.Pos - Pos).normalized;
+            yield return WindUp(mob.windup);
+            if (!winding) { casting = false; yield break; }
+            winding = false;
+            Vector2 spot = t != null && !t.dead ? t.Pos : Pos + facing * 3f;
+            Game.I.CombatSfx(mob.sfxBasic, null, null);
+            LobShot.Spawn(this, Pos + Vector2.up * 0.3f, spot, mob.shotDelay, mob.shotRadius, 1f, mob.slowTime, mob.slowK, mob.puddleTime, mob.sfxImpact);
+            punch = 0.12f;
+            casting = false;
+        }
+
+        /// Lueur froide (Lanternier) : il pointe sa perche, puis une boule lente part vers sa cible. Une élite en
+        /// tire trois en éventail.
+        IEnumerator Bolt(Actor t)
+        {
+            casting = true;
+            winding = true;
+            castTint = WindupTint;
+            castSx = mob.windSx;
+            castSy = mob.windSy;
+            castTilt = 0f;
+            nextAttack = Time.time + MobInterval() + mob.windup;
+            yield return WindUp(mob.windup);
+            if (!winding) { casting = false; yield break; }
+            winding = false;
+            Vector2 dir = t != null ? t.Pos - Pos : facing;
+            dir = dir.sqrMagnitude > 0.0001f ? dir.normalized : Vector2.down;
+            facing = dir;
+            int shots = elite ? Mathf.Max(1, mob.eliteShots) : 1;
+            for (int n = 0; n < shots; n++)
+                MobShot.Spawn(this, Pos + Vector2.up * 0.3f, Fan(dir, n, shots, mob.eliteSpread), mob.shotSpeed, range + 2f, 1f, BoltColor);
+            punch = 0.1f;
+            casting = false;
+        }
+
+        /// Choisit et lance une attaque spéciale prête (la première de la liste qui convient). Les attaques « de
+        /// fond » (lueurs relâchées par les bassins) partent sans interrompre le monstre. Renvoie vrai si le
+        /// monstre vient de commencer une attaque.
+        bool MobSkills(float d)
+        {
+            var list = mob.skills;
+            if (skillAt == null || skillAt.Length != list.Length)
+            {
+                // Premier engagement : chaque attaque attend son délai de départ.
+                skillAt = new float[list.Length];
+                for (int i = 0; i < list.Length; i++) skillAt[i] = Time.time + list[i].first;
+            }
+            for (int i = 0; i < list.Length; i++)
+            {
+                var s = list[i];
+                if ((s.phase == 1 && phase2) || (s.phase == 2 && !phase2)) continue;
+                if (Time.time < skillAt[i]) continue;
+                float every = phase2 && s.everyP2 > 0f ? s.everyP2 : s.every;
+                if (s.background)
+                {
+                    skillAt[i] = Time.time + every;
+                    Summon(s);
+                    continue;
+                }
+                if (Time.time < nextSpecial) continue;
+                if ((s.reach > 0f && d > s.reach) || d < s.minReach) continue;
+                if (s.kind == Database.SkSummon && Minions() >= s.max + (Elder ? 1 : 0))
+                {
+                    // Déjà entouré de tous ses follets : il réessaiera un peu plus tard.
+                    skillAt[i] = Time.time + 2f;
+                    continue;
+                }
+                skillAt[i] = Time.time + every;
+                nextSpecial = Time.time + s.delay + Database.SkillGap;
+                switch (s.kind)
+                {
+                    case Database.SkCone: StartCoroutine(MobCone(s)); break;
+                    case Database.SkRing: StartCoroutine(MobRing(s)); break;
+                    case Database.SkSummon: StartCoroutine(MobSummon(s)); break;
+                    case Database.SkRush: StartCoroutine(MobRush(s)); break;
+                    case Database.SkDive: StartCoroutine(MobDive(s)); break;
+                    default: StartCoroutine(MobRain(s)); break;
+                }
+                return true;
+            }
+            return false;
+        }
+
+        /// Coup d'une attaque spéciale sur un héros, avec ses suites : étourdissement, ralentissement, recul
+        /// (depuis « from »). Rien si le coup a été esquivé.
+        void Smite(Actor h, MobSkill s, Vector2 from)
+        {
+            if (Game.I.Damage(this, h, s.mult) <= 0f || h.dead) return;
+            if (s.stun > 0f) h.Stun(s.stun);
+            if (s.slow > 0f) h.Slow(s.slow, s.slowK);
+            if (s.knock > 0f && !h.Leaping)
+            {
+                Vector2 away = h.Pos - from;
+                if (away.sqrMagnitude < 0.0001f) away = facing;
+                h.knock = away.normalized * (s.knock * KnockDecay);
+            }
+        }
+
+        /// Attaque en cône (écrasement du Tourbier, volée du Sonneur, souffle de l'Avaleuse) : le cône rouge se
+        /// remplit, puis tout héros resté dedans prend le coup.
+        IEnumerator MobCone(MobSkill s)
+        {
+            casting = true;
+            castTint = BossCastTint;
+            castSx = 1.05f;
+            castSy = 1.05f;
+            castTilt = 7f;
+            Vector2 dir = target != null ? target.Pos - Pos : facing;
+            dir = dir.sqrMagnitude > 0.0001f ? dir.normalized : Vector2.down;
+            facing = dir;
+            Vector2 origin = Pos;
+            Game.I.CombatSfx(s.sfx, null, null);
+            Fx.Cone(origin, dir, s.radius, s.angle, s.delay);
+            yield return Wait(s.delay);
+            castTilt = -7f;
+            punch = 0.16f;
+            float minDot = Mathf.Cos(s.angle * 0.5f * Mathf.Deg2Rad);
+            var foes = Game.I.Foes(this);
+            for (int i = 0; i < foes.Count; i++)
+            {
+                var f = foes[i];
+                if (f == null || f.dead) continue;
+                Vector2 to = f.Pos - origin;
+                float fd = to.magnitude;
+                // Un héros collé au monstre est toujours dans le cône.
+                if (fd > s.radius + BodyRadius || (fd > 0.5f && Vector2.Dot(to / fd, dir) < minDot)) continue;
+                Smite(f, s, origin);
+            }
+            Game.I.Shake(0.08f);
+            yield return Wait(SlamRecover);
+            casting = false;
+        }
+
+        /// Attaque en anneau (glas du Sonneur) : une couronne rouge se remplit autour de lui, un disque bleu reste
+        /// sûr à ses pieds. En phase 2 : un second anneau, plus large, suit le premier.
+        IEnumerator MobRing(MobSkill s)
+        {
+            casting = true;
+            castTint = BossCastTint;
+            castSx = 1f;
+            castSy = 1.08f;
+            castTilt = 8f;
+            Vector2 origin = Pos;
+            bool twice = s.radius2 > 0f;
+            Game.I.CombatSfx(s.sfx, null, null);
+            Fx.Donut(origin, s.inner, s.radius, s.delay);
+            if (twice) Fx.Donut(origin, s.inner2, s.radius2, s.delay + s.gap);
+            Fx.Safe(origin, s.inner, s.delay + (twice ? s.gap : 0f));
+            yield return Wait(s.delay);
+            castSy = 1f;
+            castTilt = 0f;
+            RingHit(s, origin, s.inner, s.radius);
+            if (twice)
+            {
+                yield return Wait(s.gap);
+                Game.I.CombatSfx(s.sfx, null, null);
+                RingHit(s, origin, s.inner2, s.radius2);
+            }
+            yield return Wait(SlamRecover);
+            casting = false;
+        }
+
+        void RingHit(MobSkill s, Vector2 origin, float inner, float outer)
+        {
+            var g = Game.I;
+            var foes = g.Foes(this);
+            for (int i = 0; i < foes.Count; i++)
+            {
+                var f = foes[i];
+                if (f == null || f.dead) continue;
+                float fd = (f.Pos - origin).magnitude;
+                if (fd < inner || fd > outer) continue;
+                Smite(f, s, origin);
+            }
+            Fx.Ring(origin, outer, new Color(1f, 1f, 1f, 0.45f), 0.25f);
+            punch = 0.14f;
+            g.Shake(0.12f);
+        }
+
+        /// Ruée en ligne (gueule en avant de l'Avaleuse) : une bande rouge montre la trajectoire, puis le monstre
+        /// fonce jusqu'au bout ou jusqu'au premier mur. Tout héros traversé prend le coup, une seule fois.
+        IEnumerator MobRush(MobSkill s)
+        {
+            casting = true;
+            castTint = BossCastTint;
+            castSx = 1.08f;
+            castSy = 0.92f;
+            castTilt = 0f;
+            Vector2 dir = target != null ? target.Pos - Pos : facing;
+            dir = dir.sqrMagnitude > 0.0001f ? dir.normalized : Vector2.down;
+            facing = dir;
+            float len = 0f;
+            while (len < s.length && World.Walkable(Pos + dir * (len + 0.25f), BodyRadius)) len += 0.25f;
+            Game.I.CombatSfx(s.sfx, null, null);
+            Fx.Line(Pos, Pos + dir * (len + 0.4f), s.width, s.delay);
+            yield return Wait(s.delay);
+
+            var g = Game.I;
+            if (chargeHit == null) chargeHit = new bool[8];
+            for (int i = 0; i < chargeHit.Length; i++) chargeHit[i] = false;
+            g.Sfx("charge");
+            float done = 0f;
+            while (done < len)
+            {
+                if (!Halted)
+                {
+                    float step = Mathf.Min(mob.chargeSpeed * Time.deltaTime, len - done + 0.001f);
+                    Vector2 next = Pos + dir * step;
+                    if (!World.Walkable(next, BodyRadius)) break;
+                    transform.position = next;
+                    done += step;
+                    var foes = g.Foes(this);
+                    for (int i = 0; i < foes.Count && i < chargeHit.Length; i++)
+                    {
+                        var f = foes[i];
+                        if (chargeHit[i] || f.dead || (f.Pos - Pos).magnitude > s.width * 0.5f + BodyRadius + 0.3f) continue;
+                        chargeHit[i] = true;
+                        Smite(f, s, Pos);
+                    }
+                }
+                yield return null;
+            }
+            g.Shake(0.1f);
+            yield return Wait(ChargeRecover);
+            casting = false;
+        }
+
+        /// Plongée (Avaleuse) : elle s'enfonce dans le sol, intouchable. Un cercle rouge suit le héros contrôlé
+        /// pendant la première moitié de l'annonce, puis se fige : il suffit de bouger après. Elle jaillit là.
+        IEnumerator MobDive(MobSkill s)
+        {
+            var g = Game.I;
+            casting = true;
+            castTint = BossCastTint;
+            castSx = 1f;
+            castSy = 1f;
+            castTilt = 0f;
+            g.CombatSfx(s.sfx, null, null);
+            Fx.Ring(Pos, 1.8f, WaterFill, 0.4f);
+            submerged = true;
+            knock = Vector2.zero;
+            yield return Wait(Database.DiveSink);
+
+            Vector2 spot = Pos;
+            var lead = g.Leader;
+            if (lead != null && !lead.dead) spot = lead.Pos;
+            Transform mark = Fx.ZoneMoving(spot, s.radius, s.delay);
+            float e = 0f, follow = s.delay * 0.5f;
+            while (e < s.delay)
+            {
+                if (!Halted)
+                {
+                    e += Time.deltaTime;
+                    if (e < follow)
+                    {
+                        lead = g.Leader;
+                        if (lead != null && !lead.dead) spot = lead.Pos;
+                        if (mark != null) mark.position = spot;
+                    }
+                }
+                yield return null;
+            }
+
+            // Elle jaillit sous le cercle.
+            if (World.Walkable(spot, BodyRadius)) transform.position = spot;
+            submerged = false;
+            punch = 0.22f;
+            g.CombatSfx(s.sfx, null, null);
+            var foes = g.Foes(this);
+            for (int i = 0; i < foes.Count; i++)
+            {
+                var f = foes[i];
+                if (f != null && !f.dead && (f.Pos - spot).magnitude <= s.radius) Smite(f, s, spot);
+            }
+            Fx.Ring(spot, s.radius, new Color(1f, 1f, 1f, 0.55f), 0.3f);
+            Fx.Burst(spot, WaterEdge, 10, 3.5f, 0.16f, 0.45f, 8f);
+            g.Shake(0.14f);
+            yield return Wait(ChargeRecover);
+            casting = false;
+        }
+
+        /// Pluie de lueurs (Avaleuse, phase 2) : de petits cercles rouges autour des héros, puis des flammes y tombent.
+        IEnumerator MobRain(MobSkill s)
+        {
+            var g = Game.I;
+            casting = true;
+            castTint = BossCastTint;
+            castSx = 1f;
+            castSy = 1.06f;
+            castTilt = 6f;
+            g.CombatSfx(s.sfx, null, null);
+            if (rainSpots == null) rainSpots = new Vector2[8];
+            int count = Mathf.Clamp(s.count, 1, rainSpots.Length);
+            var heroes = g.party;
+            for (int n = 0; n < count; n++)
+            {
+                // Un cercle sur chaque héros debout, les autres semés autour d'eux.
+                Actor h = heroes.Count > 0 ? heroes[n % heroes.Count] : null;
+                Vector2 p = h != null && !h.dead ? h.Pos : Pos;
+                if (n >= heroes.Count) p += Random.insideUnitCircle * 2.4f;
+                rainSpots[n] = p;
+                Fx.Zone(p, s.radius, s.delay);
+            }
+            yield return Wait(s.delay);
+            castTilt = 0f;
+            for (int n = 0; n < count; n++)
+            {
+                Vector2 p = rainSpots[n];
+                for (int i = 0; i < heroes.Count; i++)
+                {
+                    var h = heroes[i];
+                    if (h != null && !h.dead && (h.Pos - p).magnitude <= s.radius) Smite(h, s, p);
+                }
+                Fx.Ring(p, s.radius, new Color(1f, 0.8f, 0.4f, 0.6f), 0.3f);
+                Fx.Particle(p + Vector2.up * 1.2f, Vector2.down * 4f, new Color(1f, 0.85f, 0.5f), 0.3f, 0.3f, 0f);
+            }
+            yield return Wait(0.3f);
+            casting = false;
+        }
+
+        /// Nombre d'invoqués de ce monstre encore debout.
+        int Minions()
+        {
+            var all = Game.I.mobs;
+            int n = 0;
+            for (int i = 0; i < all.Count; i++)
+                if (all[i] != null && all[i].summoned && !all[i].dead && all[i].owner == this) n++;
+            return n;
+        }
+
+        /// Appel des follets (Lanternier) : sa lanterne brille, un cercle violet se remplit à ses pieds, puis les
+        /// follets sortent de l'eau.
+        IEnumerator MobSummon(MobSkill s)
+        {
+            casting = true;
+            castTint = SummonTint;
+            castSx = 1f;
+            castSy = 1.06f;
+            castTilt = 0f;
+            Game.I.CombatSfx(s.sfx, null, null);
+            Fx.ZoneColor(Pos, 1.3f, s.delay, VioletEdge, VioletFill, true);
+            yield return Wait(s.delay);
+            Summon(s);
+            casting = false;
+        }
+
+        /// Fait apparaître les monstres d'une invocation, sans dépasser le nombre vivant permis : sur les cases
+        /// données (une par case), sinon autour de l'invocateur. Une élite « Ancienne » en appelle un de plus.
+        void Summon(MobSkill s)
+        {
+            MonsterDef md;
+            if (!Database.Monsters.TryGetValue(s.summon, out md)) return;
+            int bonus = Elder ? 1 : 0;
+            int alive = Minions(), max = s.max + bonus, count = s.count + bonus;
+            int pairs = s.cells != null ? s.cells.Length / 2 : 0;
+            for (int n = 0; n < count && alive < max; n++)
+            {
+                Vector2 p = Pos;
+                if (pairs > 0) p = World.CellPos(s.cells[(n % pairs) * 2], s.cells[(n % pairs) * 2 + 1]);
+                else
+                {
+                    for (int tries = 0; tries < 6; tries++)
+                    {
+                        Vector2 q = Pos + Random.insideUnitCircle.normalized * Random.Range(1f, 1.8f);
+                        if (!World.Walkable(q, BodyRadius) || !World.SameArea(Pos, q)) continue;
+                        p = q;
+                        break;
+                    }
+                }
+                Game.I.SpawnMinion(md, p, this);
+                alive++;
+            }
+        }
+
+        /// Renforts d'un boss (les noyés du Sonneur) : l'eau bouillonne un moment aux points d'arrivée, puis ils
+        /// sortent. Le boss continue de se battre pendant ce temps.
+        IEnumerator CallAdds()
+        {
+            MonsterDef md;
+            if (mob.addsCells == null || mob.addsCells.Length < 2 || !Database.Monsters.TryGetValue(mob.addsMob, out md)) yield break;
+            int pairs = mob.addsCells.Length / 2;
+            for (int n = 0; n < pairs; n++)
+                Fx.ZoneColor(World.CellPos(mob.addsCells[n * 2], mob.addsCells[n * 2 + 1]), 0.9f, Database.AddsBubble, WaterEdge, WaterFill, true);
+            if (mob.addsMsg.Length > 0) Game.I.hud.Toast(mob.addsMsg);
+            yield return Wait(Database.AddsBubble);
+            for (int n = 0; n < mob.addsCount; n++)
+                Game.I.SpawnMinion(md, World.CellPos(mob.addsCells[(n % pairs) * 2], mob.addsCells[(n % pairs) * 2 + 1]), this);
+        }
+
+        /// Fait de ce monstre (neuf, ou mort et réutilisé) l'invoqué de « caller », posé en « pos ».
+        public void BeSummoned(Vector2 pos, Actor caller)
+        {
+            summoned = true;
+            owner = caller;
+            home = pos;
+            Respawn();
+            pack = 0;
+            target = caller != null ? caller.target : null;
+            Fx.Ring(pos, 0.9f, new Color(mob.color.r, mob.color.g, mob.color.b, 0.6f), 0.35f);
         }
 
         /// Aggro de meute : les membres de la même meute encore sans cible, à moins de 5 cases, attaquent « who ».
@@ -1984,7 +2636,7 @@ namespace Brumeval
         /// interrompu pendant 2 s. Jamais un boss.
         void TryInterrupt()
         {
-            if (!winding || dead || mob == null || mob.boss || Time.time < staggerSafeUntil) return;
+            if (!winding || dead || mob == null || mob.boss || Rooted || Time.time < staggerSafeUntil) return;
             staggerSafeUntil = Time.time + Feel.InterruptStun + Feel.InterruptImmune;
             Stun(Feel.InterruptStun);
             Fx.Spark(Pos + Vector2.up * (halfH + 0.3f), 0.5f, Color.white, 0.2f);
@@ -2006,7 +2658,7 @@ namespace Brumeval
             }
             Fx.Ring(Pos, 3f, new Color(1f, 0.3f, 0.2f, 0.5f), 0.5f);
             g.Shake(0.2f);
-            g.Sfx("boss_phase");
+            g.Sfx(mob.sfxPhase2.Length > 0 ? mob.sfxPhase2 : "boss_phase", "boss_phase");
         }
 
         /// Choisit et lance une attaque spéciale. Renvoie faux si la cible est trop loin pour l'une comme pour l'autre.
@@ -2137,17 +2789,20 @@ namespace Brumeval
 
         /// Fait de ce monstre le chef d'élite de sa meute : plus gros, teinté, entouré d'un halo, nom complété
         /// (« Loup gris enragé »), x3 PV, x1,5 dégâts, et un trait (Database.Trait…).
-        public void MakeElite(int trait)
+        public void MakeElite(int trait, string fixedName)
         {
             if (mob == null || mob.boss || elite) return;
             elite = true;
-            eliteTrait = Mathf.Clamp(trait, Database.TraitFast, Database.EliteTraitCount);
+            customName = fixedName ?? "";
+            crustStep = 0;
+            eliteTrait = Mathf.Clamp(trait, Database.TraitFast, Database.TraitMax);
             enraged = false;
             shieldShown = false;
             baseScale *= Database.EliteScale;
             transform.localScale = new Vector3(baseScale, baseScale, 1f);
             string adj = (mob.fem ? Database.TraitAdjFem : Database.TraitAdjMasc)[eliteTrait];
-            displayName = mob.name + " " + adj;
+            // Une élite placée par le level-designer porte son propre nom (« Grand Tourbier »).
+            displayName = customName.Length > 0 ? customName : mob.name + " " + adj;
             Color tc = Database.TraitColors[eliteTrait];
             tint = Color.Lerp(Color.white, tc, EliteTintK);
             Recompute(true);
@@ -2201,7 +2856,7 @@ namespace Brumeval
         }
 
         /// Nom du trait de cette élite (« Rapide », « Bouclier »…), "" pour un monstre ordinaire.
-        public string TraitName { get { return elite ? Database.TraitNames[Mathf.Clamp(eliteTrait, 0, Database.EliteTraitCount)] : ""; } }
+        public string TraitName { get { return elite ? Database.TraitNames[Mathf.Clamp(eliteTrait, 0, Database.TraitMax)] : ""; } }
 
         /// Coup de base d'un monstre sur sa cible.
         public void BasicAttack(Actor t)
@@ -2932,7 +3587,7 @@ namespace Brumeval
         /// Renvoie faux si le coup a été esquivé (aucun effet d'impact à jouer).
         public bool TakeDamage(float dmg, Actor src, bool isCrit)
         {
-            if (dead) return false;
+            if (dead || submerged) return false;        // en plongée : rien ne la touche
             // Intouchable pendant une esquive, un bond ou Mille entailles.
             if (leaping || flurry || Time.time < dodgeUntil)
             {
@@ -2986,6 +3641,19 @@ namespace Brumeval
                 AlertPack(target != null ? target : src);   // un membre est frappé : toute la meute attaque
             }
             if (hp <= 0f) { Die(); return true; }
+            if (Rooted)
+            {
+                // Carapace de vase : à chaque quart de PV perdu, une croûte brune le protège quelques secondes.
+                int quarter = Mathf.FloorToInt((1f - hp / maxHp) * 4f);
+                if (quarter > crustStep)
+                {
+                    crustStep = quarter;
+                    crustUntil = Time.time + Database.CrustTime;
+                    Guard(Database.CrustTime, Database.CrustGuard);
+                    Fx.Text(Pos + Vector2.up * 0.5f, "Carapace de vase", new Color(0.85f, 0.7f, 0.5f), 0.36f);
+                    Fx.Ring(Pos, 1.4f, new Color(CrustTint.r, CrustTint.g, CrustTint.b, 0.6f), 0.3f);
+                }
+            }
             if (elite && eliteTrait == Database.TraitEnrage && !enraged && hp < maxHp * Database.EliteEnrageAt)
             {
                 // Élite « Enragée » : sous la moitié de ses PV, elle rougit et frappe plus vite (voir MobInterval).
@@ -3063,7 +3731,7 @@ namespace Brumeval
             reactTilt = tilt * (dir.x >= 0f ? -1f : 1f);
             reactT = 0f;
             // Recul : divisé par le poids, plafonné. Il partira à la fin de l'arrêt sur image (voir Update).
-            if (mob.weight > 0f)
+            if (mob.weight > 0f && !Rooted)
             {
                 float w = mob.weight + (elite ? Feel.EliteWeight : 0f);
                 float dist = Mathf.Min(Feel.KnockMax, Feel.Knock(kind, crit) * (lead ? 1f : Feel.KnockAllyMult) / w);
@@ -3114,6 +3782,8 @@ namespace Brumeval
             colossusUntil = 0f;
             burnUntil = 0f;
             winding = false;
+            submerged = false;
+            crustUntil = 0f;
             atkState = AtkNone;
             poseKind = PoseNone;
             lungeLeft = 0f;
@@ -3137,6 +3807,13 @@ namespace Brumeval
                 if (label != null) label.SetActive(false);
                 respawnAt = Time.time + RespawnDelay;
                 Game.I.OnKill(this);
+                // Ses invoqués s'éteignent avec lui : c'est lui qu'il fallait viser.
+                var all = Game.I.mobs;
+                for (int i = 0; i < all.Count; i++)
+                {
+                    var o = all[i];
+                    if (o != null && o != this && o.summoned && !o.dead && o.owner == this) o.Die();
+                }
             }
             else
             {
@@ -3225,6 +3902,14 @@ namespace Brumeval
             burst = false;
             winding = false;
             eliteSeen = false;
+            noReward = false;
+            submerged = false;
+            bossEnraged = false;
+            casting = false;
+            skillAt = null;
+            addsDone = 0;
+            crustStep = 0;
+            crustUntil = 0f;
             reactT = 10f;
             flashT = 10f;
             deformX = deformY = 1f;

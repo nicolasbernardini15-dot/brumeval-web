@@ -2,11 +2,13 @@
 # Une case = 1/32 de la largeur et 1/18 de la hauteur de l'image (64 x 64 px sur une image de 2048 x 1152).
 # '#' = obstacle (maison, mur, arbre, rocher, clôture, buisson dense), '~' = eau, '.' = sol (chemin, place, herbe).
 # Lettres = PNJ, boss, sorties ('1'), points d'arrivée ('@' nouvelle partie, '<' et '>' en venant d'une autre carte).
-# Les meutes de la Lisière sont dans Database.cs (MapDef.packs) : le script vérifie aussi leurs cases.
+# Les meutes sont dans Database.cs (MapDef.packs) : le script vérifie les cases de chaque meute sur SA carte.
+# Les objets à toucher (balises, coffres, pages : MapDef.props et PropAt) sont vérifiés comme les PNJ.
 #
 # Lancer depuis la racine du projet : python3 tools/maps.py
 # Le script vérifie, avec le vrai rayon du corps du héros (Actor.BodyRadius) et la vraie portée de dialogue
-# (Game.TalkRange), qu'on atteint à pied tous les PNJ, toutes les sorties, toutes les meutes et le boss.
+# (Game.TalkRange), qu'on atteint à pied, sur chaque carte, tous les PNJ et objets à toucher, toutes les sorties,
+# toutes les meutes de la carte et les boss.
 # MapData.cs n'est écrit que si tout passe.
 import os
 import re
@@ -63,6 +65,10 @@ VILLAGE = [
 # les lanternes ne bloquent pas (poteaux fins). Les buissons denses, la brume sous les arbres et les feuillages des
 # saules bloquent ; l'herbe, le sentier et la terre battue de l'arène sont praticables. Les recoins d'une case
 # entre les pierres levées (21,8 / 23,8 / 28,13 / 27,14) sont fermés : le Cerf ne doit coincer personne.
+# Sortie est vers le Marais (image retouchée le 19 déc. : les menhirs de droite ont disparu, un chemin part vers la
+# droite sur les lignes 10-11) : sortie « 2 » en 31,10-11, arrivée « > » en 28,10 quand on revient du Marais. Tant
+# que « Le Cerf blanc » n'est pas rendue, la brume ferme les cases 29-30, 9-12 (ExitDef.gate dans Database.cs) :
+# l'arène reste donc fermée pendant le combat.
 LISIERE = [
     "################################",  # 0
     "################################",  # 1
@@ -73,10 +79,10 @@ LISIERE = [
     "###.##........##################",  # 6
     "###.............################",  # 7
     "#########.........##############",  # 8
-    "#######...............#......###",  # 9
-    "#########.##.........#...x...###",  # 10
-    "######~~~~~#..##.....#.......###",  # 11
-    "######~~~~~~#................###",  # 12
+    "#######...............#.......##",  # 9
+    "#########.##.........#...x..>..2",  # 10
+    "######~~~~~#..##.....#.........2",  # 11
+    "######~~~~~~#.................##",  # 12
     "#####~~~~~~~~..##..........#####",  # 13
     "#####~###~~~##.####........#####",  # 14
     "################################",  # 15
@@ -84,7 +90,84 @@ LISIERE = [
     "################################",  # 17
 ]
 
-MAPS = {"Brumeval": VILLAGE, "Lisiere": LISIERE}
+# ---------------------------------------------------------------- Marais des Lanternes (specs/marais.md § 3)
+# Repères : cabane d'Oriane 1-4, 2-5 ; rive 1-6, 6-13 ; passerelle nord 5-8, 3-4 ; îlot nord 9-14, 2-5 ; chapelle
+# 19-30, 0-3 (porte 24-25, 3) ; parvis 19-29, 4-6 ; îlot est 25-30, 8-14 ; îlot du milieu (secret) 15-18, 7-9 ;
+# pierres plates 11-14, 9-10 ; îlot sud-ouest 8-12, 11-15 ; îlot sud 16-22, 11-15.
+# Lettres : n = Oriane, j q y = balises, z = coffres (îlot nord et îlot secret).
+MARAIS = [
+    "################################",  # 0
+    "################################",  # 1
+    "#####~~~~z.....~~~~#############",  # 2
+    "#####..........~~~~#####22######",  # 3
+    "#####.....j...................##",  # 4
+    "#####..~~...............>.....##",  # 5
+    "##..n..~~~~~~~~~~~~~~.........##",  # 6
+    "#......~~~~~~~~....~~~~~~~~..###",  # 7
+    "1......~~~~~~~~..z.~~~~~~......#",  # 8
+    "1.<....~~~~........~~~~~~....q.#",  # 9
+    "1......~~~~....~~~~~~~~~~......#",  # 10
+    "#............~~~.......~~......#",  # 11
+    "#....................y.........#",  # 12
+    "###....~.......................#",  # 13
+    "########.....~~~.......~~......#",  # 14
+    "########.....~~~.......~~~~~~###",  # 15
+    "########~~~~~~~~~~~~~~~~~~~~####",  # 16
+    "################################",  # 17
+]
+
+# ---------------------------------------------------------------- Chapelle engloutie (donjon, étage 1)
+# Narthex 3-28, 13-15 ; cloche tombée et gravats 8-23, 9-12 ; bas-côtés 3-7 et 24-28 ; transept 3-28, 4-5 ;
+# chœur (arène du Sonneur, 10 x 7 cases sans obstacle) 11-20, 2-8 ; canaux le long des murs (colonnes 2 et 29).
+# Lettres : r = le Sonneur noyé, z = coffre, g = page du journal.
+CHAPELLE = [
+    "################################",  # 0
+    "###############22###############",  # 1
+    "###z...####..........####...g###",  # 2
+    "###.....###.....>....###.....###",  # 3
+    "##~..........................~##",  # 4
+    "##~............r.............~##",  # 5
+    "##~.....###..........###.....~##",  # 6
+    "##~.....###..........###.....~##",  # 7
+    "##~.....###..........###.....~##",  # 8
+    "##~.....################.....~##",  # 9
+    "##~.....################.....~##",  # 10
+    "##~.....################.....~##",  # 11
+    "##~.....################.....~##",  # 12
+    "##~..........................~##",  # 13
+    "##~..........................~##",  # 14
+    "##~............<.............~##",  # 15
+    "###############..###############",  # 16
+    "###############11###############",  # 17
+]
+
+# ---------------------------------------------------------------- Puits des Lueurs (donjon, étage 2, boss)
+# Palier de l'escalier 1-5, 6-11 ; galerie à colonnes 6-13, 7-10 ; salle ronde 14-28, 2-15 (arène libre de
+# 13 x 10 cases, bassins dans les angles) ; porte scellée dans le mur est.
+# Lettres : x = l'Avaleuse de lueurs, j = feu de veille, g = sceau du Guetteur, z = coffre du boss.
+CRYPTE = [
+    "################################",  # 0
+    "################################",  # 1
+    "#################....z....######",  # 2
+    "###############~~.........~~####",  # 3
+    "##############~.............~###",  # 4
+    "##############...............###",  # 5
+    "#.....########...............###",  # 6
+    "1.......#..#.................###",  # 7
+    "1.<..................x.......###",  # 8
+    "#...........................g###",  # 9
+    "#..j....#..#.................###",  # 10
+    "#.....########...............###",  # 11
+    "##############...............###",  # 12
+    "##############~.............~###",  # 13
+    "###############~~.........~~####",  # 14
+    "#################.........######",  # 15
+    "################################",  # 16
+    "################################",  # 17
+]
+
+# Nom du tableau C# (Map<Nom>) -> grille. L'identifiant de la carte dans Database.cs est ce nom en minuscules.
+MAPS = {"Brumeval": VILLAGE, "Lisiere": LISIERE, "Marais": MARAIS, "Chapelle": CHAPELLE, "Crypte": CRYPTE}
 
 
 # ------------------------------------------------------------------ lecture des réglages du jeu
@@ -103,17 +186,43 @@ GAME = read("Assets/Scripts/Game.cs")
 DB = read("Assets/Scripts/Database.cs")
 BODY = const(ACTOR, "BodyRadius", 0.28)
 TALK = const(GAME, "TalkRange", 1.7)
-PACKS = [(mob, list(zip(*[iter(int(t) for t in cells.split(","))] * 2)))
-         for mob, cells in re.findall(r'PackDef \{ mob = "(\w+)", cells = new\[\] \{([^}]*)\}', DB)]
-NPC_LETTERS = set(re.findall(r"v\.npcs\['(\w)'\]", DB))
+# Dans BuildMaps, chaque carte est une variable : « var l = new MapDef { id = "lisiere", … » puis « l.packs = … »,
+# « l.npcs['a'] = … », « l.props['y'] = … », « l.PropAt(9, 2, …) », « l.mobs['x'] = … ». On range tout par carte.
+MAP_VARS = dict(re.findall(r'var (\w+) = new MapDef \{ id = "(\w+)"', DB))      # variable -> id de carte
+
+
+def per_map(pattern):
+    out = {}
+    for var, val in re.findall(pattern, DB):
+        if var in MAP_VARS:
+            out.setdefault(MAP_VARS[var], []).append(val)
+    return out
+
+
+PACKS = {}
+for var, body in re.findall(r'(\w+)\.packs = new\[\]\s*\{(.*?)\n\s*\};', DB, re.S):
+    if var not in MAP_VARS:
+        continue
+    PACKS[MAP_VARS[var]] = [(mob, list(zip(*[iter(int(t) for t in cells.split(","))] * 2)))
+                            for mob, cells in re.findall(r'PackDef \{ mob = "(\w+)", cells = new\[\] \{([^}]*)\}', body)]
+NPC_LETTERS = per_map(r"(\w+)\.npcs\['(\w)'\]")
+PROP_LETTERS = per_map(r"(\w+)\.props\['(\w)'\]")
+MOB_LETTERS = per_map(r"(\w+)\.mobs\['(\w)'\]")
+PROP_CELLS = {}
+for var, x, y in re.findall(r'(\w+)\.PropAt\((\d+), (\d+),', DB):
+    if var in MAP_VARS:
+        PROP_CELLS.setdefault(MAP_VARS[var], []).append((int(x), int(y)))
 
 
 # ------------------------------------------------------------------ vérifications
 def check(name, rows):
     """Renvoie la liste des problèmes de la carte (vide si tout va bien)."""
     problems = []
+    mid = name.lower()          # identifiant de la carte dans Database.cs
+    if mid not in MAP_VARS.values():
+        problems.append(f"{name} : aucune carte « {mid} » dans Database.cs (BuildMaps)")
     if len(rows) != H or any(len(r) != W for r in rows):
-        return [f"{name} : la grille doit faire {W} x {H} cases"]
+        return [f"{name} : la grille doit faire {W} x {H} cases"], [], []
     blocked = [[c in BLOCK for c in r] for r in rows]
 
     # 1. Parcours case par case (4 voisins, comme World.BuildAreas) depuis le point de départ.
@@ -166,29 +275,38 @@ def check(name, rows):
     report = []
     for y, r in enumerate(rows):
         for x, c in enumerate(r):
-            if name == "Brumeval" and c in NPC_LETTERS:
+            if c in NPC_LETTERS.get(mid, []) or c in PROP_LETTERS.get(mid, []) or (x, y) in PROP_CELLS.get(mid, []):
+                what = "PNJ" if c in NPC_LETTERS.get(mid, []) else "objet"
                 ok = near(x, y, TALK - 0.05)
-                report.append(f"PNJ {c} ({x},{y}) {'à portée de voix' if ok else 'HORS DE PORTÉE'}")
+                report.append(f"{what} {c} ({x},{y}) {'à portée' if ok else 'HORS DE PORTÉE'}")
                 if not ok:
-                    problems.append(f"{name} : PNJ {c} en {x},{y} impossible à rejoindre à {TALK} cases")
-            elif c == "1" or c in "<>@":
+                    problems.append(f"{name} : {what} {c} en {x},{y} impossible à rejoindre à {TALK} cases")
+            elif c in "12" or c in "<>@":
                 ok = stands_on(x, y)
                 report.append(f"case {c} ({x},{y}) {'atteinte' if ok else 'INATTEIGNABLE'}")
                 if not ok:
                     problems.append(f"{name} : case {c} en {x},{y} inatteignable avec le corps du héros")
-            elif c == "x":
+            elif c in MOB_LETTERS.get(mid, []):
                 ok = stands_on(x, y)
                 report.append(f"boss ({x},{y}) {'atteint' if ok else 'INATTEIGNABLE'}")
                 if not ok:
                     problems.append(f"{name} : boss en {x},{y} inatteignable")
-    if name == "Lisiere":
-        for k, (mob, cells) in enumerate(PACKS):
-            for (x, y) in cells:
-                if not (0 <= x < W and 0 <= y < H) or blocked[y][x]:
-                    problems.append(f"Lisiere : meute {k + 1} ({mob}) sur une case bloquée {x},{y}")
-                elif not stands_on(x, y):
-                    problems.append(f"Lisiere : meute {k + 1} ({mob}) en {x},{y} inatteignable")
-            report.append(f"meute {k + 1} {mob} x{len(cells)} {cells}")
+    # Les lettres attendues par Database.cs doivent toutes être dans la grille.
+    flat = "".join(rows)
+    for c in NPC_LETTERS.get(mid, []) + PROP_LETTERS.get(mid, []) + MOB_LETTERS.get(mid, []):
+        # Sur une carte à meutes, les lettres de monstres ordinaires ne sont pas dans la grille : seuls les boss y sont.
+        if c not in flat and not (c in MOB_LETTERS.get(mid, []) and mid in PACKS):
+            problems.append(f"{name} : la lettre « {c} » de Database.cs n'est pas dans la grille")
+    for (x, y) in PROP_CELLS.get(mid, []):
+        if blocked[y][x]:
+            problems.append(f"{name} : objet posé sur une case bloquée {x},{y}")
+    for k, (mob, cells) in enumerate(PACKS.get(mid, [])):
+        for (x, y) in cells:
+            if not (0 <= x < W and 0 <= y < H) or blocked[y][x]:
+                problems.append(f"{name} : meute {k + 1} ({mob}) sur une case bloquée {x},{y}")
+            elif not stands_on(x, y):
+                problems.append(f"{name} : meute {k + 1} ({mob}) en {x},{y} inatteignable")
+        report.append(f"meute {k + 1} {mob} x{len(cells)} {cells}")
 
     # 3. Passages d'une seule case (le corps y passe, mais il faut être aligné au doigt près).
     narrow = []

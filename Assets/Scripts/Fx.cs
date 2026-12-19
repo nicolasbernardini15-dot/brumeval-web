@@ -192,6 +192,93 @@ namespace Brumeval
             t.growSize = radius * 2f;
         }
 
+        /// Annonce ronde d'une autre couleur que le rouge (cercle violet d'une invocation, eau qui bouillonne,
+        /// disque bleu de la zone sûre). Renvoie l'objet : on peut le déplacer tant qu'il vit (cercle d'une
+        /// plongée, qui suit le héros puis se fige).
+        public static Transform ZoneColor(Vector2 pos, float radius, float life, Color edge, Color fill, bool grows)
+        {
+            var go = new GameObject("annonce zone");
+            go.transform.position = pos;
+            var eg = new GameObject("contour");
+            eg.transform.SetParent(go.transform, false);
+            eg.transform.localScale = Vector3.one * (radius / 0.4f);
+            var er = eg.AddComponent<SpriteRenderer>();
+            er.sprite = Art.Get("fx_anneau", Shape.Ring, Color.white);
+            er.color = edge;
+            er.sortingOrder = TelegraphOrder + 1;
+            var fl = new GameObject("remplissage");
+            fl.transform.SetParent(go.transform, false);
+            fl.transform.localScale = Vector3.one * (radius * 2f);
+            var fr = fl.AddComponent<SpriteRenderer>();
+            fr.sprite = Halo;
+            fr.color = fill;
+            fr.sortingOrder = TelegraphOrder;
+            var t = go.AddComponent<Telegraph>();
+            t.life = life;
+            if (grows)
+            {
+                t.grow = fl.transform;
+                t.growSize = radius * 2f;
+            }
+            return go.transform;
+        }
+
+        /// Cercle rouge d'une attaque qui suit sa cible (plongée) : renvoie l'objet à déplacer.
+        public static Transform ZoneMoving(Vector2 pos, float radius, float life)
+        {
+            return ZoneColor(pos, radius, life, new Color(1f, 0.25f, 0.15f, 0.9f), new Color(1f, 0.2f, 0.1f, 0.6f), true);
+        }
+
+        /// Annonce d'une attaque en cône : un secteur rouge à la taille réelle du coup, dont l'intérieur se
+        /// remplit depuis la pointe pendant « life » secondes.
+        public static void Cone(Vector2 pos, Vector2 dir, float radius, float angleDeg, float life)
+        {
+            var go = new GameObject("annonce cone");
+            go.transform.position = pos;
+            go.transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg);
+            var sector = Art.Sector(Mathf.RoundToInt(angleDeg));
+            var eg = new GameObject("contour");
+            eg.transform.SetParent(go.transform, false);
+            eg.transform.localScale = Vector3.one * (radius * 2f);
+            var er = eg.AddComponent<SpriteRenderer>();
+            er.sprite = sector;
+            er.color = new Color(1f, 0.25f, 0.15f, 0.3f);
+            er.sortingOrder = TelegraphOrder;
+            var fl = new GameObject("remplissage");
+            fl.transform.SetParent(go.transform, false);
+            var fr = fl.AddComponent<SpriteRenderer>();
+            fr.sprite = sector;
+            fr.color = new Color(1f, 0.2f, 0.1f, 0.5f);
+            fr.sortingOrder = TelegraphOrder + 1;
+            var t = go.AddComponent<Telegraph>();
+            t.life = life;
+            t.grow = fl.transform;
+            t.growSize = radius * 2f;
+        }
+
+        /// Annonce d'une attaque en anneau : couronne rouge de « inner » à « outer » cases, de plus en plus vive.
+        /// Le centre reste vide : c'est la zone sûre (voir Safe).
+        public static void Donut(Vector2 pos, float inner, float outer, float life)
+        {
+            if (outer <= 0.01f) return;
+            var go = new GameObject("annonce anneau");
+            go.transform.position = pos;
+            go.transform.localScale = Vector3.one * (outer * 2f);
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = Art.Annulus(inner / outer);
+            sr.color = new Color(1f, 0.2f, 0.12f, 0.55f);
+            sr.sortingOrder = TelegraphOrder;
+            var t = go.AddComponent<Telegraph>();
+            t.life = life;
+            t.pulse = sr;
+        }
+
+        /// Disque bleu de la zone sûre au pied d'un boss pendant son attaque en anneau : « colle-toi à lui ».
+        public static void Safe(Vector2 pos, float radius, float life)
+        {
+            ZoneColor(pos, radius, life, new Color(0.45f, 0.75f, 1f, 0.95f), new Color(0.3f, 0.6f, 1f, 0.35f), false);
+        }
+
         /// Annonce d'une charge ou d'un tir en ligne : bande au sol entre deux points, de plus en plus vive.
         /// Rouge pour un monstre, dorée (« ally ») pour un sort du groupe.
         public static void Line(Vector2 from, Vector2 to, float width, float life, bool ally = false)
@@ -702,6 +789,112 @@ namespace Brumeval
                 return;
             }
             transform.position = pos + to.normalized * step;
+        }
+    }
+
+    /// Projectile lent d'un monstre (lueur froide du Lanternier) : il file tout droit et touche le premier héros
+    /// sur sa route. Assez lent pour qu'un pas de côté l'évite. L'eau ne l'arrête pas ; les murs, si.
+    public class MobShot : MonoBehaviour
+    {
+        const float HitRadius = 0.45f;
+        Actor src;
+        Vector2 dir, from;
+        float speed, reach, mult;
+        string map;
+
+        public static void Spawn(Actor src, Vector2 pos, Vector2 dir, float speed, float reach, float mult, Color color)
+        {
+            var go = new GameObject("tir de monstre");
+            go.transform.position = pos;
+            go.transform.localScale = Vector3.one * 0.42f;
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = Art.Get("fx_projectile", Shape.Disc, Color.white, false);
+            sr.color = color;
+            sr.sortingOrder = 5500;
+            var p = go.AddComponent<MobShot>();
+            p.src = src;
+            p.dir = dir.sqrMagnitude > 0.0001f ? dir.normalized : Vector2.down;
+            p.from = pos;
+            p.speed = speed;
+            p.reach = reach;
+            p.mult = mult;
+            p.map = Game.I.mapId;
+        }
+
+        void Update()
+        {
+            var g = Game.I;
+            if (g == null || src == null || !g.started || g.mapId != map) { Destroy(gameObject); return; }
+            if (g.modal || Time.time < g.freezeUntil) return;
+            Vector2 at = transform.position;
+            at += dir * (speed * Time.deltaTime);
+            transform.position = at;
+            var heroes = g.party;
+            for (int i = 0; i < heroes.Count; i++)
+            {
+                var h = heroes[i];
+                if (h == null || h.dead || (h.Pos - at).sqrMagnitude > HitRadius * HitRadius) continue;
+                g.Damage(src, h, mult);
+                Fx.Ring(at, 0.6f, new Color(0.75f, 0.65f, 1f, 0.6f), 0.2f);
+                Destroy(gameObject);
+                return;
+            }
+            if ((at - from).magnitude >= reach || World.CellAt(at) == '#') Destroy(gameObject);
+        }
+    }
+
+    /// Tir lobé d'un monstre (crachat de vase du Crapaud-falot) : un cercle rouge marque l'endroit visé et se
+    /// remplit pendant le vol ; à l'arrivée, les héros restés dedans prennent le coup et sont ralentis, et une
+    /// flaque reste un moment au sol, qui ralentit aussi.
+    public class LobShot : MonoBehaviour
+    {
+        const float ArcHeight = 1.6f;
+        static readonly Color Mud = new Color(0.42f, 0.36f, 0.2f, 1f);
+        Actor src;
+        Vector2 from, to;
+        float delay, radius, mult, slowTime, slowK, puddle, t;
+        string sfx, map;
+
+        public static void Spawn(Actor src, Vector2 from, Vector2 to, float delay, float radius, float mult, float slowTime, float slowK, float puddle, string sfx)
+        {
+            var go = new GameObject("tir lobe");
+            go.transform.position = from;
+            go.transform.localScale = Vector3.one * 0.4f;
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = Art.Get("fx_projectile", Shape.Disc, Color.white, false);
+            sr.color = Mud;
+            sr.sortingOrder = 5500;
+            var p = go.AddComponent<LobShot>();
+            p.src = src; p.from = from; p.to = to; p.delay = Mathf.Max(0.1f, delay); p.radius = radius; p.mult = mult;
+            p.slowTime = slowTime; p.slowK = slowK; p.puddle = puddle; p.sfx = sfx;
+            p.map = Game.I.mapId;
+            Fx.Zone(to, radius, p.delay);
+        }
+
+        void Update()
+        {
+            var g = Game.I;
+            if (g == null || src == null || !g.started || g.mapId != map) { Destroy(gameObject); return; }
+            if (g.modal || Time.time < g.freezeUntil) return;
+            t += Time.deltaTime;
+            float k = Mathf.Clamp01(t / delay);
+            Vector2 flat = Vector2.Lerp(from, to, k);
+            transform.position = new Vector3(flat.x, flat.y + Mathf.Sin(k * Mathf.PI) * ArcHeight, 0f);
+            if (k < 1f) return;
+
+            g.CombatSfx(sfx, Database.SfxHit, null);
+            var heroes = g.party;
+            for (int i = 0; i < heroes.Count; i++)
+            {
+                var h = heroes[i];
+                if (h == null || h.dead || (h.Pos - to).magnitude > radius) continue;
+                if (g.Damage(src, h, mult) > 0f && !h.dead && slowTime > 0f) h.Slow(slowTime, slowK);
+            }
+            Fx.Ring(to, radius, new Color(Mud.r, Mud.g, Mud.b, 0.6f), 0.3f);
+            Fx.Burst(to, Mud, 6, 2.2f, 0.14f, 0.35f, 9f);
+            // La flaque : elle ralentit les héros qui la traversent (le lanceur est un monstre : ses « ennemis » sont le groupe).
+            if (puddle > 0f) GroundArea.Spawn(src, to, radius, puddle, new Color(Mud.r, Mud.g, Mud.b, 0.4f), 0f, 0f, slowK);
+            Destroy(gameObject);
         }
     }
 

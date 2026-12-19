@@ -101,6 +101,19 @@ namespace Brumeval
             }
         }
 
+        /// Ferme ou rouvre une case (brume devant une sortie). Appeler RebuildAreas ensuite.
+        public static void SetBlocked(int x, int row, bool closed)
+        {
+            if (blocked == null || x < 0 || x >= W || row < 0 || row >= H) return;
+            blocked[x, row] = closed;
+        }
+
+        /// Refait le découpage de la carte en parties reliées à pied (après l'ouverture d'un passage).
+        public static void RebuildAreas()
+        {
+            if (blocked != null) BuildAreas();
+        }
+
         /// Position (centre des cases) de la sortie qui mène à la carte « toMap ». Sert à la flèche d'objectif.
         public static bool ExitTo(string toMap, out Vector2 pos)
         {
@@ -143,6 +156,7 @@ namespace Brumeval
             exitCells.Clear();
             g.mobs.Clear();
             g.npcs.Clear();
+            g.props.Clear();
             g.ground.Clear();           // le butin au sol disparaît avec la carte
             g.chest = null;
         }
@@ -153,6 +167,7 @@ namespace Brumeval
             if (root != null) Object.Destroy(root);
             g.mobs.Clear();
             g.npcs.Clear();
+            g.props.Clear();
             g.ground.Clear();           // le butin au sol disparaît avec la carte
             g.chest = null;
             exitAcc.Clear();
@@ -237,6 +252,16 @@ namespace Brumeval
                         exitCells.Add(p);
                     }
 
+                    // Objet à toucher : désigné par sa case, sinon par sa lettre.
+                    string pid;
+                    PropDef pd;
+                    if ((map.propCells.TryGetValue(MapDef.CellKey(x, row), out pid) || map.props.TryGetValue(c, out pid)) && Database.Props.TryGetValue(pid, out pd))
+                    {
+                        var prop = Prop.Create(pd, p, g.flags.Contains(pd.flag));
+                        prop.transform.SetParent(root.transform, true);
+                        g.props.Add(prop);
+                    }
+
                     string eid;
                     if (map.npcs.TryGetValue(c, out eid))
                     {
@@ -267,6 +292,8 @@ namespace Brumeval
                     // trait tiré au hasard. Pas d'élite tant que le héros contrôlé est de niveau 1.
                     var lead = g.Leader;
                     bool wantElite = !md.boss && lead != null && lead.level >= Database.EliteMinLevel && Random.value < Database.EliteChance;
+                    // Élite placée par le level-designer : toujours là, avec son trait et son nom.
+                    if (pack.elite && !md.boss) wantElite = true;
                     for (int j = 0; j + 1 < pack.cells.Length; j += 2)
                     {
                         int x = pack.cells[j], row = pack.cells[j + 1];
@@ -282,7 +309,8 @@ namespace Brumeval
                         if (wantElite)
                         {
                             wantElite = false;
-                            m.MakeElite(Random.Range(Database.TraitFast, Database.EliteTraitCount + 1));
+                            if (pack.elite) m.MakeElite(pack.trait > 0 ? pack.trait : Random.Range(Database.TraitFast, Database.EliteTraitCount + 1), pack.eliteName);
+                            else m.MakeElite(Random.Range(Database.TraitFast, Database.EliteTraitCount + 1), "");
                         }
                     }
                 }
@@ -297,13 +325,55 @@ namespace Brumeval
                 m.transform.SetParent(root.transform, true);
             }
 
+            // Sorties fermées sous condition (brume de la Lisière, porte de la chapelle, escalier du Sonneur) : leurs
+            // cases, et les cases « gate », se comportent comme un mur tant que la condition n'est pas remplie.
+            foreach (var kv in map.exits)
+            {
+                var ex = kv.Value;
+                if (string.IsNullOrEmpty(ex.cond) || g.Cond(ex.cond)) continue;
+                var gate = ExitGate.Create(ex);
+                gate.transform.SetParent(root.transform, true);
+                for (int row = 0; row < H; row++)
+                    for (int x = 0; x < W; x++)
+                        if (cells[x, row] == kv.Key) gate.Close(x, row);
+                if (ex.gate != null)
+                    for (int j = 0; j + 1 < ex.gate.Length; j += 2) gate.Close(ex.gate[j], ex.gate[j + 1]);
+            }
+
             BuildAreas();
             BuildMiniMap();
             g.mapId = id;
+            // Le phare rallumé (fin de la démo) : sa flamme bleue brille au-dessus d'Orso.
+            if (g.Cond("quest:" + Database.ChapterEndQuest))
+            {
+                for (int i = 0; i < g.npcs.Count; i++)
+                    if (g.npcs[i].def.id == Database.LighthouseNpc) BlueLight(g.npcs[i].Pos);
+            }
             PlaceChest();
             g.PlaceParty(spawnPos);
             g.RefreshMarkers();
             g.OnMapReady();             // portail de ville : il se redresse là où il doit être sur cette carte
+        }
+
+        /// Flamme bleue du phare rallumé, au-dessus du gardien : elle brûle, mais elle ne chauffe pas.
+        public static void BlueLight(Vector2 keeper)
+        {
+            if (root == null) return;
+            var go = new GameObject("phare bleu");
+            go.transform.SetParent(root.transform, true);
+            go.transform.position = new Vector3(keeper.x, keeper.y + 2.1f, 0f);
+            var halo = new GameObject("lueur");
+            halo.transform.SetParent(go.transform, false);
+            halo.transform.localScale = new Vector3(5f, 5f, 1f);
+            var hr = halo.AddComponent<SpriteRenderer>();
+            hr.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
+            hr.color = new Color(0.35f, 0.6f, 1f, 0.55f);
+            hr.sortingOrder = 5400;
+            var sr = go.AddComponent<SpriteRenderer>();
+            var art = Art.Single("flamme_balise", 1.3f);
+            sr.sprite = art != null ? art : Art.Get("fx_flamme", Shape.Diamond, Color.white, false);
+            sr.color = new Color(0.45f, 0.7f, 1f, 1f);
+            sr.sortingOrder = 5401;
         }
 
         /// Coffre de l'auberge : posé sur la première case libre près de l'aubergiste (Database.ChestSpots), sans
@@ -543,6 +613,229 @@ namespace Brumeval
             nextMote = t + MoteEvery;
             Vector2 at = Pos + new Vector2(Random.Range(-0.45f, 0.45f), Random.Range(0.1f, Height * 0.7f));
             Fx.Dust(at, new Vector2(Random.Range(-0.3f, 0.3f), Random.Range(0.8f, 1.6f)), Mote);
+        }
+    }
+
+    /// Brume (ou obstacle) qui ferme une sortie tant qu'une condition n'est pas remplie. Elle bloque ses cases,
+    /// les couvre d'un voile qui ondule, dit pourquoi quand le héros bute dessus, et se lève toute seule dès que
+    /// la condition est remplie (quête rendue, balises allumées, boss vaincu).
+    public class ExitGate : MonoBehaviour
+    {
+        const float CheckEvery = 0.4f;
+        const float MsgRange = 1.5f, MsgEvery = 4f;
+        const float LiftTime = 1.2f;
+        static readonly Color Mist = new Color(0.72f, 0.7f, 0.86f, 0.85f);
+
+        ExitDef def;
+        readonly List<Vector2Int> closed = new List<Vector2Int>();
+        readonly List<SpriteRenderer> veils = new List<SpriteRenderer>();
+        float nextCheck, nextMsg, liftT = -1f;
+
+        public static ExitGate Create(ExitDef d)
+        {
+            var go = new GameObject("brume");
+            var gate = go.AddComponent<ExitGate>();
+            gate.def = d;
+            return gate;
+        }
+
+        /// Ferme la case (colonne, ligne) et la couvre de brume.
+        public void Close(int x, int row)
+        {
+            World.SetBlocked(x, row, true);
+            closed.Add(new Vector2Int(x, row));
+            var v = new GameObject("voile");
+            v.transform.SetParent(transform, false);
+            v.transform.position = World.CellPos(x, row);
+            v.transform.localScale = new Vector3(2.1f, 2.1f, 1f);
+            var sr = v.AddComponent<SpriteRenderer>();
+            sr.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
+            sr.color = Mist;
+            sr.sortingOrder = 5300;         // devant les personnages : on ne voit pas à travers
+            veils.Add(sr);
+        }
+
+        void Update()
+        {
+            var g = Game.I;
+            if (g == null || !g.started) return;
+            float now = Time.unscaledTime;
+            if (liftT >= 0f)
+            {
+                // La brume se lève : le voile s'efface, puis l'objet disparaît.
+                liftT += Time.deltaTime;
+                float a = Mist.a * Mathf.Clamp01(1f - liftT / LiftTime);
+                for (int i = 0; i < veils.Count; i++) veils[i].color = new Color(Mist.r, Mist.g, Mist.b, a);
+                if (liftT >= LiftTime) Destroy(gameObject);
+                return;
+            }
+            // Le voile ondule doucement.
+            for (int i = 0; i < veils.Count; i++)
+                veils[i].color = new Color(Mist.r, Mist.g, Mist.b, Mist.a * (0.82f + 0.18f * Mathf.Sin(now * 1.7f + i * 1.3f)));
+            if (now < nextCheck || g.modal) return;
+            nextCheck = now + CheckEvery;
+            if (g.Cond(def.cond))
+            {
+                for (int i = 0; i < closed.Count; i++) World.SetBlocked(closed[i].x, closed[i].y, false);
+                World.RebuildAreas();
+                liftT = 0f;
+                g.Sfx(Database.SfxMistLift, "quete");
+                if (def.openMsg.Length > 0) g.hud.ToastGold(def.openMsg, 3.5f);
+                return;
+            }
+            // Le héros bute dessus : on lui dit pourquoi c'est fermé (pas plus d'une fois toutes les 4 s).
+            var L = g.Leader;
+            if (L == null || L.dead || now < nextMsg || def.lockMsg.Length == 0) return;
+            for (int i = 0; i < closed.Count; i++)
+            {
+                if ((World.CellPos(closed[i].x, closed[i].y) - L.Pos).sqrMagnitude > MsgRange * MsgRange) continue;
+                nextMsg = now + MsgEvery;
+                g.hud.Toast(def.lockMsg);
+                break;
+            }
+        }
+    }
+
+    /// Objet à toucher posé sur la carte : balise ou feu de veille (une flamme s'allume dessus), coffre (fermé
+    /// puis ouvert), page ou gravure à lire. Rien n'est peint pour lui sur la carte, sauf les balises éteintes :
+    /// c'est lui qui pose la flamme, le coffre et le repère lumineux. Son nom s'affiche quand le héros approche.
+    public class Prop : MonoBehaviour
+    {
+        const float ShowName = 3.5f;
+        const float FlameSize = 0.95f, ChestSize = 0.9f;
+        const float CheckEvery = 0.5f;
+        static readonly Color Warm = new Color(1f, 0.8f, 0.4f, 1f);
+        static readonly Color Cold = new Color(0.45f, 0.7f, 1f, 1f);
+        static readonly Color Hint = new Color(0.75f, 0.85f, 1f, 1f);
+
+        public PropDef def;
+        public bool lit;                // balise ou feu allumé, coffre ouvert, page lue
+        public bool used;               // a déjà soigné le groupe pendant cette visite
+        public bool shown = true;       // faux tant que sa condition d'apparition n'est pas remplie
+        SpriteRenderer body, glow;
+        GameObject label;
+        float nextCheck, phase;
+
+        public Vector2 Pos { get { return transform.position; } }
+
+        bool IsFlame { get { return def.kind == Database.PropBeacon || def.kind == Database.PropFire; } }
+
+        public static Prop Create(PropDef d, Vector2 pos, bool isLit)
+        {
+            var go = new GameObject("objet " + d.id);
+            go.transform.position = pos;
+            var p = go.AddComponent<Prop>();
+            p.def = d;
+            p.phase = pos.x * 0.7f + pos.y;
+
+            var gl = new GameObject("lueur");
+            gl.transform.SetParent(go.transform, false);
+            p.glow = gl.AddComponent<SpriteRenderer>();
+            p.glow.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
+            p.glow.sortingOrder = Fx.GroundOrder;
+
+            var b = new GameObject("image");
+            b.transform.SetParent(go.transform, false);
+            p.body = b.AddComponent<SpriteRenderer>();
+            p.body.sortingOrder = 2000 - Mathf.RoundToInt(pos.y * 10f);
+
+            p.label = Art.WorldText(go.transform, d.name, new Color(1f, 0.92f, 0.7f), 0.26f, new Vector3(0f, 1.25f, 0f)).gameObject;
+            p.label.SetActive(false);
+            p.lit = isLit;
+            p.Dress();
+            // Un coffre de boss n'apparaît qu'une fois le boss vaincu.
+            if (d.cond.Length > 0 && !Game.I.Cond(d.cond)) p.Show(false);
+            return p;
+        }
+
+        void Show(bool on)
+        {
+            shown = on;
+            body.enabled = on;
+            glow.enabled = on;
+            if (!on) label.SetActive(false);
+        }
+
+        /// Allume la balise, ouvre le coffre, marque la page comme lue.
+        public void SetLit(bool on)
+        {
+            lit = on;
+            Dress();
+        }
+
+        /// Met l'image qui correspond à l'état : flamme (ou rien si éteint), coffre fermé ou ouvert.
+        void Dress()
+        {
+            var tr = body.transform;
+            tr.localScale = Vector3.one;
+            tr.localPosition = Vector3.zero;
+            body.color = Color.white;
+            if (IsFlame)
+            {
+                // La pierre de la balise est peinte sur la carte : on ne pose que la flamme, quand elle brûle.
+                var flame = Art.Single("flamme_balise", FlameSize);
+                if (flame != null) body.sprite = flame;
+                else
+                {
+                    body.sprite = Art.Get("fx_flamme", Shape.Diamond, Color.white, false);
+                    body.color = Warm;
+                    tr.localScale = Vector3.one * 0.45f;
+                }
+                tr.localPosition = new Vector3(0f, 0.55f, 0f);
+                body.enabled = lit && shown;
+                glow.transform.localScale = lit ? new Vector3(4.2f, 4.2f, 1f) : new Vector3(1.6f, 1.6f, 1f);
+            }
+            else if (def.kind == Database.PropChest)
+            {
+                var art = Art.UiSprite(lit ? "coffre_ouvert" : "coffre_ferme", ChestSize, 0.3f);
+                if (art != null) body.sprite = art;
+                else
+                {
+                    body.sprite = Art.Get("fx_coffre", Shape.Block, new Color(0.46f, 0.30f, 0.16f));
+                    tr.localScale = Vector3.one * 0.7f;
+                    if (lit) body.color = new Color(0.6f, 0.6f, 0.6f, 1f);
+                }
+                glow.transform.localScale = new Vector3(1.9f, 1.2f, 1f);
+            }
+            else
+            {
+                // Page, gravure : rien à poser (le lutrin et la porte sont peints), seulement le repère lumineux.
+                body.sprite = null;
+                glow.transform.localScale = new Vector3(1.5f, 1.5f, 1f);
+            }
+        }
+
+        void Update()
+        {
+            var g = Game.I;
+            if (g == null) return;
+            float now = Time.unscaledTime;
+            if (!shown)
+            {
+                if (now < nextCheck) return;
+                nextCheck = now + CheckEvery;
+                if (!g.Cond(def.cond)) return;
+                // Il apparaît (coffre du boss) : une onde dorée pour qu'on le remarque.
+                Show(true);
+                Dress();
+                Fx.Ring(Pos, 1.6f, new Color(1f, 0.85f, 0.4f, 0.7f), 0.6f);
+                return;
+            }
+            float beat = 0.5f + 0.5f * Mathf.Sin(now * 2.6f + phase);
+            Color tone = def.blue ? Cold : Warm;
+            if (IsFlame)
+            {
+                // Allumée : grande lueur chaude qui vacille. Éteinte : petit repère pâle, pour qu'on voie où toucher.
+                if (lit) glow.color = new Color(tone.r, tone.g, tone.b, 0.4f + 0.12f * beat);
+                else glow.color = new Color(Hint.r, Hint.g, Hint.b, 0.2f + 0.2f * beat);
+                if (lit) body.transform.localScale = new Vector3(1f + 0.05f * beat, 1f + 0.1f * (1f - beat), 1f);
+            }
+            else if (def.kind == Database.PropChest) glow.color = new Color(tone.r, tone.g, tone.b, lit ? 0.12f : 0.3f + 0.25f * beat);
+            else glow.color = new Color(Hint.r, Hint.g, Hint.b, lit ? 0.15f : 0.25f + 0.25f * beat);
+
+            var L = g.Leader;
+            bool near = L != null && (Pos - L.Pos).sqrMagnitude < ShowName * ShowName;
+            if (label.activeSelf != near) label.SetActive(near);
         }
     }
 

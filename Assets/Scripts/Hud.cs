@@ -51,7 +51,7 @@ namespace Brumeval
 
         // Rôle du gros bouton rond : attaquer, parler à un PNJ, ouvrir le coffre, ou relever un allié (il suffit
         // alors de rester à côté : le bouton montre seulement l'avancement).
-        public const int ActAttack = 0, ActTalk = 1, ActChest = 2, ActRevive = 3;
+        public const int ActAttack = 0, ActTalk = 1, ActChest = 2, ActRevive = 3, ActProp = 4;
 
         // ------------------------------------------------------------------ réglages d'interface
 
@@ -216,6 +216,10 @@ namespace Brumeval
         bool pAttack, pDodge, pPotion, pMana, pPortal, pMenu;
         readonly bool[] pSkill = new bool[3];
         int actionMode;                 // rôle du gros bouton (Act…), recalculé à chaque image
+        string actionVerb = "";         // mot du gros bouton près d'un objet à toucher (« Allumer », « Ouvrir », « Lire »)
+        // Échoppe ouverte : ce qu'elle vend et son nom (Ysolde au village, Oriane au marais)
+        string[] shopItems = Database.Shop;
+        string shopTitle = "Échoppe";
         string questLine = "";
         bool questMain;
         float nextQuestRefresh;
@@ -405,10 +409,10 @@ namespace Brumeval
             introPlaying = true;
             Say("Brumeval", new[]
             {
-                "Au bord de la forêt des Saules, un village vit sous la brume depuis toujours.",
-                "Chaque hiver, deux jeunes passent la Veille : une nuit de garde au phare-lanterne. Cette année, c'est votre tour.",
+                "Brumeval vit sous la brume depuis toujours. Une lanterne la tient à distance.",
+                "Chaque hiver, deux jeunes passent la Veille : une nuit de garde au phare. Cette année, c'est ton tour.",
                 "Mais ce matin, la lanterne s'est éteinte. Seule.",
-                "Maëlle l'Ancienne vous attend au nord-ouest du village. Suivez la flèche dorée et parlez-lui."
+                "Maëlle l'Ancienne t'attend au nord-ouest du village. Suis la flèche dorée."
             }, () => { introPlaying = false; g.RefreshMarkers(); });
         }
 
@@ -431,8 +435,10 @@ namespace Brumeval
             joyId = NoPointer;
         }
 
-        public void OpenShop()
+        public void OpenShop(NpcDef seller)
         {
+            shopItems = seller != null && seller.shop != null ? seller.shop : Database.Shop;
+            shopTitle = seller != null && seller.shopTitle.Length > 0 ? seller.shopTitle : "Échoppe";
             SetMode(Mode.Shop);
             g.Sfx(Feel.SfxUiOpen, "ui");
             sellArmed = false;
@@ -506,6 +512,9 @@ namespace Brumeval
             endPending = true;                              // le jeu attend pendant qu'on lit la récompense
             yield return new WaitForSecondsRealtime(EndDelay);
             yield return Fade(1f);
+            // Carton de fin sur fond noir, puis l'écran des chiffres de la partie.
+            ShowCard(Database.EndTitle, Database.EndCardBig, Database.EndCardTime);
+            yield return new WaitForSecondsRealtime(Database.EndCardTime);
             endValues[0] = TimeText(g.playTime);
             endValues[1] = g.party.Count > 0 ? g.party[0].level.ToString() : "-";
             endValues[2] = g.kills.ToString();
@@ -819,7 +828,15 @@ namespace Brumeval
                 var me = g.Leader;
                 float npcDist = npc != null && me != null ? (npc.Pos - me.Pos).magnitude : float.MaxValue;
                 float chestDist = g.ChestDistance();
-                if (chestDist <= Database.ChestRange && chestDist < npcDist) actionMode = ActChest;
+                // Objet à toucher (balise, coffre du marais, page) : même bouton, avec son verbe.
+                var prop = g.PropTarget();
+                float propDist = prop != null && me != null ? (prop.Pos - me.Pos).magnitude : float.MaxValue;
+                if (chestDist <= Database.ChestRange && chestDist < npcDist && chestDist <= propDist) actionMode = ActChest;
+                else if (prop != null && propDist < npcDist)
+                {
+                    actionMode = ActProp;
+                    actionVerb = prop.def.verb;
+                }
                 else if (npc != null) actionMode = ActTalk;
                 else if (g.ReviveTarget() != null) actionMode = ActRevive;
             }
@@ -1061,7 +1078,9 @@ namespace Brumeval
             texDiamond = Art.UiDiamond;
             texGlow = Art.UiGlow;
             texTitle = Art.Texture("carte_brumeval");
-            texEnd = Art.Texture("carte_lisiere");
+            // Fond de l'écran de fin : le Marais s'il est là, sinon la Lisière.
+            texEnd = Art.Texture("carte_marais");
+            if (texEnd == null) texEnd = Art.Texture("carte_lisiere");
 
             var light = new Color(0.92f, 0.92f, 0.96f);
             var ink = new Color(0.22f, 0.14f, 0.08f);
@@ -1747,11 +1766,11 @@ namespace Brumeval
             }
             // Gros bouton : « Attaque », ou (doré) « Parler » près d'un PNJ et « Coffre » près du coffre, ou (bleu
             // pâle) « Relever » à côté d'un allié K.O. — toujours quand aucun ennemi n'est proche.
-            if (actionMode == ActTalk || actionMode == ActChest)
+            if (actionMode == ActTalk || actionMode == ActChest || actionMode == ActProp)
             {
                 Disc(rAttack, Gold, pAttack, false, 0f);
                 Tint(texRing, Scaled(rAttack, 1.06f + 0.03f * Mathf.Sin(Time.unscaledTime * 5f)), Gold);
-                Shadow(rAttack, actionMode == ActTalk ? "Parler" : "Coffre", sDiscBig);
+                Shadow(rAttack, actionMode == ActTalk ? "Parler" : (actionMode == ActChest ? "Coffre" : actionVerb), sDiscBig);
             }
             else if (actionMode == ActRevive)
             {
@@ -2045,6 +2064,14 @@ namespace Brumeval
             var npcs = g.npcs;
             for (int i = 0; i < npcs.Count; i++)
                 Panel(new Rect(mr.x + npcs[i].Pos.x * sc - 2, mr.y + (World.H - 1 - npcs[i].Pos.y) * sc - 2, 4, 4), new Color(1f, 0.85f, 0.2f));
+            var props = g.props;
+            for (int i = 0; i < props.Count; i++)
+            {
+                // Balises, coffres, pages : bleu pâle tant qu'ils restent à toucher, doré une fois faits.
+                var pr = props[i];
+                if (pr == null || !pr.shown) continue;
+                Panel(new Rect(mr.x + pr.Pos.x * sc - 2, mr.y + (World.H - 1 - pr.Pos.y) * sc - 2, 4, 4), pr.lit ? new Color(1f, 0.8f, 0.4f) : new Color(0.6f, 0.85f, 1f));
+            }
             if (g.objValid && Mathf.Repeat(Time.unscaledTime, 0.8f) < 0.5f)
                 Tint(texDiamond, new Rect(mr.x + g.objPos.x * sc - 6, mr.y + (World.H - 1 - g.objPos.y) * sc - 6, 12, 12), Gold);
             if (L != null) Panel(new Rect(mr.x + L.Pos.x * sc - 3, mr.y + (World.H - 1 - L.Pos.y) * sc - 3, 6, 6), Color.white);
@@ -2081,7 +2108,7 @@ namespace Brumeval
                 var r = new Rect(vw * 0.5f - w * 0.5f, topY, w, 66);
                 Box(r, bxPanel);
                 var oldName = GUI.color;
-                if (eliteBar) GUI.color = Database.TraitColors[Mathf.Clamp(boss.eliteTrait, 0, Database.EliteTraitCount)];
+                if (eliteBar) GUI.color = Database.TraitColors[Mathf.Clamp(boss.eliteTrait, 0, Database.TraitMax)];
                 Shadow(new Rect(r.x, r.y + 3, r.width, 30), eliteBar ? eliteBarText : boss.mob.name, sBossName);
                 GUI.color = oldName;
                 var br = new Rect(r.x + 14, r.y + 36, r.width - 28, 20);
@@ -3425,7 +3452,7 @@ namespace Brumeval
                     GUI.Label(new Rect(32, y, lw - 40, 32), q.title + (pass == 1 ? g.Progress(q) : ""), sText);
                     if (pass == 1)
                     {
-                        GUI.Label(new Rect(32, y + 34, lw - 40, 52), q.summary, sSmall);
+                        GUI.Label(new Rect(32, y + 34, lw - 40, 52), g.Summary(q), sSmall);
                         y += 90f;
                     }
                     else y += 40f;
@@ -3561,7 +3588,7 @@ namespace Brumeval
             Rect a = Frame(new Rect(6f, 4f, vw - 12f, VH - 8f));
             var old = GUI.color;
             GUI.color = Gold;
-            Shadow(new Rect(a.x, a.y, Mathf.Max(60f, a.width - 250f), 44f), "Échoppe d'Ysolde", sWName);
+            Shadow(new Rect(a.x, a.y, Mathf.Max(60f, a.width - 250f), 44f), shopTitle, sWName);
             GUI.color = old;
             GoldLine(new Rect(a.xMax - 220f, a.y + 8f, 150f, 28f));
             if (CloseBtn(new Rect(a.xMax - 48f, a.y, 48f, 48f))) { CloseOverlay(); return; }
@@ -3584,9 +3611,9 @@ namespace Brumeval
             }
 
             float y1 = 34f;
-            for (int i = 0; i < Database.Shop.Length; i++)
+            for (int i = 0; i < shopItems.Length; i++)
             {
-                var d = Database.Item(Database.Shop[i]);
+                var d = Database.Item(shopItems[i]);
                 if (d == null) continue;
                 if (ShopRow(new Rect(0f, y1, colW, ShopRowH), d, d.price + " or", "Acheter", 0)) { g.Buy(d.id); sellArmed = false; }
                 y1 += ShopRowH + 6f;
@@ -3836,8 +3863,8 @@ namespace Brumeval
         void DrawChapterEnd()
         {
             DrawBackdrop(texEnd, 0.78f);
-            Shadow(new Rect(0, 56, vw, 84), "Fin du " + Database.ChapterLabel.ToLowerInvariant(), sTitle);
-            Shadow(new Rect(0, 140, vw, 40), Database.ChapterName, sCenter);
+            Shadow(new Rect(0, 56, vw, 84), Database.EndTitle, sTitle);
+            Shadow(new Rect(0, 140, vw, 40), Database.ChapterLabel + " — " + Database.ChapterName, sCenter);
 
             const float gap = 14f;
             float tw = Mathf.Min(260f, (vw - 40f - gap * 3f) / 4f);
@@ -3850,7 +3877,7 @@ namespace Brumeval
                 GUI.Label(new Rect(r.x + 6, r.y + 76, r.width - 12, 44), EndLabels[i], sCenterSmall);
             }
 
-            Shadow(new Rect(40, 366, vw - 80, 80), Database.ChapterTeaser, sCenter);
+            Shadow(new Rect(40, 358, vw - 80, 100), Database.ChapterTeaser, sCenter);
 
             float bw1 = 360f, bw2 = 260f, bx = vw * 0.5f - (bw1 + bw2 + 20f) * 0.5f;
             if (Btn(new Rect(bx, 476, bw1, 76), "Continuer à explorer")) { SetMode(Mode.Play); nextQuestRefresh = 0f; }
