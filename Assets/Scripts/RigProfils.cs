@@ -406,10 +406,13 @@ namespace Brumeval
             float f = r.force;
             float resp = Onde(r.t, HumRespHz);
             float pasS = Mathf.Sin(r.pas);
-            float rebond = (Mathf.Abs(pasS) - 0.5f) * HumRebond * r.marche;
+            // Marche faite par le squelette : seulement quand les jambes ne sont pas dessinées (PNJ, héros sans
+            // images de marche). Sinon elle se superposait aux images, hors cadence.
+            float pasM = r.marcheDessinee ? 0f : r.marche;
+            float rebond = (Mathf.Abs(pasS) - 0.5f) * HumRebond * pasM;
 
             // Bassin : rebond en 2 temps, léger roulis, moitié du recul ; il s'écrase sous un coup et à la mort.
-            r.Os(0, pasS * HumRoulis * D * r.marche - r.avantX * HumMortPenche * D * r.mort,
+            r.Os(0, pasS * HumRoulis * D * pasM - r.avantX * HumMortPenche * D * r.mort,
                 r.reculX * 0.4f, rebond + r.reculY * 0.4f - HumMortBas * r.mort,
                 1f + 0.04f * r.touche,
                 (1f - HumToucheEcrase * r.touche) * (1f - HumMortEcrase * r.mort));
@@ -430,15 +433,19 @@ namespace Brumeval
 
             // Tête : hoche doucement, rattrape le buste avec un temps de retard, part en arrière sous un coup.
             r.Os(2, Onde(r.t, HumHocheHz) * HumHoche * D * (1f - r.marche) - buste * 0.4f - r.reculX * HumToucheTete,
-                0f, Mathf.Abs(Mathf.Sin(r.pas - 0.6f)) * HumRebond * 0.3f * r.marche, 1f, 1f);
+                0f, Mathf.Abs(Mathf.Sin(r.pas - 0.6f)) * HumRebond * 0.3f * pasM, 1f, 1f);
 
-            // Cape et cheveux : ondulent au repos, traînent derrière en marchant, claquent à la frappe.
-            float c1 = Onde(r.t, HumCapeHz) * HumCape1 * D * (1f + r.marche);
-            float c2 = Onde(r.t, HumCapeHz, 1.1f) * HumCape2 * D * (1f + r.marche);
+            // Cape et cheveux : ondulent au repos, traînent derrière en marchant, claquent à la frappe. Avec des
+            // jambes dessinées, l'ondulation ne double plus en marchant : les pans descendent jusqu'aux hanches et
+            // tout le bas du corps se balançait de gauche à droite, vu de dos.
+            float c1 = Onde(r.t, HumCapeHz) * HumCape1 * D * (1f + pasM);
+            float c2 = Onde(r.t, HumCapeHz, 1.1f) * HumCape2 * D * (1f + pasM);
             if (r.deFace)
             {
-                // De face ou de dos : un pan de chaque côté, qui s'écartent en marchant et à la frappe.
-                float ecart = (HumCapeEcart * r.marche * Mathf.Abs(r.monte) + HumCapeFouet * r.frappe) * D;
+                // De face ou de dos : un pan de chaque côté, qui s'écartent en marchant et à la frappe. Avec des
+                // jambes dessinées, ils ne s'écartent plus en marchant (les hanches s'élargissaient pendant toute
+                // la marche vers le haut ou vers le bas).
+                float ecart = (HumCapeEcart * pasM * Mathf.Abs(r.monte) + HumCapeFouet * r.frappe) * D;
                 r.Os(3, c1 + r.traine * 0.8f - ecart, 0f, 0f, 1f, 1f);
                 r.Os(4, c2 + r.traine * 0.8f + ecart, 0f, 0f, 1f, 1f);
             }

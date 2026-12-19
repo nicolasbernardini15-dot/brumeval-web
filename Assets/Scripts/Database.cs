@@ -553,7 +553,7 @@ namespace Brumeval
         public const float PortalSafeRange = 7f;
 
         // --- Chapitre en cours et textes d'habillage
-        public const string Version = "Bêta 0.15";
+        public const string Version = "Bêta 0.15c";
         public const string GameTitle = "Les Veilleurs de Brumeval";
         public const string GameSubtitle = "Quand la lanterne s'éteint, quelque chose remonte de la crypte.";
         public const string ChapterLabel = "Chapitre 1";
@@ -568,6 +568,10 @@ namespace Brumeval
         public const string EndPicture = "fin_chapitre1";   // illustration de l'écran de fin (Sprites), facultative
         public const float EndCardTime = 4f;
         public const float ChapterCardTime = 1.8f;            // carton bref : on veut jouer
+        // Bêta 0.15c : quête de chasse finie (« Retourne voir Maëlle »), et rappel quand on bute sur une sortie
+        // fermée par une quête (brume de la Lisière) : ce qu'il manque pour passer.
+        public const float QuestDoneMsgLife = 6f;
+        public const float GateHintLife = 5f;
 
         // --- Bruitages génériques (fichiers dans Assets/Resources/Sfx). Liste des sons par classe : specs/sons-classes.md
         public const string SfxHit = "coup", SfxCrit = "critique", SfxHeal = "soin", SfxKill = "mort_monstre";

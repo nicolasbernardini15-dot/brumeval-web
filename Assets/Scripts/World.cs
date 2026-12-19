@@ -759,6 +759,9 @@ namespace Brumeval
                 if ((World.CellPos(closed[i].x, closed[i].y) - L.Pos).sqrMagnitude > MsgRange * MsgRange) continue;
                 nextMsg = now + MsgEvery;
                 g.hud.Toast(def.lockMsg);
+                // Bêta 0.15c : et ce qu'il manque pour passer (« Va rendre « Le Cerf blanc » à Maëlle. »).
+                string hint = g.GateHint(def.cond);
+                if (hint.Length > 0) g.hud.ToastGold(hint, Database.GateHintLife);
                 break;
             }
         }

@@ -76,16 +76,23 @@ namespace Brumeval
         const float LeaderPull = 2f;                // le héros contrôlé attire les monstres jusqu'à repérage + 2 cases
         const int LeaderFocusLevel = 3;             // jusqu'à ce niveau, ils le visent toujours en priorité
         // --- Marche des héros. Feuilles optionnelles heros_<classe>_marche1.png et _marche2.png (même format que la
-        // feuille de repos). Bêta 0.12 : le cycle n'alterne plus que marche1 et marche2 ; l'image de repos ne sert
-        // qu'à l'arrêt (retour iPhone : un héros immobile ne doit pas avoir l'air de marcher, et inversement).
-        // Remettre « vrai » pour retrouver l'ancien cycle repos, marche1, repos, marche2.
-        static readonly bool WalkRestBetween = false;
+        // feuille de repos). Cycle en 4 temps : marche1, passage, marche2, passage. L'image de « passage » est la
+        // case de la feuille de repos D'ORIGINE (heros_<classe>.png), jamais le profil immobile pieds joints : ses
+        // bras et son arme sont dessinés comme sur les images de marche, alors que le profil immobile les tient
+        // autrement (l'arme sauterait à chaque pas). Le profil pieds joints ne sert qu'à l'arrêt.
+        // Bêta 0.15c (retour iPhone : « de profil il glisse, de dos on dirait un canard ») : depuis la 0.12, le
+        // cycle n'alternait plus que marche1 et marche2. De profil, ces deux images ont presque la même silhouette
+        // (jambes écartées toutes les deux) : le héros semblait glisser. De dos, les deux genoux se levaient tour à
+        // tour sans jamais repasser par les pieds joints, et le squelette ajoutait son propre balancement du
+        // bassin, hors cadence : on aurait dit un canard.
         const float HeroUnits = 1.7f;               // taille d'une case de feuille de héros, en unités du monde
-        const float WalkFps = 8f;                   // images par seconde à la vitesse de référence
+        const float WalkFps = 8f;                   // images par seconde à la vitesse de référence (2 pas par cycle de 4 images)
         const float WalkRefSpeed = 3.6f;            // vitesse de marche normale d'un héros (cases par seconde)
         const float WalkRateMin = 0.6f, WalkRateMax = 1.5f;   // le cycle suit la vitesse réelle, dans ces limites
         const float WalkHold = 0.08f;               // un arrêt plus court que cela ne coupe pas le cycle (arrêt sur image)
-        const float BobPlain = 0.06f, BobAnimated = 0.02f;    // rebond de marche, réduit quand de vraies images existent
+        // Rebond de marche d'un acteur sans images de marche (forme provisoire). Avec de vraies images, aucun rebond
+        // ajouté : il n'était pas calé sur les pas et faisait flotter les pieds (l'image s'étire depuis la taille).
+        const float BobPlain = 0.06f;
 
         // --- Pierre tombale d'un héros K.O. (aucune image : une pierre grise faite d'une forme, et une lueur)
         const float TombW = 0.46f, TombH = 0.62f;
@@ -158,6 +165,7 @@ namespace Brumeval
         bool rigCast;                 // ce monstre préparait son coup à l'image précédente
         Sprite[] dirSprites;          // bas, haut, gauche, droite
         Sprite[] walk1, walk2;        // images de marche (même ordre), null si les fichiers n'existent pas
+        Sprite[] walkPass;            // image de passage du cycle de marche : feuille de repos d'origine (voir WalkFps)
         float stepT, lastMoveAt = -10f;
         bool wasMoving;
         bool flipWhenRight;           // monstres dessinés tournés vers la gauche
@@ -357,15 +365,19 @@ namespace Brumeval
                 // ils remplacent les cases gauche et droite de la feuille de repos. On travaille sur une copie,
                 // la feuille d'origine est partagée par tous les héros de la classe.
                 var sides = Art.SideSheet("heros_" + c.id + "_profil", HeroUnits);
-                if (sides != null) sheet = new[] { sheet[0], sheet[1], sides[0], sides[1] };
-                a.UseArt(sheet, null, 0.62f);
+                Sprite[] rest = sides != null ? new[] { sheet[0], sheet[1], sides[0], sides[1] } : sheet;
+                a.UseArt(rest, null, 0.62f);
+                // Passage du cycle de marche : la feuille d'origine, déjà en mémoire (aucun chargement de plus).
+                a.walkPass = sheet;
                 // Images de marche : chargées seulement pour les héros du groupe (mémoire de l'iPhone).
                 a.walk1 = Art.Sheet("heros_" + c.id + "_marche1", HeroUnits);
                 a.walk2 = Art.Sheet("heros_" + c.id + "_marche2", HeroUnits);
                 // Poses d'attaque (facultatives) : sans la feuille, les mêmes déformations se font sur l'image de repos.
                 a.atkSheet = Art.Sheet("heros_" + c.id + "_attaque", HeroUnits);
-                // Une seule des deux existe : on alterne simplement repos et cette image.
+                // Une seule des deux existe : on alterne simplement passage et cette image.
                 if (a.walk1 == null) { a.walk1 = a.walk2; a.walk2 = null; }
+                // Les jambes sont dessinées : le squelette ne rajoute pas sa marche à lui (bassin, rebond).
+                if (a.rig != null) a.rig.marcheDessinee = a.walk1 != null;
             }
             a.InitSkills();
             a.Recompute(true);
@@ -1242,11 +1254,12 @@ namespace Brumeval
             }
             else if (!dead)
             {
-                // Petite vie dans les sprites : rebond de marche et à-coup d'attaque.
+                // Petite vie dans les sprites : rebond de marche (seulement sans images de marche : les images
+                // dessinées portent déjà le mouvement) et à-coup d'attaque.
                 float moved = (Pos - lastPos).magnitude;
                 bool moving = moved > 0.002f && !leaping;       // en l'air, on ne marche pas
                 if (moving) walkT += Time.deltaTime * 13f;
-                float bob = moving ? Mathf.Abs(Mathf.Sin(walkT)) * (walk1 != null ? BobAnimated : BobPlain) : 0f;
+                float bob = moving && walk1 == null ? Mathf.Abs(Mathf.Sin(walkT)) * BobPlain : 0f;
                 if (walk1 != null) StepWalk(moving, moved);
                 punch = Mathf.MoveTowards(punch, 0f, Time.deltaTime * 1.2f);
                 float sx = baseScale * (1f + punch * 0.5f), sy = baseScale * (1f + bob + punch);
@@ -1497,20 +1510,16 @@ namespace Brumeval
             if (stepT >= 4f) stepT -= 4f * Mathf.Floor(stepT / 4f);
         }
 
-        /// Feuille à afficher maintenant : repos à l'arrêt, sinon une image de marche. Avec les deux feuilles de
-        /// marche, le cycle ne passe plus par l'image de repos (marche1, marche1, marche2, marche2 : le même
-        /// rythme de pas qu'avant). Avec une seule feuille, il faut bien alterner repos et marche.
+        /// Feuille à afficher maintenant : repos à l'arrêt (profils pieds joints compris), sinon le cycle en
+        /// 4 temps : passage, marche1, passage, marche2 (le premier pas commence sur marche1, voir StepWalk).
+        /// Le passage, c'est la feuille de repos d'origine, dessinée comme les images de marche (voir WalkFps).
         Sprite[] WalkSheet()
         {
             if (walk1 == null || !wasMoving || dead) return dirSprites;
             int f = (int)stepT;                     // quart du cycle, de 0 à 3
-            if (walk2 == null || WalkRestBetween)
-            {
-                if (f == 1) return walk1;
-                if (f == 3) return walk2 != null ? walk2 : walk1;
-                return dirSprites;
-            }
-            return f < 2 ? walk1 : walk2;
+            if (f == 1) return walk1;
+            if (f == 3) return walk2 != null ? walk2 : walk1;
+            return walkPass != null ? walkPass : dirSprites;
         }
 
         public void Move(Vector2 dir, float mult = 1f)

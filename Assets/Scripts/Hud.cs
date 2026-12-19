@@ -611,7 +611,14 @@ namespace Brumeval
 
         void Advance()
         {
-            if (lines.Count > 0) lines.Dequeue();
+            // Ligne trop longue pour la fenêtre : on passe d'abord à sa page suivante (HudLangue.cs).
+            if (lines.Count > 0 && DlgNextPage())
+            {
+                typed = 0f;
+                epoch++;
+                return;
+            }
+            if (lines.Count > 0) { lines.Dequeue(); DlgForgetLine(); }
             typed = 0f;
             epoch++;
             if (lines.Count > 0) { DlgNextLine(); return; }
@@ -1125,7 +1132,9 @@ namespace Brumeval
             if (q != null)
             {
                 questMain = q.main;
-                questLine = q.title + g.Progress(q);
+                // Bêta 0.15c : objectif atteint, quête pas encore rendue : on dit à qui la rendre, pas « (1/1) ».
+                string back = g.TurnInName(q);
+                questLine = back.Length > 0 ? q.title + " : voir " + back : q.title + g.Progress(q);
                 return;
             }
             // Rien en cours : on indique à qui parler pour la suite de l'histoire.
@@ -2447,14 +2456,15 @@ namespace Brumeval
             if (choiceOpts != null)
             {
                 if (Event.current.type != EventType.Repaint) return;
-                float h = 84 + choiceOpts.Length * 76;
-                float w = Mathf.Min(720f, vw - 40f);
-                var r = new Rect(vw * 0.5f - w * 0.5f, VH * 0.5f - h * 0.5f, w, h);
+                // Bêta 0.15c : même largeur que le parchemin, posée en bas au centre : l'action reste visible.
+                float h = ChoiceHead + choiceOpts.Length * ChoiceRow + ChoicePadBottom;
+                float w = DlgMaxWidth();
+                var r = new Rect(vw * 0.5f - w * 0.5f, Mathf.Max(DlgBottom, VH - DlgBottom - h), w, h);
                 Box(r, bxDark);
-                GUI.Label(new Rect(r.x, r.y + 12, r.width, 44), choiceTitle, sCenter);
+                GUI.Label(new Rect(r.x + 12, r.y + 12, r.width - 24, 44), choiceTitle, sCenter);
                 int picked = -1;
                 for (int i = 0; i < choiceOpts.Length; i++)
-                    if (Btn(new Rect(r.x + 30, r.y + 68 + i * 76, r.width - 60, 64), choiceOpts[i])) picked = i;
+                    if (Btn(new Rect(r.x + 30, r.y + ChoiceHead + i * ChoiceRow, r.width - 60, ChoiceBtnH), choiceOpts[i])) picked = i;
                 if (picked >= 0)
                 {
                     var cb = onChoice;
@@ -2469,7 +2479,8 @@ namespace Brumeval
 
             // Parchemin : nom du personnage, phrase qui s'écrit lettre par lettre, flèche qui pulse quand on peut
             // continuer. Chapitre 1 : récit sans nom, chant en italique, phrase des Échos en glyphes (HudLangue.cs).
-            var box = new Rect(14, VH - 214, vw - 28, 200);
+            // Bêta 0.15c : fenêtre centrée en bas, à la taille de son texte (DialogueBox, HudLangue.cs).
+            var box = DialogueBox();
             Box(box, bxParch);
             DrawDialogueLine(box);
         }
@@ -3835,8 +3846,10 @@ namespace Brumeval
                     GUI.Label(new Rect(28, y, lw - 36, 26), q.title + (pass == 1 ? g.Progress(q) : ""), sWRow);
                     if (pass == 1)
                     {
-                        GUI.color = Dim;
-                        GUI.Label(new Rect(28, y + 26, lw - 36, 40), g.Summary(q), sWSmall);
+                        // Bêta 0.15c : objectif atteint : la ligne dit à qui rendre la quête, en doré.
+                        string back = g.TurnInName(q);
+                        GUI.color = back.Length > 0 ? Gold : Dim;
+                        GUI.Label(new Rect(28, y + 26, lw - 36, 40), back.Length > 0 ? "Objectif atteint. Retourne voir " + back + "." : g.Summary(q), sWSmall);
                         y += 72f;
                     }
                     else y += 30f;

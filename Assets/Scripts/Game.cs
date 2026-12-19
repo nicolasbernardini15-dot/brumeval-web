@@ -1652,12 +1652,15 @@ namespace Brumeval
             int xpGain = md.xp * (m.elite ? Database.EliteXpMult : 1);
             foreach (var p in party) GainXp(p, xpGain);
 
+            QuestDef finished = null;       // quête de chasse que ce monstre vient de finir (message plus bas)
             foreach (var q in Database.Quests)
             {
                 if (St(q.id) != 1 || q.type != QuestType.Kill || q.target != md.id) continue;
+                bool wasDone = Complete(q);
                 int v = Mathf.Min(q.count, Prog(q.id) + 1);
                 qProg[q.id] = v;
                 hud.Toast(q.title + " : " + v + "/" + q.count);
+                if (!wasDone && Complete(q)) finished = q;
             }
 
             // Objets de quête (chapeaux de champignon, leurres de falot) : ils vont tout droit dans le sac, pour ne
@@ -1703,6 +1706,13 @@ namespace Brumeval
                 }
             }
             ChapterKill(m, firstKill);      // chapitre 1 : meutes de la nuit, Passeur, Ancel (GameChapitre1.cs)
+            // Bêta 0.15c : une quête de chasse finie le dit tout de suite, et dit à qui la rendre (après les
+            // messages du boss : c'est le plus récent, il reste à l'écran). Le suivi de quête le répète.
+            if (finished != null)
+            {
+                string back = TurnInName(finished);
+                if (back.Length > 0) hud.ToastGold("« " + finished.title + " » : objectif atteint. Retourne voir " + back + ".", Database.QuestDoneMsgLife);
+            }
             RefreshMarkers();
             UpdateObjective();
         }
@@ -2225,6 +2235,33 @@ namespace Brumeval
                 case QuestType.Do: return " (" + Mathf.Min(q.count, DoProgress(q)) + "/" + q.count + ")";
                 default: return " (" + Mathf.Min(Count(q.target), q.count) + "/" + q.count + ")";
             }
+        }
+
+        /// Quête en cours dont l'objectif est rempli (monstre vaincu, objets réunis) mais pas encore rendue : nom
+        /// du PNJ à qui la rendre, sinon "". Bêta 0.15c (retour iPhone : le Cerf vaincu, le joueur ne savait pas
+        /// qu'il fallait revenir voir Maëlle pour que la brume de l'est se lève).
+        public string TurnInName(QuestDef q)
+        {
+            if (q == null || q.type == QuestType.Talk || !Turnable(q)) return "";
+            NpcDef who;
+            return Database.Npcs.TryGetValue(q.turnIn, out who) ? who.name : "";
+        }
+
+        /// Ce qu'il manque pour ouvrir une sortie fermée par une quête (« quest:<id> ») : quête à rendre, à finir
+        /// ou à demander. "" si la condition est d'une autre sorte (la brume dit alors seulement son message).
+        public string GateHint(string cond)
+        {
+            if (string.IsNullOrEmpty(cond) || !cond.StartsWith("quest:") || cond.IndexOf('&') >= 0 || cond.IndexOf('|') >= 0) return "";
+            var q = Database.Quest(cond.Substring(6));
+            if (q == null || St(q.id) == 2) return "";
+            NpcDef who;
+            if (St(q.id) == 1)
+            {
+                string back = TurnInName(q);
+                if (back.Length > 0) return "Va rendre « " + q.title + " » à " + back + ".";
+                return "Il faut d'abord finir « " + q.title + " ».";
+            }
+            return Database.Npcs.TryGetValue(q.giver, out who) ? "Parle d'abord à " + who.name + "." : "";
         }
 
         /// Nombre de quêtes terminées (écran de fin de chapitre, onglet Quêtes).

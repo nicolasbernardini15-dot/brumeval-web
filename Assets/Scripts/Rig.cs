@@ -213,6 +213,10 @@ namespace Brumeval
         public float avantX;                // où est « devant » : -1 pour une image regard à gauche, sinon la visée
         public float visY;                  // visée, de bas en haut
         public bool deFace;                 // vue de face ou de dos (les deux pans de cape sont de chaque côté)
+        /// Posé par le jeu : les jambes sont dessinées image par image (héros avec marche1/marche2). Le squelette
+        /// ne rajoute alors pas sa propre marche (roulis du bassin, rebond) : elle n'était pas calée sur les
+        /// images et, les pieds étant fixés, elle tordait les hanches de côté (effet « canard » vu de dos).
+        public bool marcheDessinee;
         /// Vrai pendant un arrêt sur image ou un menu : l'animation se fige, l'affichage continue de suivre.
         public bool fige;
 

@@ -21,6 +21,34 @@ namespace Brumeval
         static readonly Color EchoInk = new Color(0.72f, 0.86f, 1f);            // lueur bleutée des glyphes en combat
         static readonly Color ParchInk = new Color(0.22f, 0.14f, 0.08f);
 
+        // --- Fenêtre de dialogue (bêta 0.15c, retour iPhone : le parchemin prenait toute la largeur de l'écran,
+        // même pour un mot). Elle est centrée, posée en bas (les commandes sont rangées pendant un dialogue) et
+        // n'est pas plus grande que son texte : l'action reste visible au-dessus.
+        const float DlgWidthK = 0.6f;                       // largeur au plus : 60 % de l'écran...
+        const float DlgWidthMin = 560f, DlgWidthMax = 980f; // ...bornée (sur un écran étroit : jamais plus que l'écran)
+        const float DlgWidthFit = 420f;                     // une phrase courte : la fenêtre rétrécit jusque-là
+        const float DlgHeightK = 0.4f;                      // hauteur au plus : 40 % de l'écran ; au-delà, des pages
+        const float DlgMinH = 96f;                          // place de la flèche « continuer »
+        const float DlgBottom = 16f;                        // écart avec le bas de l'écran
+        const float DlgPadX = 28f, DlgPadTop = 12f, DlgPadBottom = 14f;
+        const float DlgNameH = 48f;                         // nom du personnage et son trait, au-dessus du texte
+        const float DlgStoryTop = 10f;                      // récit sans nom : petit écart au-dessus du texte
+        const float DlgArrowRoom = 62f;                     // colonne de droite réservée à la flèche
+        const float DlgEchoTop = 22f, DlgEchoTr = 34f;      // phrase en glyphes : écart du haut, ligne de traduction
+        const float DlgSideMargin = 14f;                    // marge minimale de chaque côté de l'écran
+        const float ChoiceHead = 66f, ChoiceRow = 74f, ChoiceBtnH = 64f, ChoicePadBottom = 12f;     // fenêtre à choix
+
+        // Pages d'une ligne trop longue pour la fenêtre (calculées au premier dessin de la ligne).
+        readonly List<string> dlgPages = new List<string>();
+        readonly List<float> dlgPageH = new List<float>();
+        int dlgPage;
+        string dlgPagesSrc;
+        float dlgPagesW = -1f, dlgPagesMax = -1f;
+        // Largeur de la fenêtre pour tout le dialogue (mesurée une fois : elle ne change pas d'une ligne à l'autre).
+        float dlgFitW = -1f, dlgFitFor = -1f;
+        static readonly GUIContent dlgMeasure = new GUIContent();
+        GUIStyle sParchMeasure;
+
         // --- Dialogues : lignes spéciales. « #… » ou « (…) » : récit, sans nom, en italique. « ~… » : chanté, en
         // italique. « {e:id} » seule sur sa ligne : une phrase des Échos, en glyphes, sans nom.
         const int DlgSpeech = 0, DlgStory = 1, DlgSung = 2, DlgEcho = 3;
@@ -64,6 +92,10 @@ namespace Brumeval
             sEchoTr.clipping = TextClipping.Overflow;
             sParchItalic = new GUIStyle(sParch);
             sParchItalic.fontStyle = FontStyle.Italic;
+            // Mesure de la largeur naturelle d'une phrase (sur une seule ligne) : même police, sans retour à la ligne.
+            sParchMeasure = new GUIStyle(sParch);
+            sParchMeasure.wordWrap = false;
+            sParchMeasure.richText = false;
             sCarnetTitle = TextStyle(17, TextAnchor.UpperLeft, Color.white, true);
             sCarnetTitle.fontStyle = FontStyle.Bold;
         }
@@ -156,6 +188,10 @@ namespace Brumeval
             string raw = lines.Count > 0 ? lines.Peek() : null;
             if (ReferenceEquals(raw, dlgSrc)) return;
             dlgSrc = raw;
+            dlgPages.Clear();               // nouvelle ligne : ses pages seront mesurées au prochain dessin
+            dlgPageH.Clear();
+            dlgPagesSrc = null;
+            dlgPage = 0;
             dlgPhrase = null;
             dlgKind = DlgSpeech;
             dlgText = raw ?? "";
@@ -172,8 +208,149 @@ namespace Brumeval
             else if (raw[0] == '~') { dlgKind = DlgSung; dlgText = raw.Substring(1); }
         }
 
-        /// Texte à écrire lettre par lettre pour la ligne en cours (sans ses marques).
-        string DlgText { get { DlgParse(); return dlgText; } }
+        /// Texte à écrire lettre par lettre pour la ligne en cours (sans ses marques) : la page affichée si la ligne
+        /// est trop longue pour la fenêtre.
+        string DlgText
+        {
+            get
+            {
+                DlgParse();
+                if (dlgPages.Count > 0 && ReferenceEquals(dlgPagesSrc, dlgSrc)) return dlgPages[Mathf.Clamp(dlgPage, 0, dlgPages.Count - 1)];
+                return dlgText;
+            }
+        }
+
+        /// Ligne coupée en pages : passe à la page suivante (vrai), ou faux s'il n'y en a plus.
+        bool DlgNextPage()
+        {
+            DlgParse();
+            if (!ReferenceEquals(dlgPagesSrc, dlgSrc) || dlgPage >= dlgPages.Count - 1) return false;
+            dlgPage++;
+            return true;
+        }
+
+        /// La ligne en cours vient d'être retirée : on la relira entièrement (même si la suivante est le même texte).
+        void DlgForgetLine() { dlgSrc = null; }
+
+        /// Largeur maximale de la fenêtre de dialogue (et de la fenêtre à choix) : 60 % de l'écran, bornée.
+        float DlgMaxWidth()
+        {
+            return Mathf.Clamp(vw * DlgWidthK, Mathf.Min(DlgWidthMin, vw - DlgSideMargin * 2f), DlgWidthMax);
+        }
+
+        /// Largeur naturelle (sur une ligne) d'une ligne de dialogue brute, marques comprises.
+        float DlgNaturalWidth(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return 0f;
+            if (raw.Length > 4 && raw.StartsWith("{e:", System.StringComparison.Ordinal) && raw[raw.Length - 1] == '}')
+            {
+                var p = Database.Phrase(raw.Substring(3, raw.Length - 4));
+                if (p == null) return 0f;
+                float w = PhraseWidth(p, DialogueGlyph);
+                if (g != null && g.PhraseKnown(p) && p.trQuoted.Length > 0)
+                {
+                    sEchoTr.fontSize = 22;
+                    dlgMeasure.text = p.trQuoted;
+                    w = Mathf.Max(w, sEchoTr.CalcSize(dlgMeasure).x);
+                }
+                return w;
+            }
+            dlgMeasure.text = raw[0] == '#' || raw[0] == '~' ? raw.Substring(1) : raw;
+            return sParchMeasure.CalcSize(dlgMeasure).x;
+        }
+
+        /// Largeur de la fenêtre pour tout le dialogue : la plus longue de ses lignes (et le nom) sur une seule
+        /// ligne, entre DlgWidthFit et « wMax ». Mesurée une fois par dialogue (et si l'écran change de taille).
+        float DlgFitWidth(float wMax)
+        {
+            if (dlgFitW > 0f && Mathf.Approximately(dlgFitFor, wMax)) return dlgFitW;
+            float natural = 0f;
+            foreach (var raw in lines) natural = Mathf.Max(natural, DlgNaturalWidth(raw));
+            if (!string.IsNullOrEmpty(speaker))
+            {
+                dlgMeasure.text = speaker;
+                natural = Mathf.Max(natural, sParchName.CalcSize(dlgMeasure).x);
+            }
+            dlgFitFor = wMax;
+            dlgFitW = Mathf.Clamp(natural + DlgPadX + DlgArrowRoom, Mathf.Min(DlgWidthFit, wMax), wMax);
+            return dlgFitW;
+        }
+
+        /// Coupe la ligne en cours en pages qui tiennent dans « maxTextH » (texte large de « textW »), au premier
+        /// dessin de la ligne ou si l'écran change de taille. Une seule page dans presque tous les cas.
+        void DlgPaginate(float textW, float maxTextH)
+        {
+            bool sameLine = ReferenceEquals(dlgPagesSrc, dlgSrc);
+            if (sameLine && dlgPages.Count > 0 && Mathf.Approximately(dlgPagesW, textW) && Mathf.Approximately(dlgPagesMax, maxTextH)) return;
+            dlgPagesSrc = dlgSrc;
+            dlgPagesW = textW;
+            dlgPagesMax = maxTextH;
+            dlgPages.Clear();
+            dlgPageH.Clear();
+            var st = dlgKind == DlgSpeech ? sParch : sParchItalic;
+            string text = dlgText ?? "";
+            float h = DlgMeasure(st, text, textW);
+            if (h <= maxTextH || text.IndexOf(' ') < 0)
+            {
+                dlgPages.Add(text);
+                dlgPageH.Add(h);
+            }
+            else
+            {
+                // Mot à mot : on remplit chaque page tant qu'elle tient (une fois par ligne, pas à chaque image).
+                string[] words = text.Split(' ');
+                string page = words[0];
+                for (int i = 1; i < words.Length; i++)
+                {
+                    string next = page + " " + words[i];
+                    if (DlgMeasure(st, next, textW) > maxTextH)
+                    {
+                        dlgPages.Add(page);
+                        dlgPageH.Add(DlgMeasure(st, page, textW));
+                        page = words[i];
+                    }
+                    else page = next;
+                }
+                dlgPages.Add(page);
+                dlgPageH.Add(DlgMeasure(st, page, textW));
+            }
+            if (!sameLine) dlgPage = 0;
+            dlgPage = Mathf.Clamp(dlgPage, 0, dlgPages.Count - 1);
+        }
+
+        static float DlgMeasure(GUIStyle st, string text, float width)
+        {
+            dlgMeasure.text = text;
+            return st.CalcHeight(dlgMeasure, width);
+        }
+
+        /// Fenêtre de la ligne en cours : centrée, en bas, aussi haute que son texte (40 % de l'écran au plus),
+        /// aussi large que la plus longue ligne du dialogue (60 % de l'écran au plus).
+        Rect DialogueBox()
+        {
+            LangueStyles();
+            DlgParse();
+            float wMax = DlgMaxWidth();
+            float w = DlgFitWidth(wMax);
+            float hMax = VH * DlgHeightK;
+            float h;
+            if (dlgKind == DlgEcho)
+            {
+                // Les glyphes ne se coupent pas : la fenêtre s'élargit s'il le faut (jamais plus que l'écran).
+                w = Mathf.Min(Mathf.Max(w, PhraseWidth(dlgPhrase, DialogueGlyph) + DlgPadX * 2f), vw - DlgSideMargin * 2f);
+                bool tr = g.PhraseKnown(dlgPhrase) && dlgPhrase.trQuoted.Length > 0;
+                h = DlgEchoTop + DialogueGlyph * 1.65f + (tr ? DlgEchoTr : 0f) + DlgPadBottom;
+            }
+            else
+            {
+                bool named = dlgKind == DlgSpeech || dlgKind == DlgSung;
+                float head = DlgPadTop + (named ? DlgNameH : DlgStoryTop);
+                DlgPaginate(w - DlgPadX - DlgArrowRoom, hMax - head - DlgPadBottom);
+                h = head + dlgPageH[Mathf.Clamp(dlgPage, 0, dlgPageH.Count - 1)] + DlgPadBottom;
+            }
+            h = Mathf.Clamp(h, DlgMinH, Mathf.Max(DlgMinH, hMax));
+            return new Rect(vw * 0.5f - w * 0.5f, VH - DlgBottom - h, w, h);
+        }
 
         /// Une image de scène (Ancel qui retrouve son visage) au-dessus du parchemin, à partir de la ligne « fromLine »
         /// (0 = la première). À appeler juste après Say ; elle disparaît à la fin du dialogue.
@@ -190,6 +367,7 @@ namespace Brumeval
             scenePic = null;
             SayHook = null;
             dlgSrc = null;
+            dlgFitW = -1f;                  // nouveau dialogue : sa largeur sera mesurée sur ses lignes
         }
 
         /// Une ligne vient de passer (Advance) : numéro suivant, crochet éventuel.
@@ -214,27 +392,27 @@ namespace Brumeval
             bool named = dlgKind == DlgSpeech || dlgKind == DlgSung;
             if (named)
             {
-                GUI.Label(new Rect(box.x + 28, box.y + 12, box.width - 56, 36), speaker, sParchName);
-                Panel(new Rect(box.x + 28, box.y + 50, Mathf.Min(420f, box.width - 56), 2), new Color(0.42f, 0.26f, 0.12f, 0.7f));
+                GUI.Label(new Rect(box.x + DlgPadX, box.y + DlgPadTop, box.width - DlgPadX * 2f, 36), speaker, sParchName);
+                Panel(new Rect(box.x + DlgPadX, box.y + DlgPadTop + 38f, Mathf.Min(420f, box.width - DlgPadX * 2f), 2), new Color(0.42f, 0.26f, 0.12f, 0.7f));
             }
             if (dlgKind == DlgEcho)
             {
                 // Les glyphes, centrés, avec la glose des mots connus ; la traduction si la phrase est comprise.
                 float pw = PhraseWidth(dlgPhrase, DialogueGlyph);
                 float px = box.center.x - pw * 0.5f;
-                float used = DrawPhrase(px, box.y + 34f, dlgPhrase, DialogueGlyph, ParchInk, true);
+                float used = DrawPhrase(px, box.y + DlgEchoTop, dlgPhrase, DialogueGlyph, ParchInk, true);
                 if (g.PhraseKnown(dlgPhrase) && dlgPhrase.trQuoted.Length > 0)
                 {
                     var old = GUI.color;
                     GUI.color = new Color(0.45f, 0.28f, 0.1f);
                     sEchoTr.fontSize = 22;
-                    GUI.Label(new Rect(box.x + 20f, box.y + 34f + used + 4f, box.width - 40f, 30f), dlgPhrase.trQuoted, sEchoTr);
+                    GUI.Label(new Rect(box.x + 20f, box.y + DlgEchoTop + used + 4f, box.width - 40f, 30f), dlgPhrase.trQuoted, sEchoTr);
                     GUI.color = old;
                 }
             }
             else
             {
-                string line = dlgText;
+                string line = DlgText;      // la page en cours, si la ligne est trop longue pour la fenêtre
                 int n = Mathf.Min(line.Length, (int)typed);
                 if (n != typedN || !ReferenceEquals(line, typedSrc))
                 {
@@ -243,8 +421,9 @@ namespace Brumeval
                     // Le reste de la phrase est là mais invisible : les mots ne sautent pas d'une ligne à l'autre en s'écrivant.
                     typedText = n >= line.Length ? line : line.Substring(0, n) + "<color=#00000000>" + line.Substring(n) + "</color>";
                 }
-                float ty = named ? box.y + 60 : box.y + 34;
-                GUI.Label(new Rect(box.x + 28, ty, box.width - 90, box.yMax - ty - 12), typedText, dlgKind == DlgSpeech ? sParch : sParchItalic);
+                // Même place et même largeur que pour la mesure (DialogueBox) : le texte tient tout juste.
+                float ty = box.y + DlgPadTop + (named ? DlgNameH : DlgStoryTop);
+                GUI.Label(new Rect(box.x + DlgPadX, ty, box.width - DlgPadX - DlgArrowRoom, box.yMax - ty), typedText, dlgKind == DlgSpeech ? sParch : sParchItalic);
             }
             if (LineDone)
             {
