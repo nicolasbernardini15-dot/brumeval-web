@@ -170,6 +170,137 @@ namespace Brumeval
             return sp;
         }
 
+        // ------------------------------------------------------------------ images d'interface (bêta 0.8)
+        // Cadres, cases, boutons et silhouettes dans Assets/Resources/UI ; icônes de compétences (comp_<id>) et
+        // d'objets (obj_<id>) dans Assets/Resources/Icons. Chaque image est cherchée une seule fois ; une image
+        // absente est retenue comme telle (null) et l'interface garde alors son dessin de secours.
+
+        static readonly Dictionary<string, Texture2D> uiImages = new Dictionary<string, Texture2D>();
+        static readonly Dictionary<string, Texture2D> icons = new Dictionary<string, Texture2D>();
+        static int[] frameMargins;
+
+        /// Image d'interface Assets/Resources/UI/<name>. Null si elle n'existe pas.
+        public static Texture2D UiImage(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            Texture2D t;
+            if (uiImages.TryGetValue(name, out t)) return t;
+            t = Resources.Load<Texture2D>("UI/" + name);
+            if (t != null) t.wrapMode = TextureWrapMode.Clamp;      // pas de liseré du bord opposé sur une tranche
+            uiImages[name] = t;
+            return t;
+        }
+
+        /// Icône Assets/Resources/Icons/<name> (« comp_tourbillon », « obj_potion_soin »…). Null si elle n'existe pas.
+        public static Texture2D Icon(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            Texture2D t;
+            if (icons.TryGetValue(name, out t)) return t;
+            t = Resources.Load<Texture2D>("Icons/" + name);
+            if (t != null) t.wrapMode = TextureWrapMode.Clamp;
+            icons[name] = t;
+            return t;
+        }
+
+        /// Image d'interface posée dans le monde (portail). « units » = hauteur en cases, « pivotY » = hauteur du
+        /// point d'ancrage (0 = bas de l'image, 0,5 = centre). Null si l'image n'existe pas.
+        public static Sprite UiSprite(string name, float units, float pivotY)
+        {
+            string key = "ui:" + name + "@" + units + "@" + pivotY;
+            Sprite sp;
+            if (cache.TryGetValue(key, out sp)) return sp;
+            var t = UiImage(name);
+            if (t != null) sp = Sprite.Create(t, new Rect(0, 0, t.width, t.height), new Vector2(0.5f, pivotY), t.height / units);
+            cache[key] = sp;
+            return sp;
+        }
+
+        /// Copie d'une image d'interface avec un rond découpé : « keepInside » garde seulement l'intérieur du rond
+        /// (tourbillon du portail), sinon le rond devient un trou (cadre de portrait : le visage se voit à travers).
+        /// Centre « cx, cy » en parts de l'image, depuis le coin haut-gauche ; « radius » et « feather » (bord
+        /// adouci) en parts de la largeur. Faite une fois par « key », hors du dessin de l'interface : l'image
+        /// d'origine n'est pas lisible depuis le code, on la recopie donc en passant par la carte graphique.
+        /// Null si l'image d'origine manque.
+        public static Texture2D Masked(Texture2D src, string key, float cx, float cy, float radius, float feather, bool keepInside)
+        {
+            if (src == null) return null;
+            Texture2D t;
+            if (ui.TryGetValue(key, out t) && t != null) return t;
+            int w = src.width, h = src.height;
+            var before = RenderTexture.active;
+            var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32);
+            Graphics.Blit(src, rt);
+            RenderTexture.active = rt;
+            t = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            t.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+            RenderTexture.active = before;
+            RenderTexture.ReleaseTemporary(rt);
+
+            var px = t.GetPixels32();
+            // Dans une texture, la ligne 0 est en bas : « cy » est compté depuis le haut.
+            float pcx = cx * w, pcy = (1f - cy) * h, r = radius * w, f = Mathf.Max(1f, feather * w);
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    float dx = x + 0.5f - pcx, dy = y + 0.5f - pcy;
+                    float inside = Mathf.Clamp01((r - Mathf.Sqrt(dx * dx + dy * dy)) / f);
+                    int i = y * w + x;
+                    px[i].a = (byte)(px[i].a * (keepInside ? inside : 1f - inside));
+                }
+            }
+            t.SetPixels32(px);
+            t.Apply();
+            t.filterMode = FilterMode.Bilinear;
+            t.wrapMode = TextureWrapMode.Clamp;
+            t.name = key;
+            ui[key] = t;
+            return t;
+        }
+
+        public const int FrameMarginDefault = 120;
+
+        /// Marges du cadre de fenêtre (UI/cadre) pour le dessin en 9 tranches : gauche, haut, droite, bas, en pixels
+        /// de l'image. Lues dans UI/cadre_marges.txt (« gauche haut droite bas ») ; 120 partout si le fichier manque
+        /// ou se lit mal. Deux nombres de plus, facultatifs : largeur et hauteur de l'image d'origine. S'ils sont
+        /// là et qu'Unity a changé la taille de l'image à l'import, les marges sont remises à l'échelle.
+        public static int[] FrameMargins
+        {
+            get
+            {
+                if (frameMargins != null) return frameMargins;
+                var m = new[] { FrameMarginDefault, FrameMarginDefault, FrameMarginDefault, FrameMarginDefault };
+                var file = Resources.Load<TextAsset>("UI/cadre_marges");
+                if (file != null && !string.IsNullOrEmpty(file.text))
+                {
+                    string[] parts = file.text.Split(new[] { ' ', '\t', '\n', '\r', ',', ';' }, System.StringSplitOptions.RemoveEmptyEntries);
+                    var read = new int[6];
+                    int n = 0;
+                    for (int i = 0; i < parts.Length && n < read.Length; i++)
+                    {
+                        int v;
+                        if (int.TryParse(parts[i], out v) && v >= 0) read[n++] = v;
+                    }
+                    if (n >= 4)
+                    {
+                        for (int i = 0; i < 4; i++) m[i] = read[i];
+                        var tex = UiImage("cadre");
+                        if (n >= 6 && tex != null && read[4] > 0 && read[5] > 0)
+                        {
+                            float kx = tex.width / (float)read[4], ky = tex.height / (float)read[5];
+                            m[0] = Mathf.RoundToInt(m[0] * kx);
+                            m[2] = Mathf.RoundToInt(m[2] * kx);
+                            m[1] = Mathf.RoundToInt(m[1] * ky);
+                            m[3] = Mathf.RoundToInt(m[3] * ky);
+                        }
+                    }
+                }
+                frameMargins = m;
+                return frameMargins;
+            }
+        }
+
         // ------------------------------------------------------------------ formes d'interface
         // Formes simples générées une seule fois (disque, anneau, flèche, cadre arrondi). Ce ne sont pas des
         // illustrations : elles sont blanches et teintées au moment du dessin, sauf les cadres (couleurs fixes).

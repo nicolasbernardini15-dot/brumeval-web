@@ -42,6 +42,11 @@ namespace Brumeval
         const float ExitAssistDot = 0.3f;           // …si la manette pousse à peu près vers elle…
         const float ExitAssistPull = 0.6f;          // …le héros est tiré vers elle à 60 % de sa vitesse
         const float AutoApproach = 4f;              // manette au repos : le héros va de lui-même vers un ennemi à moins de 4 cases
+        // --- Aide aux passages d'une case : le héros qui bute contre un coin glisse jusqu'en face du passage
+        const float CornerAssist = 0.75f;           // le passage doit être à moins de 0,75 case, le long du mur
+        const float CornerPush = 0.3f;              // la manette doit pousser franchement vers le mur
+        const float CornerPull = 0.7f;              // vitesse du glissement, en part de la vitesse de marche
+        const float CornerStuck = 0.0005f;          // en dessous de ce déplacement, le héros est considéré bloqué
         static readonly int[] SpinOrder = { 0, 2, 1, 3 };     // bas, gauche, haut, droite
         // --- Compagnons : ils doivent suivre un héros qui bondit
         const float FollowRush = 6f, FollowRushStop = 3f;     // au-delà de 6 cases ils accélèrent, jusqu'à revenir à 3
@@ -105,7 +110,11 @@ namespace Brumeval
         public int[] bar;
         int[] charges = new int[0];              // utilisations disponibles (1 au plus pour une recharge simple)
         float[] chargeAt = new float[0];         // heure du retour de la prochaine charge
-        public string weaponId = "", armorId = "";
+        // Équipement porté : un id d'objet par emplacement (Database.Eq…), vide ou null = rien.
+        public readonly string[] gear = new string[Database.EquipSlots];
+        // Part de chaque caractéristique qui vient de l'équipement (affichée en vert dans la fiche du héros).
+        public float gearAtk, gearDef, gearHp, gearMp, gearCrit, gearMove;
+        public float lastHurtAt = -100f;         // heure du dernier coup reçu (il interrompt l'incantation du portail)
         public float hp, maxHp, mp, maxMp, atk, def, crit, speed, range, interval;
         public bool dead, nextCrit;
         public bool phase2;                      // boss sous 50 % de PV
@@ -700,14 +709,27 @@ namespace Brumeval
                 maxMp = cls.mp + cls.mpLv * l;
                 atk = cls.atk + cls.atkLv * l;
                 def = cls.def + cls.defLv * l;
-                var w = Database.Item(weaponId);
-                if (w != null) atk += w.atk;
-                var ar = Database.Item(armorId);
-                if (ar != null) def += ar.def;
+                // Équipement : on additionne les bonus des 6 emplacements.
+                gearAtk = gearDef = gearHp = gearMp = gearCrit = gearMove = 0f;
+                for (int k = 0; k < gear.Length; k++)
+                {
+                    var it = Database.Item(gear[k]);
+                    if (it == null) continue;
+                    gearAtk += it.atk;
+                    gearDef += it.def;
+                    gearHp += it.hp;
+                    gearMp += it.mp;
+                    gearCrit += it.crit;
+                    gearMove += it.move;
+                }
+                maxHp += gearHp;
+                maxMp += gearMp;
+                atk += gearAtk;
+                def += gearDef;
                 // Passif du Voleur, s'il est équipé : +8 % de critique, +1 % par niveau au-dessus du premier.
                 int cl = PassiveLv("coups_critiques");
-                crit = cls.crit + (cl > 0 ? Database.CritBase + Database.CritPerLv * (cl - 1) : 0f);
-                speed = cls.speed; range = cls.range; interval = cls.interval;
+                crit = cls.crit + gearCrit + (cl > 0 ? Database.CritBase + Database.CritPerLv * (cl - 1) : 0f);
+                speed = cls.speed * (1f + gearMove); range = cls.range; interval = cls.interval;
             }
             else
             {
@@ -1166,7 +1188,9 @@ namespace Brumeval
             var g = Game.I;
             Vector2 m = g.hud.joy + InputBridge.KeyboardMove();
             float mv = MoveMult;                            // ralenti pendant un tourbillon
+            Vector2 beforeStep = Pos;
             Move(m, mv);
+            CornerSlide(m, beforeStep, mv);
             // Aide aux sorties : près d'un couloir de sortie, si la manette pousse vers lui, le héros y glisse
             // (au téléphone, viser un couloir étroit au pixel près est pénible).
             Vector2 exitCell;
@@ -1188,6 +1212,43 @@ namespace Brumeval
                 if (d > range + 0.2f && d <= AutoApproach) { MoveToward(target.Pos, mv); return; }
             }
             if (Swing(m)) attackWanted = 0f;        // coup donné : la demande est servie (le maintien la renouvelle)
+        }
+
+        /// Aide aux passages étroits. Le héros a un rayon de 0,28 case : devant un passage d'une seule case, il
+        /// bute contre le coin du mur dès qu'il n'est pas aligné à 0,22 case près. Quand la manette pousse vers un
+        /// mur et qu'une case libre s'ouvre juste devant, sur sa ligne ou sur une ligne voisine, il glisse le
+        /// long du mur jusqu'à se trouver en face. « before » = sa position avant le pas de cette image.
+        void CornerSlide(Vector2 m, Vector2 before, float mult)
+        {
+            bool horiz = Mathf.Abs(m.x) >= Mathf.Abs(m.y);
+            float push = horiz ? m.x : m.y;
+            if (Mathf.Abs(push) < CornerPush || Time.deltaTime <= 0f) return;
+            Vector2 p = Pos;
+            float done = horiz ? Mathf.Abs(p.x - before.x) : Mathf.Abs(p.y - before.y);
+            if (done > CornerStuck) return;             // il avance : rien à faire
+            float dir = Mathf.Sign(push);
+            float along = horiz ? p.y : p.x;            // position le long du mur
+            float here = Mathf.Round(horiz ? p.x : p.y);
+            float best = CornerAssist, lane = along;
+            bool found = false;
+            for (int k = -1; k <= 1; k++)
+            {
+                float c = Mathf.Round(along) + k;
+                float gap = Mathf.Abs(c - along);
+                if (gap >= best) continue;
+                // Il faut pouvoir se mettre en face (case à côté de soi) puis avancer (case de devant).
+                Vector2 side = horiz ? new Vector2(here, c) : new Vector2(c, here);
+                Vector2 ahead = horiz ? new Vector2(here + dir, c) : new Vector2(c, here + dir);
+                if (!World.Open(side) || !World.Open(ahead)) continue;
+                best = gap;
+                lane = c;
+                found = true;
+            }
+            if (!found || Mathf.Abs(lane - along) < 0.02f) return;
+            float toward = Mathf.Sign(lane - along);
+            Vector2 look = facing;                      // le héros continue de regarder là où pousse la manette
+            Move(horiz ? new Vector2(0f, toward) : new Vector2(toward, 0f), CornerPull * mult);
+            facing = look;
         }
 
         /// Vitesse de déplacement du moment : réduite pendant un tourbillon.
@@ -2337,6 +2398,7 @@ namespace Brumeval
                 if (shield <= 0f && shieldBurst) ShieldBurst();
             }
             hp -= dmg;
+            lastHurtAt = Time.time;
             flashUntil = Time.time + FlashTime;
             Color c = team == Team.Party ? new Color(1f, 0.4f, 0.4f) : (isCrit ? new Color(1f, 0.9f, 0.3f) : new Color(1f, 0.65f, 0.2f));
             Fx.Text(Pos, Mathf.RoundToInt(dmg) + (isCrit ? " !" : ""), c, isCrit ? 0.46f : 0.34f);

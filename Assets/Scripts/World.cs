@@ -16,6 +16,8 @@ namespace Brumeval
         static readonly int[] AreaDx = { 1, -1, 0, 0 };
         static readonly int[] AreaDy = { 0, 0, 1, -1 };
         static GameObject root;
+        /// Parent des objets de la carte en cours : tout ce qu'on y accroche disparaît avec elle.
+        public static Transform Root { get { return root != null ? root.transform : null; } }
         // Sorties de la carte en cours : carte de destination -> (somme x, somme y, nombre de cases).
         static readonly Dictionary<string, Vector3> exitAcc = new Dictionary<string, Vector3>();
         // Centre de chaque case de sortie : sert à aider le héros à entrer dans le couloir (voir ExitNear).
@@ -40,6 +42,12 @@ namespace Brumeval
             int x = Mathf.RoundToInt(px), row = H - 1 - Mathf.RoundToInt(py);
             if (blocked == null || x < 0 || x >= W || row < 0 || row >= H) return true;
             return blocked[x, row];
+        }
+
+        /// Vrai si la case qui contient « p » est praticable (sans tenir compte du rayon du corps).
+        public static bool Open(Vector2 p)
+        {
+            return !BlockedAt(p.x, p.y);
         }
 
         public static bool Walkable(Vector2 p, float r)
@@ -281,6 +289,7 @@ namespace Brumeval
             g.mapId = id;
             g.PlaceParty(spawnPos);
             g.RefreshMarkers();
+            g.OnMapReady();             // portail de ville : il se redresse là où il doit être sur cette carte
         }
 
         static void BuildMiniMap()
@@ -386,6 +395,118 @@ namespace Brumeval
             var L = Game.I != null ? Game.I.Leader : null;
             bool near = L != null && ((Vector2)transform.position - L.Pos).sqrMagnitude < ShowName * ShowName;
             if (label.activeSelf != near) label.SetActive(near);
+        }
+    }
+
+    /// Portail de ville : un ovale lumineux qui pulse, avec un tourbillon intérieur qui tourne lentement, une
+    /// lueur au sol et des étincelles qui montent. Fermé, c'est une arche éteinte, sans animation.
+    /// Images : UI/portail et UI/portail_ferme (fond transparent). Sans elles : un halo violet pour le portail
+    /// ouvert, rien du tout pour le portail fermé.
+    public class TownPortal : MonoBehaviour
+    {
+        const float Height = 2.2f;          // hauteur de l'image, en cases
+        const float PivotY = 0.12f;         // le pied du portail est posé un peu au-dessus du bas de l'image
+        const float OpenTime = 0.35f;       // il s'ouvre en grandissant
+        const float PulseAmount = 0.04f, PulseSpeed = 2.6f;
+        // Tourbillon : le cœur de l'image, découpé en rond, tourne sur lui-même par-dessus le portail.
+        // Centre et rayon en parts de l'image (384 x 384) : le rond tient dans l'ovale, à l'intérieur du cadre de pierre.
+        const float SwirlX = 0.5f, SwirlY = 0.49f, SwirlRadius = 0.2f, SwirlFeather = 0.05f;
+        const float SwirlSpeed = 40f;       // degrés par seconde
+        const float SwirlAlpha = 0.7f;
+        const float MoteEvery = 0.12f;      // une étincelle toutes les 0,12 s
+        const float ShowName = 4.5f;        // le nom de la destination apparaît à moins de 4,5 cases
+        static readonly Color Glow = new Color(0.55f, 0.45f, 1f, 1f);
+        static readonly Color Mote = new Color(0.72f, 0.62f, 1f, 0.7f);
+
+        public bool open;
+        public bool armed;                  // le héros s'en est éloigné une fois : y entrer le fait voyager
+        SpriteRenderer body, swirl, halo;
+        GameObject label;
+        float born, nextMote;
+        static Sprite swirlSprite;
+
+        public Vector2 Pos { get { return transform.position; } }
+
+        /// « isOpen » : portail actif (sinon arche éteinte). « destination » : nom affiché à l'approche ("" = aucun).
+        /// Renvoie null pour un portail fermé dont l'image n'existe pas (rien à montrer).
+        public static TownPortal Create(Vector2 pos, bool isOpen, string destination)
+        {
+            var art = Art.UiSprite(isOpen ? "portail" : "portail_ferme", Height, PivotY);
+            if (!isOpen && art == null) return null;
+
+            var go = new GameObject(isOpen ? "portail" : "portail fermé");
+            go.transform.position = pos;
+            var p = go.AddComponent<TownPortal>();
+            p.open = isOpen;
+            p.born = Time.unscaledTime;
+            int order = 2000 - Mathf.RoundToInt(pos.y * 10f);      // même règle de profondeur que les personnages
+
+            var b = new GameObject("image");
+            b.transform.SetParent(go.transform, false);
+            p.body = b.AddComponent<SpriteRenderer>();
+            p.body.sortingOrder = order;
+            if (art != null) p.body.sprite = art;
+            else
+            {
+                // Image absente : un halo violet, étiré en hauteur, tient lieu de portail.
+                p.body.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
+                p.body.color = new Color(Glow.r, Glow.g, Glow.b, 0.95f);
+                b.transform.localPosition = new Vector3(0f, Height * 0.4f, 0f);
+                b.transform.localScale = new Vector3(Height * 0.6f, Height * 0.95f, 1f);
+            }
+            if (!isOpen) return p;
+
+            var h = new GameObject("lueur");
+            h.transform.SetParent(go.transform, false);
+            h.transform.localScale = new Vector3(3f, 1.5f, 1f);
+            p.halo = h.AddComponent<SpriteRenderer>();
+            p.halo.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
+            p.halo.sortingOrder = Fx.GroundOrder;
+
+            var core = Art.Masked(Art.UiImage("portail"), "ui_portail_coeur", SwirlX, SwirlY, SwirlRadius, SwirlFeather, true);
+            if (core != null)
+            {
+                if (swirlSprite == null)
+                    swirlSprite = Sprite.Create(core, new Rect(0, 0, core.width, core.height), new Vector2(SwirlX, 1f - SwirlY), core.height / Height);
+                var w = new GameObject("tourbillon");
+                w.transform.SetParent(go.transform, false);
+                // Le pivot de cette image est le centre du tourbillon : on la pose exactement sur celui du portail.
+                w.transform.localPosition = new Vector3(0f, Height * (1f - SwirlY - PivotY), 0f);
+                p.swirl = w.AddComponent<SpriteRenderer>();
+                p.swirl.sprite = swirlSprite;
+                p.swirl.color = new Color(1f, 1f, 1f, SwirlAlpha);
+                p.swirl.sortingOrder = order + 1;
+            }
+
+            if (!string.IsNullOrEmpty(destination))
+            {
+                p.label = Art.WorldText(go.transform, destination, new Color(0.8f, 0.75f, 1f), 0.3f, new Vector3(0f, Height + 0.1f, 0f)).gameObject;
+                p.label.SetActive(false);
+            }
+            return p;
+        }
+
+        void Update()
+        {
+            if (!open) return;
+            float t = Time.unscaledTime;
+            // Ouverture : le portail grandit, puis il pulse doucement.
+            float grow = Mathf.Clamp01((t - born) / OpenTime);
+            float pulse = 1f + PulseAmount * Mathf.Sin(t * PulseSpeed);
+            transform.localScale = new Vector3(grow * (2f - pulse), grow * pulse, 1f);
+            if (swirl != null) swirl.transform.localRotation = Quaternion.Euler(0f, 0f, -t * SwirlSpeed);
+            if (halo != null) halo.color = new Color(Glow.r, Glow.g, Glow.b, 0.35f + 0.15f * Mathf.Sin(t * PulseSpeed));
+
+            var g = Game.I;
+            if (g == null) return;
+            var L = g.Leader;
+            bool near = L != null && (Pos - L.Pos).sqrMagnitude < ShowName * ShowName;
+            if (label != null && label.activeSelf != near) label.SetActive(near);
+            if (g.modal || t < nextMote) return;
+            // Étincelles qui montent le long du portail.
+            nextMote = t + MoteEvery;
+            Vector2 at = Pos + new Vector2(Random.Range(-0.45f, 0.45f), Random.Range(0.1f, Height * 0.7f));
+            Fx.Dust(at, new Vector2(Random.Range(-0.3f, 0.3f), Random.Range(0.8f, 1.6f)), Mote);
         }
     }
 

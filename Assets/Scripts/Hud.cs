@@ -62,10 +62,8 @@ namespace Brumeval
         const float DragStart = 12f;           // déplacement du doigt à partir duquel on fait défiler une liste
         const float EndDelay = 1.6f;           // temps laissé à la récompense avant l'écran de fin de chapitre
         const int NoPointer = int.MinValue;
-        const int TabSkills = 1, TabQuests = 4;
         const float TalkFoeRange = 3f;         // un ennemi à moins de 3 cases : le bouton Attaque attaque, il ne parle pas
         // --- Menu Compétences
-        const float SkRowH = 76f, SkCardH = 84f, SkBtnH = 64f;
         static readonly string[] LvText = { "", "niv 1", "niv 2", "niv 3", "niv 4", "niv 5", "niv 6", "niv 7", "niv 8", "niv 9", "niv 10" };
         static readonly string[] AiLabels = { "IA : Normal", "IA : Élevé", "IA : Off" };
         // Couleur du contour par catégorie : attaque, mobilité, compétence, ultime, passif.
@@ -100,13 +98,74 @@ namespace Brumeval
             new Rect(0.501f, 0.501f, 0.498f, 0.498f), new Rect(0.501f, 0.001f, 0.498f, 0.498f)
         };
 
-        static readonly string[] Tabs = { "Statut", "Compétences", "Équipement", "Sac", "Quêtes", "Options" };
         // Partie de la feuille du héros montrée dans les portraits : tête et épaules de la pose de face (case haut-gauche).
         static readonly Rect FaceCrop = new Rect(0.11f, 0.71f, 0.28f, 0.28f);
         static readonly Rect FaceFull = new Rect(0f, 0.5f, 0.5f, 0.5f);
         static readonly Color Gold = new Color(0.96f, 0.82f, 0.45f);
         static readonly Color HpColor = new Color(0.35f, 0.85f, 0.45f);
         static readonly Color MpColor = new Color(0.35f, 0.55f, 0.95f);
+        static readonly Color HpRed = new Color(0.86f, 0.24f, 0.22f);
+        static readonly Color PortalColor = new Color(0.6f, 0.5f, 1f);
+
+        // ------------------------------------------------------------------ fenêtres de menu (bêta 0.8)
+
+        public const int TabChar = 0, TabBag = 1, TabSkills = 2, TabQuests = 3, TabOptions = 4;
+        static readonly string[] Tabs = { "Personnage", "Sac", "Compétences", "Quêtes", "Options" };
+        const float MenuOpenTime = 0.15f;      // ouverture de la fenêtre : léger zoom et sortie du noir
+        const float MenuOpenZoom = 0.04f;
+        const float MenuDark = 0.8f;           // voile sombre sur le jeu, derrière la fenêtre
+        // Cadre de fenêtre (UI/cadre, 1008 x 562) : épaisseur réelle de sa bordure de bois, en pixels de l'image.
+        // Le contenu se place à l'intérieur. (Les marges du fichier cadre_marges.txt, plus grandes, servent au
+        // découpage en 9 tranches : elles englobent les ferrures et les lanternes des coins.)
+        const float FrameInsetX = 76f, FrameInsetY = 72f;
+        const float FramePad = 6f, FrameFallbackPad = 18f;
+        const float TopRowH = 50f;             // rangée des onglets
+        // Les images « actives » (onglet, bouton, case dorée ou bleue) ont un halo autour : elles sont dessinées
+        // plus grandes que l'image normale, dans ces proportions (largeur, hauteur).
+        const float TabOnW = 1.11f, TabOnH = 1.41f, BtnOnW = 1.14f, BtnOnH = 1.44f, CellOnScale = 1.25f;
+        // Parchemin des fiches (UI/info, 228 x 169) : marges des 9 tranches en pixels de l'image (les baguettes
+        // du haut et du bas), taille à l'écran d'un pixel, et retrait du texte.
+        const float InfoMarginX = 36f, InfoMarginY = 46f, InfoK = 0.7f, InfoPadX = 22f, InfoPadY = 34f;
+        // Cadre de portrait (UI/cadre_portrait, 229 x 241) : centre et rayon du rond intérieur, en parts de l'image.
+        const float MedalCx = 0.498f, MedalCy = 0.498f, MedalHole = 0.288f, MedalFeather = 0.012f;
+        const float MedalAspect = 241f / 229f; // hauteur / largeur du cadre
+        const float MedalFace = 0.6f;          // diamètre du visage, en part de la largeur du cadre
+        // Jauges encadrées (UI/barre_xp) : retrait du remplissage à l'intérieur du cadre de fer.
+        const float GaugeInsetX = 0.13f, GaugeInsetY = 0.3f;
+        const float IconInDisc = 0.8f;         // côté de l'icône carrée dans un bouton rond de combat
+        const float IconInSocket = 0.58f;      // côté de l'icône posée sur un socle rond
+        const float IconInCell = 0.74f;        // côté de l'icône d'objet dans sa case
+        const int BagCols = 8, BagRows = 4;
+        const float BagGap = 6f;
+        const float ShopRowH = 60f;
+        // --- Portraits d'équipe (en haut à gauche)
+        const float PortraitBig = 104f, PortraitSmall = 84f, PortraitGap = 6f, PortraitTop = 4f;
+        const float PortraitPunch = 0.18f;     // petit rebond du médaillon quand on prend le contrôle du héros
+        const float PortraitBarsH = 20f;       // place des deux jauges sous le médaillon
+        const float PortalTapRadius = 70f;     // toucher le portail à l'écran, à cette distance au plus
+        // --- Couleurs des textes. Sur le cadre sombre : clair. Sur le parchemin clair des fiches : encre.
+        static readonly Color Cream = new Color(0.93f, 0.88f, 0.74f);
+        static readonly Color Dim = new Color(0.72f, 0.68f, 0.58f);
+        static readonly Color Good = new Color(0.45f, 0.95f, 0.5f);
+        static readonly Color Bad = new Color(1f, 0.45f, 0.4f);
+        static readonly Color[] RarityColors = { new Color(0.95f, 0.95f, 0.95f), new Color(0.45f, 0.68f, 1f), new Color(0.96f, 0.82f, 0.45f) };
+        static readonly Color Ink = new Color(0.20f, 0.13f, 0.07f);
+        static readonly Color InkDim = new Color(0.42f, 0.30f, 0.18f);
+        static readonly Color InkTitle = new Color(0.47f, 0.22f, 0.04f);
+        static readonly Color InkGood = new Color(0.08f, 0.42f, 0.12f);
+        static readonly Color InkBad = new Color(0.64f, 0.10f, 0.08f);
+        static readonly Color[] InkRarity = { new Color(0.20f, 0.13f, 0.07f), new Color(0.10f, 0.26f, 0.70f), new Color(0.62f, 0.36f, 0.02f) };
+        // Nombres déjà écrits (niveaux, quantités) : rien à fabriquer pendant le dessin.
+        static readonly string[] Num = MakeNums("", 100), Qty = MakeNums("x", 100), LockShort = MakeNums("Niveau ", 31);
+        static readonly string[] CharLabels = { "Vie", "Mana", "Attaque", "Défense", "Critique", "Vitesse d'attaque", "Déplacement" };
+        static readonly string[] SlotShort = { "Attaque", "Mobilité", "Comp. 1", "Comp. 2", "Ultime", "Passif" };
+
+        static string[] MakeNums(string pre, int n)
+        {
+            var t = new string[n];
+            for (int i = 0; i < n; i++) t[i] = pre + i;
+            return t;
+        }
 
         // ------------------------------------------------------------------ état
 
@@ -137,12 +196,12 @@ namespace Brumeval
         Vector2 joyOrigin, joyPos, joyHome;
 
         // Zones du jeu
-        Rect rAttack, rDodge, rPotion, rMana, rMenu, rSwitch, rMini, rQuest;
+        Rect rAttack, rDodge, rPotion, rMana, rPortal, rMenu, rMini, rQuest;
         readonly Rect[] rSkill = new Rect[3];
         readonly Rect[] rPortrait = new Rect[3];
         float topY = 86f;               // hauteur du bandeau de cible / barre de boss
         float bandBottom = 86f;         // bas de ce bandeau quand il est affiché (les notifications se rangent dessous)
-        bool pAttack, pDodge, pPotion, pMana, pMenu, pSwitch;
+        bool pAttack, pDodge, pPotion, pMana, pPortal, pMenu;
         readonly bool[] pSkill = new bool[3];
         bool npcNear, talkMode;
         string questLine = "";
@@ -159,7 +218,6 @@ namespace Brumeval
         float dragTotal;
         bool dragMoved;
         int menuClosedFrame = -1;
-        readonly List<string> tmpKeys = new List<string>();
         // Menu Compétences : héros affiché, emplacement choisi, compétence montrée dans la fiche
         Actor skHero;
         int skSlot = Database.SlotSkill1, skSel = -1;
@@ -167,6 +225,35 @@ namespace Brumeval
         Actor fHero;
         int fIdx = -1, fLv, fXp, fAtk, fLevel;
         string fLevelText = "", fXpText = "", fBody = "", fCost = "", fNext = "", fP5 = "", fP10 = "";
+
+        // Fenêtre de menu (bêta 0.8)
+        float menuOpenAt = -10f;
+        readonly float[] portraitTapAt = { -10f, -10f, -10f };
+        int charSel = -1;                   // onglet Personnage : emplacement d'équipement choisi (-1 = aucun)
+        string bagSel = "";                 // onglet Sac : objet choisi ("" = aucun)
+        int bagWorn = -1;                   // onglet Sac : emplacement porté choisi (-1 = aucun)
+        bool dropArmed;                     // « Jeter » demande une confirmation
+        readonly List<string> bagIds = new List<string>();
+        // Textes de la fiche du héros, refaits seulement quand ses chiffres changent
+        Actor chHero;
+        int chKey;
+        string chTitle = "", chWorn = "", chLevel = "", chXp = "";
+        readonly string[] chVal = { "", "", "", "", "", "", "" }, chBonus = { "", "", "", "", "", "", "" };
+        // Textes de la fiche d'objet
+        ItemDef itDef, itWorn;
+        string itType = "", itSell = "", itVs = "";
+        readonly string[] itCmp = new string[Database.ItemStats];
+        readonly bool[] itCmpGood = new bool[Database.ItemStats];
+        int itCmpCount;
+        // Images des menus (UI/…). Chacune peut manquer : le dessin a alors son repli.
+        bool uiReady;
+        Texture2D uiFrame, uiCase, uiCaseGold, uiCaseBlue, uiSocket, uiTab, uiTabOn, uiButton, uiButtonOn;
+        Texture2D uiBarXp, uiClose, uiSep, uiInfo, uiLock, uiCoin, uiMedal, uiScroll;
+        readonly Texture2D[] uiSil = new Texture2D[Database.EquipSlots];
+        readonly float[] frameM = { Art.FrameMarginDefault, Art.FrameMarginDefault, Art.FrameMarginDefault, Art.FrameMarginDefault };
+        // Couleurs des textes d'une fiche : claires sur le cadre sombre, encre sur le parchemin (voir PrepareUi)
+        Color kText = Cream, kDim = Dim, kTitle = Gold, kGood = Good, kBad = Bad;
+        Color[] kRarity = RarityColors;
 
         // Boutons de menu : ils suivent les mêmes touchers que le jeu (InputBridge), pas les clics simulés par Unity.
         // Un bouton se déclenche quand le doigt se pose ET se relève dessus, sur le même écran (« epoch » inchangé).
@@ -196,20 +283,18 @@ namespace Brumeval
         static readonly string[] EndLabels = { "Temps de jeu", "Niveau du héros", "Monstres vaincus", "Quêtes terminées" };
 
         // Textes mis en cache
-        readonly Txt[] tName = { new Txt(), new Txt(), new Txt() };
-        readonly Txt[] tHp = { new Txt(), new Txt(), new Txt() };
-        readonly Txt[] tMp = { new Txt(), new Txt(), new Txt() };
         // Boutons de la barre de combat : compétence 1, compétence 2, emplacement doré, mobilité
         readonly Txt[] tCost = { new Txt(), new Txt(), new Txt(), new Txt() };
         readonly Txt[] tCd = { new Txt(), new Txt(), new Txt(), new Txt() };
         readonly Txt tPotion = new Txt(), tMana = new Txt(), tGold = new Txt(), tTarget = new Txt(), tBossHp = new Txt();
-        readonly Txt tVolMusic = new Txt(), tVolSfx = new Txt();
+        readonly Txt tVolMusic = new Txt(), tVolSfx = new Txt(), tGoldMenu = new Txt();
 
         // Styles et textures
         GUIStyle sTitle, sText, sTextMid, sSmall, sTiny, sCenter, sCenterSmall, sBig, sBarNum, sDisc, sDiscBig, sLine, sSkill;
         GUIStyle sBtn, sBtnBig, sTab, sParch, sParchName, sBossName, sNote, sValue;
         GUIStyle sPickName, sPickSkill, sPickDesc, sPickNum;
         GUIStyle sSkName, sSkInfo, sSkTag, sSkLv;
+        GUIStyle sWTitleC, sWName, sWRow, sWLine, sWNum, sWText, sWSmall, sWSmallC, sWBtn, sWTab, sQty, sCellName;
         GUIStyle bxPanel, bxDark, bxGold, bxParch;
         Texture2D texDisc, texRing, texGlow, texDiamond, texTitle, texEnd;
         readonly Texture2D[] texArrows = new Texture2D[Art.ArrowSteps];
@@ -304,7 +389,13 @@ namespace Brumeval
             if (Time.frameCount == menuClosedFrame) return;      // la touche qui vient de fermer le menu ne le rouvre pas
             SetMode(Mode.Menu);
             if (tab >= 0) menuTab = tab;
+            menuTab = Mathf.Clamp(menuTab, 0, Tabs.Length - 1);
             menuHero = Mathf.Clamp(g.leaderIdx, 0, Mathf.Max(0, g.party.Count - 1));
+            menuOpenAt = Time.unscaledTime;
+            charSel = -1;
+            bagSel = "";
+            bagWorn = -1;
+            dropArmed = false;
             ResetList();
             joyId = NoPointer;
         }
@@ -462,10 +553,18 @@ namespace Brumeval
 
         void Layout()
         {
-            for (int i = 0; i < 3; i++) rPortrait[i] = new Rect(10 + i * 178, 8, 172, 72);
-            rQuest = new Rect(10, 88, 360, 44);
+            // Portraits d'équipe : un médaillon par héros, plus grand pour celui que l'on contrôle.
+            int lead = g != null ? g.leaderIdx : 0;
+            float px = 10f;
+            for (int i = 0; i < 3; i++)
+            {
+                float size = i == lead ? PortraitBig : PortraitSmall;
+                rPortrait[i] = new Rect(px, PortraitTop + (PortraitBig - size) * MedalAspect * 0.5f, size, size * MedalAspect);
+                px += size + PortraitGap;
+            }
+            float underPortraits = PortraitTop + PortraitBig * MedalAspect + PortraitBarsH;
+            rQuest = new Rect(10, underPortraits + 6f, 360, 44);
             rMenu = new Rect(vw - 126, 8, 116, 60);
-            rSwitch = new Rect(vw - 250, 8, 116, 60);
             rMini = new Rect(vw - 210, 76, 200, 112);
 
             // Pouce droit : l'attaque, la plus grosse, et autour d'elle la mobilité, les deux compétences et,
@@ -477,18 +576,105 @@ namespace Brumeval
             rSkill[1] = Around(a + new Vector2(-85, -147), 92);
             rSkill[2] = Around(a + new Vector2(24, -168), 92);
 
-            rPotion = new Rect(vw * 0.5f - 90, VH - 96, 82, 82);
-            rMana = new Rect(vw * 0.5f + 8, VH - 96, 82, 82);
+            // Bas de l'écran, au centre : potion de soin, potion de mana, parchemin de portail.
+            float bx = vw * 0.5f - 126f;
+            rPotion = new Rect(bx, VH - 92, 76, 76);
+            rMana = new Rect(bx + 88, VH - 92, 76, 76);
+            rPortal = new Rect(bx + 176, VH - 92, 76, 76);
             joyHome = new Vector2(44 + JoyR, VH - 44 - JoyR);
             // Sur un écran étroit (4:3), le bandeau du haut passe sous le suivi de quête.
-            topY = vw >= 1180f ? 86f : 140f;
+            topY = vw >= 1180f ? 86f : rQuest.yMax + 8f;
         }
 
+        /// Portrait touché, ou -1. La zone comprend le médaillon et ses jauges.
         int PortraitAt(Vector2 q)
         {
             for (int i = 0; i < g.party.Count && i < 3; i++)
-                if (rPortrait[i].Contains(q)) return i;
+            {
+                var r = rPortrait[i];
+                if (new Rect(r.x - 2f, 0f, r.width + 4f, r.yMax + PortraitBarsH).Contains(q)) return i;
+            }
             return -1;
+        }
+
+        /// Prend le contrôle du héros « i » depuis son portrait : petit rebond du médaillon, anneau doré sur le héros.
+        void TakeControl(int i)
+        {
+            int before = g.leaderIdx;
+            g.SetLeader(i);
+            portraitTapAt[i] = Time.unscaledTime;
+            var L = g.Leader;
+            if (g.leaderIdx != before && L != null) Fx.Ring(L.Pos, 1.1f, new Color(Gold.r, Gold.g, Gold.b, 0.7f), 0.35f);
+        }
+
+        /// Vrai si le point touché « q » est sur le portail ouvert de la carte.
+        bool PortalAt(Vector2 q)
+        {
+            var portal = g.portal;
+            var cam = g.Cam;
+            if (portal == null || !portal.open || cam == null) return false;
+            Vector3 sp = cam.WorldToScreenPoint(new Vector3(portal.Pos.x, portal.Pos.y + 0.9f, 0f));
+            return (ToGui(new Vector2(sp.x, sp.y)) - q).sqrMagnitude < PortalTapRadius * PortalTapRadius;
+        }
+
+        /// Clavier dans le menu : I, C et K changent d'onglet, ou referment le menu si l'onglet est déjà ouvert.
+        void MenuKeys()
+        {
+            int want = -1;
+            if (InputBridge.Down(GKey.Bag)) want = TabBag;
+            else if (InputBridge.Down(GKey.Character)) want = TabChar;
+            else if (InputBridge.Down(GKey.SkillMenu)) want = TabSkills;
+            if (want < 0) return;
+            if (want == menuTab) CloseOverlay();
+            else SwitchTab(want);
+        }
+
+        void SwitchTab(int tab)
+        {
+            menuTab = Mathf.Clamp(tab, 0, Tabs.Length - 1);
+            dropArmed = false;
+            ResetList();
+        }
+
+        /// Charge une fois les images des menus et prépare celle qui en dérive. Fait hors du dessin de
+        /// l'interface : le cadre de portrait troué passe par la carte graphique.
+        void PrepareUi()
+        {
+            uiReady = true;
+            uiFrame = Art.UiImage("cadre");
+            uiCase = Art.UiImage("case");
+            uiCaseGold = Art.UiImage("case_or");
+            uiCaseBlue = Art.UiImage("case_bleue");
+            uiSocket = Art.UiImage("socle_rond");
+            uiTab = Art.UiImage("onglet");
+            uiTabOn = Art.UiImage("onglet_actif");
+            uiButton = Art.UiImage("bouton");
+            uiButtonOn = Art.UiImage("bouton_actif");
+            uiBarXp = Art.UiImage("barre_xp");
+            uiClose = Art.UiImage("fermer");
+            uiSep = Art.UiImage("separateur");
+            uiInfo = Art.UiImage("info");
+            uiLock = Art.UiImage("cadenas");
+            uiCoin = Art.UiImage("piece");
+            uiScroll = Art.UiImage("parchemin_portail");
+            for (int i = 0; i < uiSil.Length; i++) uiSil[i] = Art.UiImage(Database.EquipSil[i]);
+            // Cadre de portrait : son rond intérieur est plein ; on le troue pour voir le visage à travers.
+            uiMedal = Art.Masked(Art.UiImage("cadre_portrait"), "ui_portrait_troue", MedalCx, MedalCy, MedalHole, MedalFeather, false);
+            if (uiFrame != null)
+            {
+                // Marges des 9 tranches, jamais plus de 45 % de l'image.
+                var m = Art.FrameMargins;
+                frameM[0] = Mathf.Min(m[0], uiFrame.width * 0.45f);
+                frameM[1] = Mathf.Min(m[1], uiFrame.height * 0.45f);
+                frameM[2] = Mathf.Min(m[2], uiFrame.width * 0.45f);
+                frameM[3] = Mathf.Min(m[3], uiFrame.height * 0.45f);
+            }
+            if (uiInfo != null)
+            {
+                // Les fiches sont sur un parchemin clair : textes à l'encre.
+                kText = Ink; kDim = InkDim; kTitle = InkTitle; kGood = InkGood; kBad = InkBad;
+                kRarity = InkRarity;
+            }
         }
 
         /// Où un toucher peut-il saisir la manette ? Fixe : autour de sa base. Flottante : moitié gauche, partie basse.
@@ -506,9 +692,10 @@ namespace Brumeval
             Layout();
             joy = Vector2.zero;
             attackHeld = false;
-            pAttack = pDodge = pPotion = pMana = pMenu = pSwitch = false;
+            pAttack = pDodge = pPotion = pMana = pPortal = pMenu = false;
             pSkill[0] = pSkill[1] = pSkill[2] = false;
             if (g == null) return;
+            if (!uiReady) PrepareUi();
 
             var ptrs = InputBridge.Pointers;
             TrackUiPointer();
@@ -529,6 +716,7 @@ namespace Brumeval
             {
                 joyId = NoPointer;
                 TickScroll();
+                if (mode == Mode.Menu) MenuKeys();
                 if (InputBridge.Down(GKey.Menu))
                 {
                     if (mode == Mode.Options) SetMode(Mode.Title);
@@ -580,9 +768,8 @@ namespace Brumeval
                 if (p.began)
                 {
                     int hero = PortraitAt(q);
-                    if (hero >= 0) { g.Sfx("ui"); g.SetLeader(hero); continue; }
+                    if (hero >= 0) { g.Sfx("ui"); TakeControl(hero); continue; }
                     if (Grow(rMenu, 6f).Contains(q)) { g.Sfx("ui"); OpenMenu(); return; }
-                    if (Grow(rSwitch, 6f).Contains(q)) { g.Sfx("ui"); g.CycleLeader(); continue; }
                     if (questLine.Length > 0 && rQuest.Contains(q)) { g.Sfx("ui"); OpenMenu(TabQuests); return; }
                     bool used = false;
                     for (int i = 0; i < 3; i++)
@@ -597,10 +784,13 @@ namespace Brumeval
                     if (InDisc(rDodge, q)) { g.DoMobility(); continue; }
                     if (InDisc(rPotion, q)) { g.UsePotion(); continue; }
                     if (InDisc(rMana, q)) { g.UseManaPotion(); continue; }
+                    if (InDisc(rPortal, q)) { g.TryPortal(); continue; }
                     // Le gros bouton parle quand un PNJ est à portée (voir talkMode) ; sinon il attaque (plus bas).
                     if (talkMode && InDisc(rAttack, q)) { g.Sfx("ui"); g.TryTalk(); joyId = NoPointer; return; }
                     // Tap très bref (posé et levé dans la même image, fréquent sur iPhone) : le coup part quand même.
                     if (InDisc(rAttack, q)) { attackHeld = true; pAttack = true; if (p.ended) continue; }
+                    // Toucher le portail ouvert, s'il est à l'écran : on y entre (si le héros est assez près).
+                    if (!InDisc(rAttack, q) && PortalAt(q)) { g.TouchPortal(); continue; }
                     if (!InDisc(rAttack, q) && JoyZone(q))
                     {
                         joyId = p.id;
@@ -618,7 +808,7 @@ namespace Brumeval
                 else if (InDisc(rPotion, q)) pPotion = true;
                 else if (InDisc(rMana, q)) pMana = true;
                 else if (rMenu.Contains(q)) pMenu = true;
-                else if (rSwitch.Contains(q)) pSwitch = true;
+                else if (InDisc(rPortal, q)) pPortal = true;
                 else
                 {
                     for (int i = 0; i < 3; i++) if (InDisc(rSkill[i], q)) pSkill[i] = true;
@@ -842,6 +1032,37 @@ namespace Brumeval
             sSkTag.clipping = TextClipping.Clip;
             sSkLv = TextStyle(18, TextAnchor.MiddleRight, Gold, false);
             sSkLv.fontStyle = FontStyle.Bold;
+
+            // --- Fenêtres de menu (bêta 0.8). Styles blancs : la couleur est donnée au moment du dessin, pour
+            // servir aussi bien sur le cadre sombre (texte clair) que sur le parchemin des fiches (encre).
+            sWTitleC = TextStyle(22, TextAnchor.MiddleCenter, Gold, false);
+            sWTitleC.fontStyle = FontStyle.Bold;
+            sWTitleC.clipping = TextClipping.Clip;
+            sWName = TextStyle(21, TextAnchor.MiddleLeft, Color.white, false);
+            sWName.fontStyle = FontStyle.Bold;
+            sWName.clipping = TextClipping.Clip;
+            sWRow = TextStyle(18, TextAnchor.MiddleLeft, Color.white, false);
+            sWRow.clipping = TextClipping.Clip;
+            sWLine = TextStyle(15, TextAnchor.MiddleLeft, Color.white, false);
+            sWLine.clipping = TextClipping.Clip;
+            sWNum = TextStyle(16, TextAnchor.MiddleRight, Color.white, false);
+            sWNum.fontStyle = FontStyle.Bold;
+            sWText = TextStyle(17, TextAnchor.UpperLeft, Color.white, true);
+            sWText.clipping = TextClipping.Clip;
+            sWSmall = TextStyle(15, TextAnchor.UpperLeft, Color.white, true);
+            sWSmall.clipping = TextClipping.Clip;
+            sWSmallC = TextStyle(13, TextAnchor.MiddleCenter, Color.white, false);
+            sWSmallC.clipping = TextClipping.Clip;
+            sWBtn = TextStyle(19, TextAnchor.MiddleCenter, Color.white, false);
+            sWBtn.fontStyle = FontStyle.Bold;
+            sWBtn.clipping = TextClipping.Clip;
+            sWTab = TextStyle(17, TextAnchor.MiddleCenter, Color.white, false);
+            sWTab.fontStyle = FontStyle.Bold;
+            sWTab.clipping = TextClipping.Clip;
+            sQty = TextStyle(15, TextAnchor.LowerRight, Color.white, false);
+            sQty.fontStyle = FontStyle.Bold;
+            sCellName = TextStyle(11, TextAnchor.MiddleCenter, Color.white, true);
+            sCellName.clipping = TextClipping.Clip;
 
             var border = new Color(0.62f, 0.58f, 0.46f, 0.9f);
             bxPanel = BoxStyle(Art.UiBox("panneau", new Color(0.04f, 0.05f, 0.10f, 0.78f), border));
@@ -1071,7 +1292,7 @@ namespace Brumeval
 
             // L'aide clavier n'a de sens que sur ordinateur.
             if (!Application.isMobilePlatform)
-                GUI.Label(new Rect(20, VH - 64, vw - 40, 28), "Clavier : ZQSD ou flèches · Espace attaque · Maj mobilité · 1-2 compétences · 3 ultime · R potion · E parler · Tab héros · Échap menu", sCenterSmall);
+                GUI.Label(new Rect(20, VH - 88, vw - 40, 52), "Clavier : ZQSD ou flèches · Espace attaque · Maj mobilité · 1-2 compétences · 3 ultime · R potion · T portail · E parler · Tab héros · I sac · C personnage · K compétences · Échap menu", sCenterSmall);
             GUI.Label(new Rect(20, VH - 36, vw - 40, 28), Database.Version, sCenterSmall);
         }
 
@@ -1407,13 +1628,14 @@ namespace Brumeval
             DrawSmallButton(rMenu, "Menu", pMenu);
             // Une compétence débloquée pas encore regardée : le bouton Menu clignote en doré.
             if (AnyUnseen() && Mathf.Repeat(Time.unscaledTime, 1f) < 0.6f) Box(rMenu, bxGold);
-            DrawSmallButton(rSwitch, "Héros", pSwitch);
             DrawMiniMap(L);
             bandBottom = topY;
             DrawTargetBar(L);
 
             // Pendant un dialogue ou un choix, les commandes sont rangées : rien ne transparaît sous le parchemin.
             if (InDialogue) return;
+
+            DrawPortalCast(L);
 
             // Manette
             if (joyId != NoPointer)
@@ -1448,17 +1670,43 @@ namespace Brumeval
             else
             {
                 Disc(rAttack, new Color(0.95f, 0.4f, 0.3f), pAttack, L != null && L.dead, 0f);
+                // L'icône de l'attaque de base, discrète, derrière le mot.
+                var basic = L != null ? L.SlotSkill(Database.SlotAttack) : null;
+                var basicPic = basic != null ? Art.Icon(basic.icon) : null;
+                if (basicPic != null) Tint(basicPic, Scaled(rAttack, 0.6f), new Color(1f, 1f, 1f, 0.3f));
                 Shadow(rAttack, "Attaque", sDiscBig);
             }
 
-            // Potions
-            int nSoin = g.Count("potion_soin"), nMana = g.Count("potion_mana");
-            Disc(rPotion, new Color(0.9f, 0.3f, 0.35f), pPotion && nSoin > 0, nSoin == 0, 0f);
-            Shadow(new Rect(rPotion.x, rPotion.y + 14, rPotion.width, 26), "Soin", sDisc);
-            GUI.Label(new Rect(rPotion.x, rPotion.y + 42, rPotion.width, 22), tPotion.Of(null, nSoin, "", "x", ""), sBarNum);
-            Disc(rMana, new Color(0.3f, 0.5f, 0.95f), pMana && nMana > 0, nMana == 0, 0f);
-            Shadow(new Rect(rMana.x, rMana.y + 14, rMana.width, 26), "Mana", sDisc);
-            GUI.Label(new Rect(rMana.x, rMana.y + 42, rMana.width, 22), tMana.Of(null, nMana, "", "x", ""), sBarNum);
+            // Potions et parchemin de portail
+            int nSoin = g.Count("potion_soin"), nMana = g.Count("potion_mana"), nScroll = g.Count(Database.PortalScroll);
+            ItemButton(rPotion, Art.Icon("obj_potion_soin"), "Soin", new Color(0.9f, 0.3f, 0.35f), pPotion, nSoin, false, 0f);
+            ItemButton(rMana, Art.Icon("obj_potion_mana"), "Mana", new Color(0.3f, 0.5f, 0.95f), pMana, nMana, false, 0f);
+            // Au village, le parchemin ne sert à rien : le bouton est grisé. Pendant l'incantation, il se remplit.
+            bool inTown = g.mapId == Database.TownMap;
+            ItemButton(rPortal, uiScroll != null ? uiScroll : Art.Icon("obj_parchemin_portail"), "Portail", PortalColor, pPortal, nScroll, inTown,
+                g.PortalCasting ? 1f - g.PortalCast01 : 0f);
+        }
+
+        /// Bouton rond d'un objet (potion, parchemin) : son image, ou son nom si elle manque, et la quantité.
+        void ItemButton(Rect r, Texture2D pic, string label, Color col, bool pressed, int count, bool dim, float fill01)
+        {
+            bool off = count <= 0 || dim;
+            Disc(r, col, pressed && !off, off, fill01);
+            if (pic != null) Tint(pic, Scaled(r, 0.66f), new Color(1f, 1f, 1f, off ? 0.45f : 1f));
+            else Shadow(new Rect(r.x, r.y + 12, r.width, 26), label, sDisc);
+            Shadow(new Rect(r.x, r.yMax - 30, r.width, 22), Qty[Mathf.Clamp(count, 0, Qty.Length - 1)], sBarNum);
+        }
+
+        /// Incantation du parchemin de portail : barre de progression au-dessus du héros.
+        void DrawPortalCast(Actor L)
+        {
+            var cam = g.Cam;
+            if (!g.PortalCasting || L == null || cam == null) return;
+            Vector3 sp = cam.WorldToScreenPoint(new Vector3(L.Pos.x, L.Pos.y + 1.35f, 0f));
+            Vector2 c = ToGui(new Vector2(sp.x, sp.y));
+            var br = new Rect(c.x - 70f, c.y - 7f, 140f, 14f);
+            Bar(br, g.PortalCast01, PortalColor);
+            Shadow(new Rect(br.x - 40f, br.y - 26f, br.width + 80f, 24f), "Portail…", sBarNum);
         }
 
         bool AnyUnseen()
@@ -1468,10 +1716,11 @@ namespace Brumeval
             return false;
         }
 
-        /// Bouton rond d'un emplacement de la barre de combat. Recharge simple : remplissage sombre et secondes
-        /// restantes. Plusieurs charges (Bond, Esquive au palier 5) : une pastille par charge et un anneau doré qui
-        /// monte pendant qu'une charge revient. Ultime : contour doré, anneau de recharge doré, et le bouton pulse
-        /// lentement quand il est prêt. « cache » : numéro des textes mis en cache pour ce bouton.
+        /// Bouton rond d'un emplacement de la barre de combat, avec l'icône de la compétence (ou son nom si
+        /// l'image manque). Recharge simple : voile sombre qui se retire et secondes restantes. Plusieurs charges
+        /// (Bond, Esquive au palier 5) : une pastille par charge et un anneau doré qui monte pendant qu'une charge
+        /// revient. Ultime : contour doré, anneau de recharge doré, et le bouton pulse lentement quand il est
+        /// prêt. « cache » : numéro des textes mis en cache pour ce bouton.
         void DrawBarButton(Actor L, int slot, Rect r, bool pressed, int cache)
         {
             int idx = L.bar[slot];
@@ -1483,8 +1732,22 @@ namespace Brumeval
             float cost = L.Cost(idx);
             bool empty = n <= 0;
             bool disabled = L.dead || empty || L.mp < cost;
+            bool down = pressed && !disabled;
             Color col = slot == Database.SlotMove && sk.kind == SkillKind.Dodge ? new Color(0.55f, 0.8f, 0.95f) : L.cls.color;
-            Disc(r, col, pressed && !disabled, disabled, empty ? 1f - prog : 0f);
+            var pic = Art.Icon(sk.icon);
+            // Avec une icône, la recharge se lit sur l'icône elle-même : le disque du fond reste plein.
+            Disc(r, col, down, disabled, pic == null && empty ? 1f - prog : 0f);
+            if (pic != null)
+            {
+                var ir = Scaled(down ? Scaled(r, 0.93f) : r, IconInDisc);
+                Tint(pic, ir, disabled ? new Color(0.5f, 0.5f, 0.55f, 0.95f) : Color.white);
+                if (empty)
+                {
+                    // En recharge : un voile sombre couvre l'icône et se retire vers le bas.
+                    float veil = ir.height * Mathf.Clamp01(1f - prog);
+                    Panel(new Rect(ir.x, ir.yMax - veil, ir.width, veil), new Color(0f, 0f, 0f, 0.62f));
+                }
+            }
 
             if (slot == Database.SlotUlt)
             {
@@ -1526,9 +1789,13 @@ namespace Brumeval
                 return;
             }
 
-            if (sk.hudLabel == null) SkillLabel(sk);
-            sSkill.fontSize = sk.hudSize;
-            Shadow(new Rect(r.x + 6, r.y + 12, r.width - 12, r.height - 36), sk.hudLabel, sSkill);
+            if (pic == null)
+            {
+                // Image absente : le nom de la compétence, comme avant.
+                if (sk.hudLabel == null) SkillLabel(sk);
+                sSkill.fontSize = sk.hudSize;
+                Shadow(new Rect(r.x + 6, r.y + 12, r.width - 12, r.height - 36), sk.hudLabel, sSkill);
+            }
 
             if (max > 1)
             {
@@ -1545,18 +1812,21 @@ namespace Brumeval
                 return;
             }
 
-            // Sous le nom : le coût en PM, ou « Ultime ».
+            // En bas du bouton : le coût en PM, en petit (ou « Ultime » quand il n'y a pas d'image).
             var old = GUI.color;
-            var line = new Rect(r.x, r.yMax - 30, r.width, 20);
+            var line = new Rect(r.x, r.yMax - (pic != null ? 24 : 30), r.width, 20);
             if (ult)
             {
-                GUI.color = Gold;
-                GUI.Label(line, "Ultime", sBarNum);
+                if (pic == null)
+                {
+                    GUI.color = Gold;
+                    GUI.Label(line, "Ultime", sBarNum);
+                }
             }
             else if (cost > 0f)
             {
                 GUI.color = new Color(0.65f, 0.8f, 1f);
-                GUI.Label(line, tCost[cache].Of(sk, Mathf.RoundToInt(cost), "", "", " PM"), sBarNum);
+                Shadow(line, tCost[cache].Of(sk, Mathf.RoundToInt(cost), "", "", " PM"), sBarNum);
             }
             GUI.color = old;
         }
@@ -1569,40 +1839,34 @@ namespace Brumeval
             GUI.Label(r, label, sCenter);
         }
 
+        /// Portrait d'équipe : médaillon du héros (plus grand et doré pour celui que l'on contrôle, grisé s'il est
+        /// K.O.), son niveau, et dessous sa jauge de PV (rouge) et sa fine jauge de PM (bleue).
+        /// Toucher le portrait prend le contrôle du héros (voir Tick).
         void DrawPortrait(int i, Actor p, Rect r)
         {
-            Box(r, bxPanel);
-            if (i == g.leaderIdx) Box(r, bxGold);              // contour doré : le héros que l'on contrôle
-            Panel(new Rect(r.x + 7, r.y + 10, 4, r.height - 20), p.cls.color);
-
-            var fr = new Rect(r.x + 15, r.y + 10, 52, 52);
+            bool lead = i == g.leaderIdx;
+            float t = (Time.unscaledTime - portraitTapAt[i]) / PortraitPunch;
+            Medal(t < 1f ? Scaled(r, 1f + 0.12f * (1f - Mathf.Clamp01(t))) : r, p, lead, p.dead);
             var old = GUI.color;
-            if (p.face != null)
-            {
-                if (p.dead) GUI.color = new Color(0.45f, 0.45f, 0.5f, 0.9f);
-                GUI.DrawTextureWithTexCoords(fr, p.face, FaceCrop);
-                GUI.color = old;
-            }
-            else Tint(texDisc, fr, p.cls.color);
-            if (p.dead) Shadow(fr, "K.O.", sBarNum);
+            if (p.dead) Shadow(r, "K.O.", sBarNum);
             else if (p.HasUnseen && Mathf.Repeat(Time.unscaledTime, 1f) < 0.65f)
             {
                 // Nouvelle compétence à regarder dans le menu : pastille dorée qui clignote.
-                var dot = new Rect(fr.xMax - 16, fr.y - 4, 22, 22);
+                var dot = new Rect(r.xMax - 26f, r.y + 6f, 22f, 22f);
                 Tint(texDisc, dot, Gold);
                 GUI.color = Color.black;
                 GUI.Label(dot, "+", sBarNum);
                 GUI.color = old;
             }
+            // Niveau, dans une pastille en bas à droite du médaillon.
+            var lv = new Rect(r.xMax - 28f, r.yMax - 30f, 26f, 26f);
+            Tint(texDisc, lv, new Color(0.06f, 0.05f, 0.05f, 0.95f));
+            Tint(texRing, lv, Gold);
+            GUI.Label(lv, Num[Mathf.Clamp(p.level, 0, Num.Length - 1)], sBarNum);
 
-            float x = r.x + 73f, w = r.xMax - 8f - x;
-            GUI.Label(new Rect(x, r.y + 5, w, 22), tName[i].Of(p, p.level, p.displayName, " Nv ", ""), sTiny);
-            var hpR = new Rect(x, r.y + 29, w, 17);
-            Bar(hpR, p.hp / Mathf.Max(1f, p.maxHp), HpColor);
-            Shadow(hpR, tHp[i].Pair(Mathf.CeilToInt(Mathf.Max(0f, p.hp)), Mathf.RoundToInt(p.maxHp)), sBarNum);
-            var mpR = new Rect(x, r.y + 49, w, 15);
-            Bar(mpR, p.mp / Mathf.Max(1f, p.maxMp), MpColor);
-            Shadow(mpR, tMp[i].Pair(Mathf.FloorToInt(p.mp), Mathf.RoundToInt(p.maxMp)), sBarNum);
+            float bx = r.x + 6f, bw = r.width - 12f, by = r.yMax + 1f;
+            Bar(new Rect(bx, by, bw, 10f), p.hp / Mathf.Max(1f, p.maxHp), HpRed);
+            Bar(new Rect(bx + 4f, by + 12f, bw - 8f, 5f), p.mp / Mathf.Max(1f, p.maxMp), MpColor);
         }
 
         void DrawMiniMap(Actor L)
@@ -1716,9 +1980,16 @@ namespace Brumeval
                 x = Mathf.Clamp(vw * 0.5f - w * 0.5f, left, Mathf.Max(left, right - w));
                 y = bandBottom;
             }
+            else if (mode == Mode.Menu || mode == Mode.Shop)
+            {
+                // Dans les fenêtres : tout en haut, sur la bordure du cadre. En bas, elles couvriraient les boutons.
+                w = Mathf.Min(520f, vw - 40f);
+                x = vw * 0.5f - w * 0.5f;
+                y = 6f;
+            }
             else
             {
-                // Dans les menus : en bas, pour ne pas couvrir les onglets.
+                // Écran titre, options : en bas.
                 w = Mathf.Min(520f, vw - 40f);
                 x = vw * 0.5f - w * 0.5f;
                 y = VH - 30f - noteCount * 66f;
@@ -1834,84 +2105,746 @@ namespace Brumeval
             }
         }
 
-        // ------------------------------------------------------------------ menus
+        // ------------------------------------------------------------------ fenêtres de menu : outils de dessin
 
-        void DrawMenu()
+        /// Morceau d'image : la partie (u, v, uw, vh) de « tex » (parts de 0 à 1, origine en BAS à gauche) dans « dst ».
+        static void Part(Rect dst, Texture2D tex, float u, float v, float uw, float vh)
         {
-            Panel(full, new Color(0.02f, 0.03f, 0.06f, 0.96f));
-            if (g.party.Count == 0) { CloseOverlay(); return; }
+            if (dst.width <= 0.01f || dst.height <= 0.01f || uw <= 0f || vh <= 0f) return;
+            GUI.DrawTextureWithTexCoords(dst, tex, new Rect(u, v, uw, vh));
+        }
 
-            float tw = Mathf.Min(190f, (vw - 24f - 150f - 6f * Tabs.Length) / Tabs.Length);
-            for (int i = 0; i < Tabs.Length; i++)
+        /// Image dessinée en 9 tranches : coins à taille fixe, bords étirés dans un sens, centre étiré dans les deux.
+        /// Marges « ml, mt, mr, mb » en pixels de l'image ; « k » = taille à l'écran d'un pixel de l'image.
+        static void Nine(Rect r, Texture2D tex, float ml, float mt, float mr, float mb, float k)
+        {
+            float tw = tex.width, th = tex.height;
+            ml = Mathf.Clamp(ml, 0f, tw * 0.45f);
+            mr = Mathf.Clamp(mr, 0f, tw * 0.45f);
+            mt = Mathf.Clamp(mt, 0f, th * 0.45f);
+            mb = Mathf.Clamp(mb, 0f, th * 0.45f);
+            // Rectangle trop petit pour les coins : on les réduit ensemble, sans jamais les faire se croiser.
+            float fit = Mathf.Min(1f, Mathf.Min(r.width * 0.5f / Mathf.Max(1f, Mathf.Max(ml, mr) * k), r.height * 0.5f / Mathf.Max(1f, Mathf.Max(mt, mb) * k)));
+            float dl = ml * k * fit, dr = mr * k * fit, dt = mt * k * fit, db = mb * k * fit;
+            float x1 = r.x + dl, x2 = r.xMax - dr, y1 = r.y + dt, y2 = r.yMax - db;
+            float u1 = ml / tw, u2 = 1f - mr / tw;
+            float vTop = 1f - mt / th, vBot = mb / th;      // bas de la bande du haut, haut de la bande du bas
+            // Rangée du haut
+            Part(new Rect(r.x, r.y, dl, dt), tex, 0f, vTop, u1, 1f - vTop);
+            Part(new Rect(x1, r.y, x2 - x1, dt), tex, u1, vTop, u2 - u1, 1f - vTop);
+            Part(new Rect(x2, r.y, dr, dt), tex, u2, vTop, 1f - u2, 1f - vTop);
+            // Rangée du milieu
+            Part(new Rect(r.x, y1, dl, y2 - y1), tex, 0f, vBot, u1, vTop - vBot);
+            Part(new Rect(x1, y1, x2 - x1, y2 - y1), tex, u1, vBot, u2 - u1, vTop - vBot);
+            Part(new Rect(x2, y1, dr, y2 - y1), tex, u2, vBot, 1f - u2, vTop - vBot);
+            // Rangée du bas
+            Part(new Rect(r.x, y2, dl, db), tex, 0f, 0f, u1, vBot);
+            Part(new Rect(x1, y2, x2 - x1, db), tex, u1, 0f, u2 - u1, vBot);
+            Part(new Rect(x2, y2, dr, db), tex, u2, 0f, 1f - u2, vBot);
+        }
+
+        /// Image dessinée en 3 tranches horizontales (bouton, onglet, jauge) : les deux bouts gardent leurs
+        /// proportions, le milieu s'étire. Ainsi une même image sert à toutes les largeurs.
+        static void Slice3(Rect r, Texture2D tex)
+        {
+            float cap = Mathf.Min(tex.width * 0.35f, tex.height * 0.6f);       // largeur d'un bout, en pixels de l'image
+            float d = Mathf.Min(cap * r.height / tex.height, r.width * 0.5f);
+            float u = cap / tex.width;
+            Part(new Rect(r.x, r.y, d, r.height), tex, 0f, 0f, u, 1f);
+            Part(new Rect(r.x + d, r.y, r.width - d * 2f, r.height), tex, u, 0f, 1f - u * 2f, 1f);
+            Part(new Rect(r.xMax - d, r.y, d, r.height), tex, 1f - u, 0f, u, 1f);
+        }
+
+        /// Même centre, largeur x « kw », hauteur x « kh » (images « actives », plus grandes à cause de leur halo).
+        static Rect Stretch(Rect r, float kw, float kh)
+        {
+            float w = r.width * kw, h = r.height * kh;
+            return new Rect(r.center.x - w * 0.5f, r.center.y - h * 0.5f, w, h);
+        }
+
+        /// Fenêtre de menu : le cadre de bois et de fer en 9 tranches (les coins gardent leurs proportions, quel que
+        /// soit l'écran), ou un cadre sombre si l'image manque. Renvoie la zone utile, à l'intérieur de la bordure.
+        Rect Frame(Rect r)
+        {
+            if (uiFrame == null)
             {
-                var r = new Rect(12 + i * (tw + 6), 12, tw, 58);
-                if (Btn(r, Tabs[i], sTab)) { menuTab = i; ResetList(); }
-                if (i == menuTab) Panel(new Rect(r.x + 8, r.yMax + 2, r.width - 16, 4), Gold);
+                Box(r, bxDark);
+                return new Rect(r.x + FrameFallbackPad, r.y + FrameFallbackPad, r.width - FrameFallbackPad * 2f, r.height - FrameFallbackPad * 2f);
             }
-            if (Btn(new Rect(vw - 152, 12, 140, 58), "Retour")) { CloseOverlay(); return; }
+            float k = r.height / uiFrame.height;
+            Nine(r, uiFrame, frameM[0], frameM[1], frameM[2], frameM[3], k);
+            float ix = FrameInsetX * k + FramePad, iy = FrameInsetY * k + FramePad;
+            return new Rect(r.x + ix, r.y + iy, r.width - ix * 2f, r.height - iy * 2f);
+        }
 
-            bool perHero = menuTab <= 3;
-            menuHero = Mathf.Clamp(menuHero, 0, g.party.Count - 1);
-            float top = 86f;
-            if (perHero)
+        /// Fond d'une fiche (objet, compétence) : le petit parchemin déroulé, en 9 tranches. Renvoie la zone du
+        /// texte. Sans l'image : un cadre sombre.
+        Rect InfoBox(Rect r)
+        {
+            if (uiInfo == null)
             {
-                for (int i = 0; i < g.party.Count; i++)
-                {
-                    var p = g.party[i];
-                    var r = new Rect(12 + i * 216, top, 208, 52);
-                    // « (nouveau) » : ce héros a une compétence débloquée pas encore regardée.
-                    if (Btn(r, menuTab == TabSkills && p.HasUnseen ? p.displayName + " (nouveau)" : p.displayName, sTab)) { menuHero = i; ResetList(); }
-                    if (i == menuHero) Box(r, bxGold);
-                }
-                top += 64f;
+                Box(r, bxDark);
+                return new Rect(r.x + 14f, r.y + 10f, r.width - 28f, r.height - 20f);
             }
-            var h = g.party[menuHero];
-            var area = new Rect(16, top, vw - 32, VH - top - 12);
+            Nine(r, uiInfo, InfoMarginX, InfoMarginY, InfoMarginX, InfoMarginY, InfoK);
+            return new Rect(r.x + InfoPadX, r.y + InfoPadY, r.width - InfoPadX * 2f, r.height - InfoPadY * 2f);
+        }
 
-            switch (menuTab)
+        /// Case d'objet. « state » : 0 normale, 1 choisie (dorée), 2 survolée ou objet magique (bleue).
+        void Cell(Rect r, int state)
+        {
+            if (uiCase == null)
             {
-                case 0: DrawStatus(h, area); break;
-                case 1: DrawSkills(h, area); break;
-                case 2: DrawEquip(h, area); break;
-                case 3: DrawBag(h, area); break;
-                case 4: DrawQuests(area); break;
-                default: DrawOptions(area, true); break;
+                Box(r, bxDark);
+                if (state == 1) Box(r, bxGold);
+                else if (state == 2) Panel(new Rect(r.x + 4f, r.y + 4f, r.width - 8f, r.height - 8f), new Color(0.3f, 0.5f, 1f, 0.22f));
+                return;
+            }
+            if (state == 1 && uiCaseGold != null) GUI.DrawTexture(Scaled(r, CellOnScale), uiCaseGold);
+            else if (state == 2 && uiCaseBlue != null) GUI.DrawTexture(Scaled(r, CellOnScale), uiCaseBlue);
+            else
+            {
+                GUI.DrawTexture(r, uiCase);
+                if (state == 1) Box(r, bxGold);
             }
         }
 
-        void DrawStatus(Actor h, Rect a)
+        /// Image d'un objet dans sa case. Sans l'image : son nom en petit, à la couleur de sa rareté.
+        void ItemIcon(Rect r, ItemDef d, float alpha)
         {
-            float x = a.x;
-            if (h.face != null)
+            var pic = Art.Icon(d.icon);
+            if (pic != null)
             {
-                var pr = new Rect(a.x, a.y, 230, 230);
-                Box(pr, bxDark);
-                GUI.DrawTextureWithTexCoords(new Rect(pr.x + 10, pr.y + 10, 210, 210), h.face, FaceFull);
-                x += 250f;
+                Tint(pic, Scaled(r, IconInCell), new Color(1f, 1f, 1f, alpha));
+                return;
             }
-            float w = a.xMax - x;
-            GUI.Label(new Rect(x, a.y, w, 34), h.displayName + " — " + h.cls.name, sText);
+            var old = GUI.color;
+            var c = RarityColors[Mathf.Clamp(d.rarity, 0, 2)];
+            GUI.color = new Color(c.r, c.g, c.b, alpha);
+            GUI.Label(new Rect(r.x + 4f, r.y + 4f, r.width - 8f, r.height - 8f), d.name, sCellName);
+            GUI.color = old;
+        }
+
+        /// Icône carrée d'une compétence (son cadre de fer fait partie de l'image), assombrie si elle est
+        /// bloquée. Sans l'image : le disque coloré de la bêta 0.7.
+        void SkillPic(Rect r, Actor h, SkillDef sk, bool dim)
+        {
+            var pic = Art.Icon(sk.icon);
+            if (pic != null) Tint(pic, r, dim ? new Color(0.32f, 0.32f, 0.36f, 1f) : Color.white);
+            else SkillIcon(r, h, sk.cat, dim);
+        }
+
+        /// Cadenas d'une compétence bloquée, centré sur « c ».
+        void LockPic(Vector2 c, float height)
+        {
+            if (uiLock != null) GUI.DrawTexture(new Rect(c.x - height * 0.37f, c.y - height * 0.5f, height * 0.74f, height), uiLock);
+            else DrawLock(new Rect(c.x - height * 0.37f, c.y - height * 0.45f, height * 0.74f, height * 0.9f));
+        }
+
+        /// Médaillon d'un héros dans le cadre de portrait : fond sombre, visage, cadre par-dessus (son rond
+        /// intérieur est troué). « chosen » : lueur et liseré dorés. « gray » : héros K.O.
+        /// Sans l'image du cadre : un disque et un anneau.
+        void Medal(Rect r, Actor p, bool chosen, bool gray)
+        {
+            var old = GUI.color;
+            var c = new Vector2(r.center.x, r.y + r.height * MedalCy);
+            var face = Around(c, r.width * MedalFace);
+            if (chosen) Tint(texGlow, Around(c, r.width * 1.25f), new Color(Gold.r, Gold.g, Gold.b, 0.5f));
+            Tint(texDisc, Scaled(face, 1.08f), new Color(p.cls.color.r * 0.22f + 0.03f, p.cls.color.g * 0.22f + 0.03f, p.cls.color.b * 0.22f + 0.05f, 1f));
+            if (p.face != null)
+            {
+                GUI.color = gray ? new Color(0.4f, 0.4f, 0.45f, 0.9f) : Color.white;
+                GUI.DrawTextureWithTexCoords(uiMedal != null ? face : Scaled(face, 0.74f), p.face, FaceCrop);
+                GUI.color = old;
+            }
+            else Tint(texDisc, Scaled(face, 0.6f), p.cls.color);
+            if (uiMedal != null)
+            {
+                Tint(uiMedal, r, gray ? new Color(0.6f, 0.6f, 0.65f, 1f) : Color.white);
+                if (chosen) Tint(texRing, Scaled(face, 1.06f), Gold);
+            }
+            else Tint(texRing, Scaled(face, 1.12f), chosen ? Gold : p.cls.color);
+        }
+
+        /// Jauge dans son cadre de fer (« frame », en 3 tranches) ; sans l'image, une jauge simple.
+        void Gauge(Rect r, float ratio, Color c, Texture2D frame)
+        {
+            if (frame == null) { Bar(r, ratio, c); return; }
+            var inner = new Rect(r.x + r.height * GaugeInsetX * 2f, r.y + r.height * GaugeInsetY, r.width - r.height * GaugeInsetX * 4f, r.height * (1f - GaugeInsetY * 2f));
+            Bar(inner, ratio, c);
+            Slice3(r, frame);
+        }
+
+        /// Bouton des fenêtres : la plaque de bois en 3 tranches, allumée quand on appuie (ou si « on »), texte crème.
+        /// Sans l'image : le bouton de la bêta 0.7.
+        bool WBtn(Rect r, string label, bool on = false)
+        {
+            if (Event.current.type != EventType.Repaint) return false;
+            if (uiButton == null)
+            {
+                bool hit = Btn(r, label, sTab);
+                if (on) Box(r, bxGold);
+                return hit;
+            }
+            bool held = Over(r) && uiDown;
+            if ((held || on) && uiButtonOn != null) Slice3(Stretch(r, BtnOnW, BtnOnH), uiButtonOn);
+            else Slice3(r, uiButton);
+            var old = GUI.color;
+            GUI.color = held ? Color.white : Cream;
+            Shadow(r, label, sWBtn);
+            GUI.color = old;
+            return Tap(r);
+        }
+
+        /// Onglet du haut de la fenêtre : plaque de bois, allumée et texte doré pour l'onglet ouvert.
+        bool TabBtn(Rect r, string label, bool on)
+        {
+            if (Event.current.type != EventType.Repaint) return false;
+            bool held = Over(r) && uiDown;
+            if (uiTab == null)
+            {
+                sTab.Draw(r, GUIContent.none, false, held, false, false);
+                if (on) Panel(new Rect(r.x + 8f, r.yMax - 6f, r.width - 16f, 4f), Gold);
+            }
+            else if (on && uiTabOn != null) Slice3(Stretch(r, TabOnW, TabOnH), uiTabOn);
+            else Slice3(r, uiTab);
+            var old = GUI.color;
+            GUI.color = on ? Gold : (held ? Color.white : Cream);
+            Shadow(r, label, sWTab);
+            GUI.color = old;
+            return Tap(r);
+        }
+
+        /// Bouton rond « fermer » de la fenêtre.
+        bool CloseBtn(Rect r)
+        {
+            if (uiClose == null) return Btn(r, "X", sTab);
+            if (Event.current.type != EventType.Repaint) return false;
+            GUI.DrawTexture(Over(r) && uiDown ? Scaled(r, 0.9f) : r, uiClose);
+            return Tap(r);
+        }
+
+        /// Trait de séparation doré, avec la petite lanterne du séparateur au milieu si « ornament ».
+        void Rule(Rect r, bool ornament)
+        {
+            Panel(new Rect(r.x, r.center.y - 1f, r.width, 2f), new Color(Gold.r, Gold.g, Gold.b, 0.3f));
+            if (!ornament || uiSep == null) return;
+            float h = 34f, w = h * uiSep.width / Mathf.Max(1f, uiSep.height);
+            GUI.DrawTexture(new Rect(r.center.x - w * 0.5f, r.center.y - h * 0.42f, w, h), uiSep);
+        }
+
+        /// L'or du groupe : une pièce et le montant.
+        void GoldLine(Rect r)
+        {
+            var coin = new Rect(r.x, r.center.y - 12f, 24f, 24f);
+            if (uiCoin != null) GUI.DrawTexture(coin, uiCoin);
+            else Tint(texDisc, coin, Gold);
             var old = GUI.color;
             GUI.color = Gold;
-            GUI.Label(new Rect(x, a.y + 36, w, 28), h.cls.role, sSmall);
+            GUI.Label(new Rect(coin.xMax + 6f, r.y, r.width - 30f, r.height), tGoldMenu.Of(null, g.gold, "", "", " or"), sWRow);
             GUI.color = old;
-
-            int need = Game.XpNeed(h.level);
-            GUI.Label(new Rect(x, a.y + 74, w, 30), "Niveau " + h.level + "   —   XP " + h.xp + " / " + need, sText);
-            Bar(new Rect(x, a.y + 108, Mathf.Min(420f, w), 10), need > 0 ? (float)h.xp / need : 0f, Gold);
-            string t = "PV " + Mathf.CeilToInt(h.hp) + " / " + Mathf.RoundToInt(h.maxHp) + "     PM " + Mathf.FloorToInt(h.mp) + " / " + Mathf.RoundToInt(h.maxMp) + "\n"
-                + "Attaque " + Mathf.RoundToInt(h.atk) + "     Défense " + Mathf.RoundToInt(h.def) + "     Critique " + Mathf.RoundToInt(h.crit * 100f) + " %\n"
-                + "Or du groupe : " + g.gold;
-            GUI.Label(new Rect(x, a.y + 130, w, 130), t, sText);
-            // Raccourci vers la barre de combat du héros.
-            if (Btn(new Rect(x, a.y + 270, Mathf.Min(360f, w), 64), "Compétences de " + h.displayName)) { menuTab = TabSkills; ResetList(); }
         }
 
-        /// Menu Compétences : à gauche la barre du héros (6 emplacements), au milieu les compétences que
-        /// l'emplacement choisi peut recevoir, à droite la fiche de la compétence choisie. Tout se fait en
-        /// touchant : un emplacement, une compétence, puis « Équiper » (ou la compétence une 2e fois).
-        /// Les compagnons se règlent de la même façon, par leur onglet.
-        void DrawSkills(Actor h, Rect a)
+        // ------------------------------------------------------------------ menus
+
+        /// Fenêtre de menu, plein écran : onglets en haut à gauche (Personnage, Sac, Compétences, Quêtes, Options),
+        /// médaillons des héros et bouton fermer en haut à droite, puis le contenu de l'onglet.
+        void DrawMenu()
+        {
+            if (g.party.Count == 0) { CloseOverlay(); return; }
+            Panel(full, new Color(0.01f, 0.02f, 0.04f, MenuDark));
+
+            // Ouverture : la fenêtre grandit très légèrement et sort du noir.
+            float open = Mathf.Clamp01((Time.unscaledTime - menuOpenAt) / MenuOpenTime);
+            var baseMatrix = GUI.matrix;
+            if (open < 1f)
+            {
+                float z = 1f - MenuOpenZoom * (1f - EaseOut(open));
+                var pivot = new Vector3(vw * 0.5f, VH * 0.5f, 0f);
+                GUI.matrix = baseMatrix * Matrix4x4.TRS(pivot * (1f - z), Quaternion.identity, new Vector3(z, z, 1f));
+            }
+
+            Rect a = Frame(new Rect(6f, 4f, vw - 12f, VH - 8f));
+            menuHero = Mathf.Clamp(menuHero, 0, g.party.Count - 1);
+            menuTab = Mathf.Clamp(menuTab, 0, Tabs.Length - 1);
+            bool blink = Mathf.Repeat(Time.unscaledTime, 1f) < 0.65f;
+            bool close = CloseBtn(new Rect(a.xMax - 48f, a.y, 48f, 48f));
+
+            // --- Héros du groupe : le même écran sert au héros et à ses compagnons.
+            float right = a.xMax - 58f;
+            if (menuTab <= TabSkills)
+            {
+                int n = Mathf.Min(3, g.party.Count);
+                right -= n * 54f;
+                for (int i = 0; i < n; i++)
+                {
+                    var p = g.party[i];
+                    var mr = new Rect(right + i * 54f, a.y - 2f, 50f, 50f * MedalAspect);
+                    Medal(mr, p, i == menuHero, p.dead);
+                    // Pastille dorée : ce héros a une compétence débloquée pas encore regardée.
+                    if (p.HasUnseen && blink) Tint(texDisc, new Rect(mr.xMax - 14f, mr.y + 2f, 14f, 14f), Gold);
+                    if (Tap(mr) && i != menuHero)
+                    {
+                        menuHero = i;
+                        charSel = -1;
+                        bagWorn = -1;
+                        dropArmed = false;
+                        ResetList();
+                    }
+                }
+                right -= 8f;
+            }
+
+            // --- Onglets
+            float tw = Mathf.Min(178f, (right - a.x) / Tabs.Length - 4f);
+            sWTab.fontSize = tw < 104f ? 12 : (tw < 132f ? 14 : 17);
+            for (int i = 0; i < Tabs.Length; i++)
+            {
+                var tr = new Rect(a.x + i * (tw + 4f), a.y + 2f, tw, TopRowH - 6f);
+                if (TabBtn(tr, Tabs[i], i == menuTab) && i != menuTab) SwitchTab(i);
+                if (i == TabSkills && blink && AnyUnseen()) Tint(texDisc, new Rect(tr.xMax - 16f, tr.y + 2f, 12f, 12f), Gold);
+            }
+            Rule(new Rect(a.x, a.y + TopRowH, a.width, 10f), false);
+
+            var body = new Rect(a.x, a.y + TopRowH + 12f, a.width, a.height - TopRowH - 12f);
+            var h = g.party[menuHero];
+            if (!close)
+            {
+                switch (menuTab)
+                {
+                    case TabChar: DrawCharacter(h, body); break;
+                    case TabBag: DrawBagTab(h, body); break;
+                    case TabSkills: DrawSkillsTab(h, body); break;
+                    case TabQuests: DrawQuests(body); break;
+                    default: DrawOptions(body, true); break;
+                }
+            }
+            GUI.matrix = baseMatrix;
+            if (open < 1f) Panel(full, new Color(0.01f, 0.02f, 0.04f, (1f - open) * 0.85f));
+            if (close) CloseOverlay();
+        }
+
+        // ------------------------------------------------------------------ onglet Personnage
+
+        static string BonusText(float v, bool percent)
+        {
+            if (v < 0.0001f) return "";
+            return "(+" + Mathf.RoundToInt(v * (percent ? 100f : 1f)) + (percent ? " %)" : ")");
+        }
+
+        /// Refait les textes de la fiche du héros seulement quand un de ses chiffres a changé.
+        void BuildCharTexts(Actor h)
+        {
+            int key = h.level * 7919 + h.xp * 31 + Mathf.CeilToInt(h.hp) * 131 + Mathf.FloorToInt(h.mp) * 17
+                + Mathf.RoundToInt(h.maxHp * 3f + h.maxMp * 5f + h.atk * 7f + h.def * 11f + h.crit * 1300f + h.speed * 170f + h.interval * 190f);
+            if (ReferenceEquals(h, chHero) && key == chKey) return;
+            chHero = h;
+            chKey = key;
+            chTitle = h.displayName + " — " + h.cls.name;
+            chWorn = "Porté par " + h.displayName;
+            chLevel = "Niveau " + h.level;
+            chXp = h.xp + " / " + Game.XpNeed(h.level) + " XP";
+            chVal[0] = Mathf.CeilToInt(Mathf.Max(0f, h.hp)) + " / " + Mathf.RoundToInt(h.maxHp);
+            chVal[1] = Mathf.FloorToInt(h.mp) + " / " + Mathf.RoundToInt(h.maxMp);
+            chVal[2] = Mathf.RoundToInt(h.atk).ToString();
+            chVal[3] = Mathf.RoundToInt(h.def).ToString();
+            chVal[4] = Mathf.RoundToInt(h.crit * 100f) + " %";
+            chVal[5] = (h.interval > 0.01f ? 1f / h.interval : 0f).ToString("0.00") + " /s";
+            chVal[6] = Mathf.RoundToInt(100f + h.gearMove * 100f) + " %";
+            // En vert : la part qui vient de l'équipement.
+            chBonus[0] = BonusText(h.gearHp, false);
+            chBonus[1] = BonusText(h.gearMp, false);
+            chBonus[2] = BonusText(h.gearAtk, false);
+            chBonus[3] = BonusText(h.gearDef, false);
+            chBonus[4] = BonusText(h.gearCrit, true);
+            chBonus[5] = "";
+            chBonus[6] = BonusText(h.gearMove, true);
+        }
+
+        /// Case d'équipement : l'objet porté, ou la silhouette grise de l'emplacement vide.
+        void EquipCell(Rect r, Actor h, int slot, bool selected)
+        {
+            var d = Database.Item(h.gear[slot]);
+            Cell(r, selected ? 1 : (d != null && d.rarity == 1 ? 2 : 0));
+            if (d != null)
+            {
+                // Objet unique : lueur dorée derrière l'image.
+                if (d.rarity >= 2) Tint(texGlow, Scaled(r, 0.9f), new Color(Gold.r, Gold.g, Gold.b, 0.45f));
+                ItemIcon(r, d, 1f);
+                return;
+            }
+            if (uiSil[slot] != null) Tint(uiSil[slot], Scaled(r, 0.6f), new Color(1f, 1f, 1f, 0.55f));
+            else
+            {
+                var old = GUI.color;
+                GUI.color = new Color(1f, 1f, 1f, 0.4f);
+                GUI.Label(r, Database.EquipNames[slot], sWSmallC);
+                GUI.color = old;
+            }
+        }
+
+        /// Onglet Personnage : le héros en grand sur son socle, ses 6 cases d'équipement autour de lui (tête, torse
+        /// et mains à gauche ; arme, bijou et pieds à droite), et à droite ses caractéristiques. Toucher une case
+        /// montre la fiche de l'objet porté et le bouton « Retirer » ; la toucher de nouveau referme la fiche.
+        void DrawCharacter(Actor h, Rect a)
+        {
+            BuildCharTexts(h);
+            var old = GUI.color;
+            float dollW = Mathf.Floor(a.width * 0.52f);
+            var doll = new Rect(a.x, a.y, dollW, a.height);
+            var info = new Rect(doll.xMax + 18f, a.y, a.width - dollW - 18f, a.height);
+            if (charSel >= Database.EquipSlots) charSel = -1;
+
+            Shadow(new Rect(doll.x, doll.y, doll.width, 30f), chTitle, sWTitleC);
+
+            // --- Mesures : 3 cases par colonne, le nom de l'emplacement sous chacune.
+            const float labelH = 20f, rowGap = 8f;
+            float cell = Mathf.Clamp((doll.height - 36f - 3f * labelH - 2f * rowGap) / 3f, 48f, 96f);
+            float colH = 3f * (cell + labelH) + 2f * rowGap;
+            float y0 = doll.y + 36f + Mathf.Max(0f, (doll.height - 36f - colH) * 0.5f);
+
+            // --- Le héros en grand, de face, sur un socle sombre.
+            float midW = doll.width - 2f * cell - 28f;
+            float hs = Mathf.Max(60f, Mathf.Min(midW, colH));
+            var hc = new Vector2(doll.center.x, y0 + colH * 0.5f);
+            var hr = Around(hc, hs);
+            float feet = hr.yMax - hs * 0.06f;
+            var cc = h.cls.color;
+            Tint(texGlow, Around(hc, hs * 1.3f), new Color(0f, 0f, 0f, 0.6f));
+            Tint(texGlow, Around(hc, hs * 1.05f), new Color(cc.r, cc.g, cc.b, 0.25f));
+            Tint(texGlow, new Rect(hc.x - hs * 0.42f, feet - hs * 0.085f, hs * 0.84f, hs * 0.17f), new Color(0f, 0f, 0f, 0.9f));
+            Tint(texRing, new Rect(hc.x - hs * 0.34f, feet - hs * 0.075f, hs * 0.68f, hs * 0.15f), new Color(Gold.r, Gold.g, Gold.b, 0.75f));
+            if (h.face != null)
+            {
+                float breath = Mathf.Sin(Time.unscaledTime * 2.4f);
+                GUI.color = h.dead ? new Color(0.5f, 0.5f, 0.55f, 0.9f) : Color.white;
+                GUI.DrawTextureWithTexCoords(new Rect(hr.x, hr.y - 2f * breath, hr.width, hr.height * (1f + 0.012f * breath)), h.face, PickCells[0]);
+                GUI.color = old;
+            }
+            else Tint(texDisc, Scaled(hr, 0.5f), cc);
+
+            // --- Les 6 cases d'équipement
+            for (int slot = 0; slot < Database.EquipSlots; slot++)
+            {
+                var er = new Rect(slot < 3 ? doll.x + 4f : doll.xMax - 4f - cell, y0 + (slot % 3) * (cell + labelH + rowGap), cell, cell);
+                EquipCell(er, h, slot, slot == charSel);
+                GUI.color = slot == charSel ? Gold : Dim;
+                GUI.Label(new Rect(er.x - 14f, er.yMax, er.width + 28f, labelH), Database.EquipNames[slot], sWSmallC);
+                GUI.color = old;
+                if (Tap(er)) charSel = slot == charSel ? -1 : slot;
+            }
+
+            // --- Attributs : le total et, en vert, ce qu'apporte l'équipement.
+            float x = info.x, w = info.width, y = info.y;
+            GUI.color = Gold;
+            Shadow(new Rect(x, y, w, 28f), "Attributs", sWName);
+            GUI.color = old;
+            y += 30f;
+            Rule(new Rect(x, y, w, 6f), false);
+            y += 8f;
+            const float rowH = 24f;
+            float valX = x + Mathf.Min(190f, w * 0.48f);
+            for (int k = 0; k < CharLabels.Length; k++)
+            {
+                GUI.color = Cream;
+                GUI.Label(new Rect(x, y, valX - x, rowH), CharLabels[k], sWRow);
+                GUI.color = Color.white;
+                GUI.Label(new Rect(valX, y, 108f, rowH), chVal[k], sWRow);
+                if (chBonus[k].Length > 0)
+                {
+                    GUI.color = Good;
+                    GUI.Label(new Rect(valX + 108f, y, Mathf.Max(10f, x + w - valX - 108f), rowH), chBonus[k], sWRow);
+                }
+                y += rowH;
+            }
+            GUI.color = old;
+            y += 10f;
+
+            if (charSel < 0)
+            {
+                // --- Progression : niveau, barre d'expérience, or du groupe.
+                GUI.color = Gold;
+                Shadow(new Rect(x, y, w, 28f), "Progression", sWName);
+                GUI.color = old;
+                y += 30f;
+                Rule(new Rect(x, y, w, 6f), false);
+                y += 10f;
+                GUI.color = Cream;
+                GUI.Label(new Rect(x, y, 112f, 28f), chLevel, sWRow);
+                GUI.color = old;
+                int need = Game.XpNeed(h.level);
+                var xr = new Rect(x + 112f, y, w - 112f, 28f);
+                Gauge(xr, need > 0 ? (float)h.xp / need : 0f, Gold, uiBarXp);
+                Shadow(xr, chXp, sBarNum);
+                y += 36f;
+                GoldLine(new Rect(x, y, w, 28f));
+                y += 38f;
+                GUI.color = Dim;
+                GUI.Label(new Rect(x, y, w, Mathf.Max(20f, info.yMax - y)), "Touche une case d'équipement pour voir l'objet porté.", sWSmall);
+                GUI.color = old;
+                return;
+            }
+
+            // --- Fiche de l'emplacement choisi (à la place de la progression).
+            var card = new Rect(x, y, w, info.yMax - y);
+            var inner = InfoBox(card);
+            var worn = Database.Item(h.gear[charSel]);
+            var btn = new Rect(inner.xMax - 136f, inner.y, 136f, 44f);
+            if (worn == null)
+            {
+                GUI.color = kTitle;
+                GUI.Label(new Rect(inner.x, inner.y, inner.width - 146f, 26f), Database.EquipNames[charSel], sWName);
+                GUI.color = kDim;
+                GUI.Label(new Rect(inner.x, inner.y + 50f, inner.width, inner.height - 50f), "Rien de porté ici. Ouvre le Sac pour équiper un objet.", sWSmall);
+                GUI.color = old;
+                if (WBtn(btn, "Sac")) SwitchTab(TabBag);
+                return;
+            }
+            ItemCard(inner, worn, h, false, 146f);
+            if (WBtn(btn, "Retirer")) g.Unequip(h, charSel);
+        }
+
+        // ------------------------------------------------------------------ fiche d'objet
+
+        /// Refait les textes de la fiche d'objet quand l'objet montré, ou l'objet porté en face, change.
+        void BuildItemCard(ItemDef d, Actor h)
+        {
+            int slot = Database.EquipSlot(d.kind);
+            var worn = slot >= 0 && h != null ? Database.Item(h.gear[slot]) : null;
+            if (ReferenceEquals(d, itDef) && ReferenceEquals(worn, itWorn)) return;
+            itDef = d;
+            itWorn = worn;
+            itType = d.typeName + " · " + Database.RarityNames[Mathf.Clamp(d.rarity, 0, 2)];
+            itSell = d.kind == ItemKind.Quest || d.kind == ItemKind.Key ? "" : "Revente : " + Game.SellPrice(d) + " or";
+            itVs = worn != null ? "Par rapport à " + worn.name + " :" : "";
+            itCmpCount = 0;
+            if (slot < 0 || worn == null || ReferenceEquals(worn, d)) return;
+            for (int k = 0; k < Database.ItemStats; k++)
+            {
+                float delta = Database.ItemStat(d, k) - Database.ItemStat(worn, k);
+                if (Mathf.Abs(delta) < 0.0001f) continue;
+                itCmp[itCmpCount] = Database.StatText(k, delta);
+                itCmpGood[itCmpCount] = delta > 0f;
+                itCmpCount++;
+            }
+        }
+
+        /// Fiche d'un objet dans « r » : nom à la couleur de sa rareté (commun, magique, unique), type, bonus,
+        /// description. Si « compare » : l'écart avec l'objet que « h » porte au même emplacement (vert : mieux,
+        /// rouge : moins bien) et le prix de revente. « headReserve » : largeur laissée libre en haut à droite
+        /// pour un bouton. Les couleurs « k… » s'adaptent au fond (parchemin clair ou cadre sombre).
+        void ItemCard(Rect r, ItemDef d, Actor h, bool compare, float headReserve)
+        {
+            BuildItemCard(d, h);
+            var old = GUI.color;
+            float x = r.x, w = r.width, y = r.y;
+            GUI.color = kRarity[Mathf.Clamp(d.rarity, 0, 2)];
+            GUI.Label(new Rect(x, y, w - headReserve, 26f), d.name, sWName);
+            y += 26f;
+            GUI.color = kDim;
+            GUI.Label(new Rect(x, y, w - headReserve, 20f), itType, sWLine);
+            y += 24f;
+            if (d.statCount > 0)
+            {
+                GUI.color = kText;
+                GUI.Label(new Rect(x, y, w, d.statCount * 22f + 4f), d.stats, sWText);
+                y += d.statCount * 22f + 4f;
+            }
+            // Description : on réserve le nombre de lignes qu'elle occupe à peu près (15 points, 7,6 de large par lettre).
+            int descLines = Mathf.Clamp(Mathf.CeilToInt(d.desc.Length * 7.6f / Mathf.Max(60f, w)), 1, 4);
+            GUI.color = kDim;
+            GUI.Label(new Rect(x, y, w, descLines * 19f + 4f), d.desc, sWSmall);
+            y += descLines * 19f + 8f;
+            if (compare)
+            {
+                if (Database.EquipSlot(d.kind) >= 0)
+                {
+                    if (itWorn == null)
+                    {
+                        GUI.color = kGood;
+                        GUI.Label(new Rect(x, y, w, 20f), "Emplacement libre", sWLine);
+                        y += 22f;
+                    }
+                    else if (ReferenceEquals(itWorn, d))
+                    {
+                        GUI.color = kDim;
+                        GUI.Label(new Rect(x, y, w, 20f), "Le même que l'objet porté", sWLine);
+                        y += 22f;
+                    }
+                    else
+                    {
+                        GUI.color = kDim;
+                        GUI.Label(new Rect(x, y, w, 20f), itVs, sWLine);
+                        y += 20f;
+                        for (int k = 0; k < itCmpCount; k++)
+                        {
+                            GUI.color = itCmpGood[k] ? kGood : kBad;
+                            GUI.Label(new Rect(x + 10f, y, w - 10f, 20f), itCmp[k], sWLine);
+                            y += 20f;
+                        }
+                        if (itCmpCount == 0)
+                        {
+                            GUI.Label(new Rect(x + 10f, y, w - 10f, 20f), "Mêmes bonus", sWLine);
+                            y += 20f;
+                        }
+                        y += 2f;
+                    }
+                }
+                if (itSell.Length > 0)
+                {
+                    var coin = new Rect(x, y + 1f, 20f, 20f);
+                    GUI.color = old;
+                    if (uiCoin != null) GUI.DrawTexture(coin, uiCoin);
+                    else Tint(texDisc, coin, Gold);
+                    GUI.color = kTitle;
+                    GUI.Label(new Rect(x + 26f, y, w - 26f, 22f), itSell, sWLine);
+                }
+            }
+            GUI.color = old;
+        }
+
+        // ------------------------------------------------------------------ onglet Sac
+
+        /// Onglet Sac : grille de 8 x 4 cases à gauche (image de l'objet, quantité en bas à droite). À droite :
+        /// les 6 emplacements portés par le héros, puis la fiche de l'objet touché (ou survolé à la souris) avec
+        /// ses boutons : Équiper ou Utiliser, et Jeter (qui demande confirmation).
+        void DrawBagTab(Actor h, Rect a)
+        {
+            BuildCharTexts(h);
+            var old = GUI.color;
+            float sideW = Mathf.Clamp(a.width * 0.38f, 290f, 440f);
+            var grid = new Rect(a.x, a.y, a.width - sideW - 16f, a.height);
+            var side = new Rect(grid.xMax + 16f, a.y, sideW, a.height);
+
+            GUI.color = Gold;
+            Shadow(new Rect(grid.x, grid.y, 160f, 28f), "Sac", sWName);
+            GUI.color = old;
+            GoldLine(new Rect(grid.x + 170f, grid.y, Mathf.Max(60f, grid.width - 170f), 28f));
+
+            // Contenu du sac, dans l'ordre où les objets y sont entrés.
+            bagIds.Clear();
+            foreach (var kv in g.inv)
+                if (kv.Value > 0 && Database.Item(kv.Key) != null) bagIds.Add(kv.Key);
+            if (bagSel.Length > 0 && g.Count(bagSel) <= 0)
+            {
+                bagSel = "";
+                dropArmed = false;
+            }
+
+            float cell = Mathf.Floor(Mathf.Min((grid.width - BagGap * (BagCols - 1)) / BagCols, (grid.height - 36f - BagGap * (BagRows - 1)) / BagRows));
+            cell = Mathf.Clamp(cell, 40f, 96f);
+            float gy = grid.y + 36f;
+            // Souris : l'objet survolé montre sa fiche sans être choisi.
+            string hover = "";
+            Vector2 mouse = InputBridge.HasHover ? ToGui(InputBridge.HoverPos) : new Vector2(-9999f, -9999f);
+            for (int i = 0; i < BagCols * BagRows; i++)
+            {
+                var cr = new Rect(grid.x + (i % BagCols) * (cell + BagGap), gy + (i / BagCols) * (cell + BagGap), cell, cell);
+                if (i >= bagIds.Count)
+                {
+                    Cell(cr, 0);
+                    continue;
+                }
+                string id = bagIds[i];
+                var d = Database.Item(id);
+                bool over = cr.Contains(mouse);
+                if (over) hover = id;
+                Cell(cr, id == bagSel ? 1 : (over || d.rarity == 1 ? 2 : 0));
+                if (d.rarity >= 2) Tint(texGlow, Scaled(cr, 0.9f), new Color(Gold.r, Gold.g, Gold.b, 0.45f));
+                ItemIcon(cr, d, 1f);
+                int n = g.Count(id);
+                if (n > 1) Shadow(new Rect(cr.x, cr.y, cr.width - 7f, cr.height - 5f), Qty[Mathf.Min(n, Qty.Length - 1)], sQty);
+                if (Tap(cr))
+                {
+                    bagSel = id;
+                    bagWorn = -1;
+                    dropArmed = false;
+                }
+            }
+
+            // --- Ce que porte le héros : on voit ce qu'on remplace en équipant.
+            float sx = side.x, sw = side.width, sy = side.y;
+            GUI.color = Dim;
+            GUI.Label(new Rect(sx, sy, sw, 24f), chWorn, sWLine);
+            GUI.color = old;
+            sy += 28f;
+            float wc = Mathf.Min(60f, (sw - BagGap * (Database.EquipSlots - 1)) / Database.EquipSlots);
+            for (int slot = 0; slot < Database.EquipSlots; slot++)
+            {
+                var wr = new Rect(sx + slot * (wc + BagGap), sy, wc, wc);
+                EquipCell(wr, h, slot, slot == bagWorn);
+                if (Tap(wr) && !string.IsNullOrEmpty(h.gear[slot]))
+                {
+                    bagWorn = slot;
+                    bagSel = "";
+                    dropArmed = false;
+                }
+            }
+            sy += wc + 10f;
+
+            // --- Fiche : l'objet survolé, sinon l'objet choisi dans le sac, sinon l'objet porté choisi.
+            if (bagWorn >= 0 && string.IsNullOrEmpty(h.gear[bagWorn])) bagWorn = -1;
+            string showId = hover.Length > 0 ? hover : bagSel;
+            bool isWorn = showId.Length == 0;
+            ItemDef show = isWorn ? (bagWorn >= 0 ? Database.Item(h.gear[bagWorn]) : null) : Database.Item(showId);
+            var card = new Rect(sx, sy, sw, side.yMax - sy);
+            if (show == null)
+            {
+                GUI.color = Dim;
+                GUI.Label(card, bagIds.Count == 0 ? "Le sac est vide." : "Touche un objet pour voir sa fiche, l'équiper ou l'utiliser.", sWSmall);
+                GUI.color = old;
+                return;
+            }
+            var inner = InfoBox(card);
+            ItemCard(new Rect(inner.x, inner.y, inner.width, inner.height - 52f), show, h, !isWorn, 0f);
+
+            // Les boutons agissent sur l'objet choisi, pas sur un simple survol.
+            if (hover.Length > 0 && hover != bagSel) return;
+            float bw = (inner.width - 10f) * 0.5f;
+            var b1 = new Rect(inner.x, inner.yMax - 46f, bw, 46f);
+            var b2 = new Rect(b1.xMax + 10f, b1.y, bw, 46f);
+            if (isWorn)
+            {
+                if (WBtn(b1, "Retirer"))
+                {
+                    g.Unequip(h, bagWorn);
+                    bagWorn = -1;
+                }
+                return;
+            }
+            if (Database.EquipSlot(show.kind) >= 0)
+            {
+                if (WBtn(b1, "Équiper")) g.UseItemOn(bagSel, h);
+            }
+            else if (show.kind == ItemKind.Potion)
+            {
+                if (WBtn(b1, "Utiliser")) g.UseItemOn(bagSel, h);
+            }
+            else if (show.kind == ItemKind.Parchemin)
+            {
+                if (WBtn(b1, "Utiliser"))
+                {
+                    // Le portail s'incante en jeu : on referme le menu.
+                    CloseOverlay();
+                    g.TryPortal();
+                    return;
+                }
+            }
+            if (show.kind == ItemKind.Quest || show.kind == ItemKind.Key) return;
+            if (WBtn(b2, dropArmed ? "Confirmer ?" : "Jeter", dropArmed))
+            {
+                if (dropArmed) g.Drop(bagSel);
+                dropArmed = !dropArmed;
+            }
+        }
+
+        // ------------------------------------------------------------------ onglet Compétences
+
+        /// Onglet Compétences : en haut la barre du héros en 6 grands socles (attaque, mobilité, compétence 1,
+        /// compétence 2, ultime au liseré doré, passif). Toucher un socle montre dessous, en grille d'icônes, les
+        /// compétences qu'il peut recevoir (bloquées : assombries, cadenas et niveau requis). À droite, la fiche
+        /// de la compétence touchée. La toucher une 2e fois l'équipe. Le même écran sert aux compagnons.
+        void DrawSkillsTab(Actor h, Rect a)
         {
             if (!ReferenceEquals(h, skHero))
             {
@@ -1921,132 +2854,134 @@ namespace Brumeval
             }
             skSlot = Mathf.Clamp(skSlot, 0, Database.BarSlots - 1);
             if (skSel >= h.cls.skills.Length) skSel = -1;
+            var old = GUI.color;
+            bool blink = Mathf.Repeat(Time.unscaledTime, 1f) < 0.65f;
 
-            const float gap = 10f;
-            float wl = Mathf.Floor(a.width * 0.30f), wm = Mathf.Floor(a.width * 0.34f);
-            float wr = a.width - wl - wm - gap * 2f;
-            var cl = new Rect(a.x, a.y, wl, a.height);
-            var cm = new Rect(cl.xMax + gap, a.y, wm, a.height);
-            var cr = new Rect(cm.xMax + gap, a.y, wr, a.height);
+            float cardW = Mathf.Clamp(a.width * 0.42f, 300f, 520f);
+            var left = new Rect(a.x, a.y, a.width - cardW - 16f, a.height);
+            var cr = new Rect(left.xMax + 16f, a.y, cardW, a.height);
 
-            // --- Colonne de gauche : la barre du héros.
-            float rowGap = 4f;
-            float rowH = Mathf.Min(SkRowH, (cl.height - 58f - 8f - rowGap * 5f) / Database.BarSlots);
+            // --- La barre du héros
+            float pitch = left.width / Database.BarSlots;
+            float sock = Mathf.Clamp(pitch - 10f, 44f, 76f);
             for (int slot = 0; slot < Database.BarSlots; slot++)
             {
-                var r = new Rect(cl.x, cl.y + slot * (rowH + rowGap), cl.width, rowH);
                 int idx = h.bar[slot];
                 var cat = Database.SlotCat(slot);
-                Box(r, bxDark);
-                if (slot == skSlot) Box(r, bxGold);
-                float ic = Mathf.Min(52f, rowH - 16f);
-                var icon = new Rect(r.x + 10f, r.center.y - ic * 0.5f, ic, ic);
-                SkillIcon(icon, h, idx >= 0 ? h.cls.skills[idx].cat : cat, idx < 0);
-                float tx = icon.xMax + 10f, twd = r.xMax - 8f - tx;
-                var old = GUI.color;
-                GUI.color = CatColors[(int)cat];
-                GUI.Label(new Rect(tx, r.y + 6f, twd, 20f), Database.SlotNames[slot], sSkTag);
-                GUI.color = old;
-                if (idx >= 0)
-                {
-                    GUI.Label(new Rect(tx, r.y + 26f, twd - 66f, rowH - 32f), h.cls.skills[idx].name, sSkName);
-                    GUI.Label(new Rect(r.xMax - 76f, r.y + 26f, 66f, rowH - 32f), LvText[Mathf.Clamp(h.skillLv[idx], 1, 10)], sSkLv);
-                }
+                bool chosen = slot == skSlot;
+                var sr = Around(new Vector2(left.x + pitch * (slot + 0.5f), left.y + sock * 0.5f + 2f), sock);
+                if (chosen) Tint(texGlow, Scaled(sr, 1.5f), new Color(Gold.r, Gold.g, Gold.b, 0.55f));
+                if (uiSocket != null) GUI.DrawTexture(sr, uiSocket);
                 else
                 {
-                    GUI.color = new Color(1f, 1f, 1f, 0.45f);
-                    GUI.Label(new Rect(tx, r.y + 26f, twd, rowH - 32f), "vide", sSkName);
-                    GUI.color = old;
+                    Tint(texDisc, sr, new Color(0.06f, 0.07f, 0.1f, 0.95f));
+                    Tint(texRing, sr, CatColors[(int)cat]);
                 }
+                if (idx >= 0) SkillPic(Scaled(sr, IconInSocket), h, h.cls.skills[idx], false);
+                // Liseré doré : l'emplacement de l'ultime, et l'emplacement choisi.
+                if (chosen) Tint(texRing, Scaled(sr, 1.08f), Gold);
+                else if (slot == Database.SlotUlt) Tint(texRing, Scaled(sr, 1.04f), new Color(Gold.r, Gold.g, Gold.b, 0.6f));
+                var col = new Rect(left.x + pitch * slot, left.y, pitch, sock + 44f);
+                GUI.color = chosen ? Gold : CatColors[(int)cat];
+                GUI.Label(new Rect(col.x, sr.yMax + 3f, pitch, 18f), SlotShort[slot], sWSmallC);
+                GUI.color = idx >= 0 ? Cream : new Color(Dim.r, Dim.g, Dim.b, 0.6f);
+                GUI.Label(new Rect(col.x + 2f, sr.yMax + 21f, pitch - 4f, 18f), idx >= 0 ? h.cls.skills[idx].name : "vide", sWSmallC);
+                GUI.color = old;
                 // Pastille dorée : une compétence pas encore regardée attend dans cette catégorie.
-                if (h.UnseenIn(slot) && Mathf.Repeat(Time.unscaledTime, 1f) < 0.65f) Tint(texDisc, new Rect(r.xMax - 22f, r.y + 6f, 14f, 14f), Gold);
-                if (Tap(r))
+                if (blink && h.UnseenIn(slot)) Tint(texDisc, new Rect(sr.xMax - 12f, sr.y, 14f, 14f), Gold);
+                if (Tap(col))
                 {
                     skSlot = slot;
                     skSel = h.bar[slot];
                     scroll = Vector2.zero;
                 }
             }
-            if (Btn(new Rect(cl.x, cl.yMax - 58f, cl.width, 58f), "Barre conseillée", sTab))
-            {
-                h.ApplyRecommended();
-                skSel = h.bar[skSlot];
-            }
 
-            // --- Colonne du milieu : les compétences de la catégorie de l'emplacement choisi.
+            // --- Les compétences de la catégorie choisie
+            float gy = left.y + sock + 50f;
             var slotCat = Database.SlotCat(skSlot);
-            var oldc = GUI.color;
             GUI.color = CatColors[(int)slotCat];
-            GUI.Label(new Rect(cm.x + 4f, cm.y, cm.width - 8f, 28f), Database.CatLists[(int)slotCat], sSkTag);
-            GUI.color = oldc;
-            var la = new Rect(cm.x, cm.y + 32f, cm.width, cm.height - 32f);
+            GUI.Label(new Rect(left.x + 2f, gy, left.width - 4f, 22f), Database.CatLists[(int)slotCat], sSkTag);
+            GUI.color = old;
+            Rule(new Rect(left.x, gy + 22f, left.width, 6f), false);
+            var la = new Rect(left.x, gy + 32f, left.width, Mathf.Max(40f, left.yMax - 54f - gy - 32f));
             BeginList(la);
-            float lw = la.width - 8f, y = 0f;
-            int equip = -1;
+            float lw = la.width - 8f;
+            int cols = Mathf.Max(2, Mathf.FloorToInt(lw / 104f));
+            float cw = lw / cols;
+            const float iconS = 62f, cellH = 108f;
+            int shown = 0, equip = -1;
             for (int i = 0; i < h.cls.skills.Length; i++)
             {
                 var sk = h.cls.skills[i];
                 if (!h.AcceptsCat(skSlot, sk.cat)) continue;
                 bool locked = !h.Unlocked(i);
-                var r = new Rect(0f, y, lw, SkCardH);
-                Box(r, bxDark);
-                if (i == skSel) Box(r, bxGold);
-                var icon = new Rect(r.x + 10f, r.y + 16f, 52f, 52f);
-                SkillIcon(icon, h, sk.cat, locked);
-                if (locked) DrawLock(new Rect(icon.center.x - 11f, icon.center.y - 13f, 22f, 26f));
-                float tx = icon.xMax + 10f, twd = r.xMax - 10f - tx;
-                var old = GUI.color;
-                if (locked) GUI.color = new Color(1f, 1f, 1f, 0.55f);
-                GUI.Label(new Rect(tx, r.y + 8f, twd - 70f, 28f), sk.name, sSkName);
+                var cellR = new Rect((shown % cols) * cw, (shown / cols) * cellH, cw, cellH - 4f);
+                var ir = new Rect(cellR.center.x - iconS * 0.5f, cellR.y + 6f, iconS, iconS);
+                if (i == skSel) Tint(texGlow, Scaled(ir, 1.6f), new Color(Gold.r, Gold.g, Gold.b, 0.6f));
+                SkillPic(ir, h, sk, locked);
+                if (i == skSel) Box(Grow(ir, 3f), bxGold);
+                if (locked) LockPic(ir.center, 32f);
+                GUI.color = locked ? Dim : Cream;
+                GUI.Label(new Rect(cellR.x + 2f, ir.yMax + 3f, cw - 4f, 18f), sk.name, sWSmallC);
+                var sub = new Rect(cellR.x + 2f, ir.yMax + 20f, cw - 4f, 16f);
                 if (locked)
                 {
-                    // Bloquée : le nom reste lisible, avec le niveau qui l'ouvrira.
-                    GUI.Label(new Rect(tx, r.y + 40f, twd, 34f), sk.lockText, sSkInfo);
+                    GUI.color = Dim;
+                    GUI.Label(sub, LockShort[Mathf.Clamp(sk.unlock, 0, LockShort.Length - 1)], sWSmallC);
+                }
+                else if (h.SlotOf(i) >= 0)
+                {
+                    GUI.color = Gold;
+                    GUI.Label(sub, "ÉQUIPÉE", sWSmallC);
+                }
+                else if (!h.skillSeen[i])
+                {
+                    GUI.color = Good;
+                    GUI.Label(sub, "NOUVEAU", sWSmallC);
                 }
                 else
                 {
-                    GUI.Label(new Rect(r.xMax - 80f, r.y + 8f, 70f, 28f), LvText[Mathf.Clamp(h.skillLv[i], 1, 10)], sSkLv);
-                    int at = h.SlotOf(i);
-                    if (at >= 0)
-                    {
-                        GUI.color = Gold;
-                        GUI.Label(new Rect(tx, r.y + 44f, twd, 24f), "ÉQUIPÉE", sSkTag);
-                    }
-                    else if (!h.skillSeen[i])
-                    {
-                        GUI.color = new Color(0.6f, 1f, 0.6f);
-                        GUI.Label(new Rect(tx, r.y + 44f, twd, 24f), "NOUVEAU", sSkTag);
-                    }
-                    else GUI.Label(new Rect(tx, r.y + 40f, twd, 34f), "Touche pour voir la fiche", sSkInfo);
+                    GUI.color = Dim;
+                    GUI.Label(sub, LvText[Mathf.Clamp(h.skillLv[i], 1, 10)], sWSmallC);
                 }
                 GUI.color = old;
-                if (Tap(r))
+                if (Tap(cellR))
                 {
                     // Toucher une 2e fois la compétence déjà choisie l'équipe directement.
                     if (i == skSel && !locked && h.bar[skSlot] != i) equip = i;
                     skSel = i;
                 }
-                y += SkCardH + 6f;
+                shown++;
             }
-            if (y < 1f)
+            if (shown == 0)
             {
-                GUI.Label(new Rect(4f, 0f, lw - 8f, 60f), "Aucune compétence de cette catégorie pour l'instant.", sSkInfo);
-                y = 64f;
+                GUI.color = Dim;
+                GUI.Label(new Rect(4f, 0f, lw - 8f, 60f), "Aucune compétence de cette catégorie pour l'instant.", sWSmall);
+                GUI.color = old;
             }
-            EndList(y);
+            EndList(shown == 0 ? 64f : ((shown + cols - 1) / cols) * cellH);
             if (equip >= 0 && h.Equip(skSlot, equip)) Toast(h.cls.skills[equip].name + " équipée");
 
-            // --- Colonne de droite : la fiche.
-            Box(cr, bxDark);
+            if (WBtn(new Rect(left.x, left.yMax - 46f, Mathf.Min(250f, left.width), 46f), "Barre conseillée"))
+            {
+                h.ApplyRecommended();
+                skSel = h.bar[skSlot];
+            }
+
+            // --- La fiche
             if (skSel < 0)
             {
-                GUI.Label(new Rect(cr.x + 16f, cr.y + 16f, cr.width - 32f, 120f), "Touche un emplacement à gauche, puis une compétence au milieu pour voir sa fiche et l'équiper.", sSkInfo);
+                GUI.color = Dim;
+                GUI.Label(new Rect(cr.x + 8f, cr.y + 8f, cr.width - 16f, 120f), "Touche un emplacement en haut, puis une compétence pour voir sa fiche et l'équiper.", sWSmall);
+                GUI.color = old;
                 return;
             }
-            DrawSkillCard(h, skSel, cr);
+            DrawSkillCard(h, skSel, InfoBox(cr));
         }
 
-        /// Icône ronde d'une compétence : disque à la couleur de la classe, contour à la couleur de la catégorie.
+        /// Icône ronde d'une compétence quand son image manque : disque à la couleur de la classe, contour à la
+        /// couleur de la catégorie.
         void SkillIcon(Rect r, Actor h, SkillCat cat, bool dim)
         {
             var c = h.cls.color;
@@ -2056,7 +2991,7 @@ namespace Brumeval
             Tint(texRing, r, new Color(e.r, e.g, e.b, dim ? 0.45f : 1f));
         }
 
-        /// Petit cadenas dessiné avec les formes de l'interface (anse en anneau, corps plein).
+        /// Petit cadenas dessiné avec les formes de l'interface (anse en anneau, corps plein), si l'image manque.
         void DrawLock(Rect r)
         {
             var c = new Color(0.85f, 0.85f, 0.9f, 0.95f);
@@ -2150,8 +3085,9 @@ namespace Brumeval
             fP10 = sk.p10.Length > 0 ? "Niv 10 : " + sk.p10 : "";
         }
 
-        /// Fiche d'une compétence : nom, catégorie, niveau, barre d'XP, effet chiffré, coût, paliers, et les deux
-        /// gros boutons (Équiper ou Retirer, réglage de l'IA).
+        /// Fiche d'une compétence dans « cr » : grande icône, nom, catégorie, niveau, barre d'XP, effet chiffré,
+        /// coût, paliers 5 et 10, et les deux boutons (Équiper ou Retirer, réglage de l'IA).
+        /// Les couleurs « k… » s'adaptent au fond (parchemin clair ou cadre sombre).
         void DrawSkillCard(Actor h, int i, Rect cr)
         {
             var sk = h.cls.skills[i];
@@ -2159,62 +3095,63 @@ namespace Brumeval
             if (!locked) h.skillSeen[i] = true;        // montrée dans la fiche : elle n'est plus « nouvelle »
             BuildSkillCard(h, i);
             int lv = h.skillLv[i];
-            float x = cr.x + 16f, w = cr.width - 32f, y = cr.y + 10f;
+            float x = cr.x, w = cr.width, y = cr.y;
             var old = GUI.color;
 
-            GUI.color = Gold;
-            GUI.Label(new Rect(x, y, w, 32f), sk.name, sText);
-            GUI.color = CatColors[(int)sk.cat];
-            GUI.Label(new Rect(x, y + 32f, w * 0.5f, 22f), Database.CatNames[(int)sk.cat], sSkTag);
+            // Grande icône, puis nom, catégorie et niveau à sa droite.
+            var pic = new Rect(x, y, 72f, 72f);
+            SkillPic(pic, h, sk, locked);
+            if (locked) LockPic(pic.center, 36f);
+            float tx = pic.xMax + 12f, tw = Mathf.Max(40f, w - 84f);
+            GUI.color = kTitle;
+            GUI.Label(new Rect(tx, y, tw, 28f), sk.name, sWName);
+            GUI.color = kDim;
+            GUI.Label(new Rect(tx, y + 28f, tw, 20f), Database.CatNames[(int)sk.cat], sWLine);
+            GUI.color = kText;
+            GUI.Label(new Rect(tx, y + 49f, tw, 20f), locked ? sk.lockText : fLevelText, sWLine);
             GUI.color = old;
-            if (locked)
-            {
-                GUI.Label(new Rect(x + w * 0.5f, y + 32f, w * 0.5f, 22f), sk.lockText, sSkLv);
-            }
-            else
-            {
-                GUI.Label(new Rect(x + w * 0.5f, y + 32f, w * 0.5f, 22f), fLevelText, sSkLv);
-            }
-            y += 60f;
+            y += 78f;
 
             // Barre d'XP chiffrée.
             if (!locked)
             {
                 float ratio = lv >= Database.SkillMaxLv ? 1f : (float)h.skillXp[i] / Database.SkillXpCost[lv - 1];
-                var br = new Rect(x, y, w, 20f);
-                Bar(br, ratio, Gold);
+                var br = new Rect(x, y, w, 26f);
+                Gauge(br, ratio, Gold, uiBarXp);
                 Shadow(br, fXpText, sBarNum);
             }
-            y += 28f;
+            y += 32f;
 
             // Le texte occupe la place libre entre la barre d'XP et les boutons.
-            float bottom = cr.yMax - 12f - SkBtnH - 10f;
-            float stepH = 44f, lineH = 24f;
-            float bodyH = Mathf.Max(60f, bottom - y - lineH * 2f - stepH * 2f - 8f);
-            GUI.Label(new Rect(x, y, w, bodyH), fBody, sSkInfo);
+            const float btnH = 48f, stepH = 40f, lineH = 22f;
+            float bottom = cr.yMax - btnH - 8f;
+            float bodyH = Mathf.Max(44f, bottom - y - lineH * 2f - stepH * 2f - 6f);
+            GUI.color = kText;
+            GUI.Label(new Rect(x, y, w, bodyH), fBody, sWSmall);
             y += bodyH;
-            GUI.color = new Color(0.65f, 0.8f, 1f);
-            GUI.Label(new Rect(x, y, w, lineH), fCost, sSkTag);
+            GUI.color = kTitle;
+            GUI.Label(new Rect(x, y, w, lineH), fCost, sWLine);
             y += lineH;
-            GUI.color = new Color(0.8f, 0.82f, 0.88f);
-            GUI.Label(new Rect(x, y, w, lineH), fNext, sSkTag);
+            GUI.color = kDim;
+            GUI.Label(new Rect(x, y, w, lineH), fNext, sWLine);
             y += lineH + 4f;
-            // Paliers : gris tant qu'ils ne sont pas atteints, dorés une fois acquis.
-            GUI.color = !locked && lv >= Database.SkillStep1 ? Gold : new Color(0.62f, 0.63f, 0.68f);
-            GUI.Label(new Rect(x, y, w, stepH), fP5, sSkInfo);
+            // Paliers : estompés tant qu'ils ne sont pas atteints, mis en valeur une fois acquis.
+            GUI.color = !locked && lv >= Database.SkillStep1 ? kGood : kDim;
+            GUI.Label(new Rect(x, y, w, stepH), fP5, sWSmall);
             y += stepH;
-            GUI.color = !locked && lv >= Database.SkillStep2 ? Gold : new Color(0.62f, 0.63f, 0.68f);
-            GUI.Label(new Rect(x, y, w, stepH), fP10, sSkInfo);
+            GUI.color = !locked && lv >= Database.SkillStep2 ? kGood : kDim;
+            GUI.Label(new Rect(x, y, w, stepH), fP10, sWSmall);
             GUI.color = old;
 
             // Boutons : Équiper ou Retirer à gauche, réglage de l'IA à droite.
-            float by = cr.yMax - 12f - SkBtnH, bw = (w - 10f) * 0.5f;
-            var b1 = new Rect(x, by, bw, SkBtnH);
-            var b2 = new Rect(x + bw + 10f, by, bw, SkBtnH);
+            float by = cr.yMax - btnH, bw = (w - 10f) * 0.5f;
+            var b1 = new Rect(x, by, bw, btnH);
+            var b2 = new Rect(x + bw + 10f, by, bw, btnH);
             if (locked)
             {
-                Box(b1, bxPanel);
-                GUI.Label(b1, sk.lockText, sCenterSmall);
+                GUI.color = kDim;
+                GUI.Label(new Rect(x, by, w, btnH), sk.lockText, sWLine);
+                GUI.color = old;
                 return;
             }
             int at = h.SlotOf(i);
@@ -2223,88 +3160,24 @@ namespace Brumeval
                 // L'attaque de base ne se retire pas : on la remplace par une autre.
                 if (skSlot != Database.SlotAttack)
                 {
-                    if (Btn(b1, "Retirer")) h.Unequip(skSlot);
+                    if (WBtn(b1, "Retirer")) h.Unequip(skSlot);
                 }
                 else
                 {
-                    Box(b1, bxPanel);
-                    GUI.Label(b1, "Équipée", sCenter);
+                    GUI.color = kDim;
+                    GUI.Label(b1, "Équipée", sWLine);
+                    GUI.color = old;
                 }
             }
             else if (h.Accepts(skSlot, i))
             {
-                if (Btn(b1, "Équiper") && h.Equip(skSlot, i)) Toast(sk.name + " équipée");
+                if (WBtn(b1, "Équiper") && h.Equip(skSlot, i)) Toast(sk.name + " équipée");
             }
             // L'IA ne se règle que pour ce qu'un compagnon peut choisir de lancer.
             if (at >= 0 && sk.cat != SkillCat.Passif && sk.cat != SkillCat.Attaque)
             {
-                if (Btn(b2, AiLabels[Mathf.Clamp(h.aiMode[i], 0, 2)])) h.aiMode[i] = (h.aiMode[i] + 1) % 3;
+                if (WBtn(b2, AiLabels[Mathf.Clamp(h.aiMode[i], 0, 2)])) h.aiMode[i] = (h.aiMode[i] + 1) % 3;
             }
-        }
-
-        void DrawEquip(Actor h, Rect a)
-        {
-            BeginList(a);
-            float lw = a.width - 8f, bx = lw - 190f;
-            float y = 0f;
-            var w = Database.Item(h.weaponId);
-            var ar = Database.Item(h.armorId);
-            GUI.Label(new Rect(0, y, bx - 10, 64), "Arme : " + (w != null ? w.name + " (" + w.desc + ")" : "—"), sTextMid);
-            if (w != null && Btn(new Rect(bx, y, 190, 64), "Retirer")) g.Unequip(h, true);
-            y += 74f;
-            GUI.Label(new Rect(0, y, bx - 10, 64), "Armure : " + (ar != null ? ar.name + " (" + ar.desc + ")" : "—"), sTextMid);
-            if (ar != null && Btn(new Rect(bx, y, 190, 64), "Retirer")) g.Unequip(h, false);
-            y += 84f;
-
-            GUI.Label(new Rect(0, y, lw, 28), "Dans le sac :", sSmall);
-            y += 34f;
-            bool any = false;
-            tmpKeys.Clear();
-            tmpKeys.AddRange(g.inv.Keys);
-            for (int i = 0; i < tmpKeys.Count; i++)
-            {
-                string id = tmpKeys[i];
-                var d = Database.Item(id);
-                int n = g.Count(id);
-                if (d == null || n <= 0 || (d.kind != ItemKind.Weapon && d.kind != ItemKind.Armor)) continue;
-                any = true;
-                GUI.Label(new Rect(0, y, bx - 10, 64), d.name + " x" + n + "  — " + d.desc, sTextMid);
-                if (Btn(new Rect(bx, y, 190, 64), "Équiper")) g.UseItemOn(id, h);
-                y += 72f;
-            }
-            if (!any)
-            {
-                GUI.Label(new Rect(0, y, lw, 34), "Aucun équipement de rechange.", sSmall);
-                y += 40f;
-            }
-            EndList(y);
-        }
-
-        void DrawBag(Actor h, Rect a)
-        {
-            GUI.Label(new Rect(a.x, a.y, a.width, 28), "Objets à utiliser sur " + h.displayName + "   —   " + g.gold + " or", sSmall);
-            var la = new Rect(a.x, a.y + 34, a.width, a.height - 34);
-            BeginList(la);
-            float lw = la.width - 8f, bx = lw - 190f;
-            float y = 0f;
-            tmpKeys.Clear();
-            tmpKeys.AddRange(g.inv.Keys);
-            for (int i = 0; i < tmpKeys.Count; i++)
-            {
-                string id = tmpKeys[i];
-                var d = Database.Item(id);
-                int n = g.Count(id);
-                if (d == null || n <= 0) continue;
-                GUI.Label(new Rect(0, y, bx - 10, 64), d.name + " x" + n + "  — " + d.desc, sTextMid);
-                if (d.kind == ItemKind.Potion && Btn(new Rect(bx, y, 190, 64), "Utiliser")) g.UseItemOn(id, h);
-                y += 72f;
-            }
-            if (y < 1f)
-            {
-                GUI.Label(new Rect(0, 0, lw, 34), "Le sac est vide.", sSmall);
-                y = 40f;
-            }
-            EndList(y);
         }
 
         void DrawQuests(Rect a)
@@ -2414,43 +3287,67 @@ namespace Brumeval
 
         // ------------------------------------------------------------------ boutique
 
+        /// Une ligne de l'échoppe : case et image de l'objet, nom à la couleur de sa rareté, bonus (ou
+        /// description), prix, et le bouton d'action. Renvoie vrai quand le bouton est touché.
+        bool ShopRow(Rect r, ItemDef d, string price, string action, int count)
+        {
+            var old = GUI.color;
+            var cellR = new Rect(r.x, r.y, r.height, r.height);
+            Cell(cellR, d.rarity == 1 ? 2 : 0);
+            ItemIcon(cellR, d, 1f);
+            if (count > 1) Shadow(new Rect(cellR.x, cellR.y, cellR.width - 6f, cellR.height - 4f), Qty[Mathf.Min(count, Qty.Length - 1)], sQty);
+            float bw = Mathf.Min(130f, r.width * 0.3f);
+            float tx = cellR.xMax + 10f, tw = Mathf.Max(40f, r.width - r.height - 20f - bw);
+            GUI.color = RarityColors[Mathf.Clamp(d.rarity, 0, 2)];
+            GUI.Label(new Rect(tx, r.y + 4f, tw, 26f), d.name, sWRow);
+            GUI.color = Dim;
+            GUI.Label(new Rect(tx, r.y + 31f, tw - 76f, 22f), d.statCount > 0 ? d.statLine : d.desc, sWLine);
+            GUI.color = Gold;
+            GUI.Label(new Rect(tx + tw - 74f, r.y + 31f, 72f, 22f), price, sWNum);
+            GUI.color = old;
+            return WBtn(new Rect(r.xMax - bw, r.y + 6f, bw, r.height - 12f), action);
+        }
+
         void DrawShop()
         {
-            Panel(full, new Color(0.02f, 0.03f, 0.06f, 0.96f));
-            GUI.Label(new Rect(16, 12, vw - 190, 58), "Échoppe d'Ysolde   —   " + g.gold + " or", sTextMid);
-            if (Btn(new Rect(vw - 152, 12, 140, 58), "Retour")) { CloseOverlay(); return; }
-
-            var a = new Rect(16, 84, vw - 32, VH - 96);
-            BeginList(a);
-            float lw = a.width - 8f, colW = (lw - 24f) * 0.5f, x2 = colW + 24f;
+            Panel(full, new Color(0.01f, 0.02f, 0.04f, MenuDark));
+            Rect a = Frame(new Rect(6f, 4f, vw - 12f, VH - 8f));
             var old = GUI.color;
             GUI.color = Gold;
-            GUI.Label(new Rect(0, 0, colW, 34), "Acheter", sText);
-            GUI.Label(new Rect(x2, 0, colW, 34), "Vendre", sText);
+            Shadow(new Rect(a.x, a.y, Mathf.Max(60f, a.width - 250f), 44f), "Échoppe d'Ysolde", sWName);
+            GUI.color = old;
+            GoldLine(new Rect(a.xMax - 220f, a.y + 8f, 150f, 28f));
+            if (CloseBtn(new Rect(a.xMax - 48f, a.y, 48f, 48f))) { CloseOverlay(); return; }
+            Rule(new Rect(a.x, a.y + TopRowH, a.width, 10f), true);
+
+            var la = new Rect(a.x, a.y + TopRowH + 14f, a.width, a.height - TopRowH - 14f);
+            BeginList(la);
+            float lw = la.width - 8f, colW = (lw - 20f) * 0.5f, x2 = colW + 20f;
+            GUI.color = Gold;
+            GUI.Label(new Rect(0, 0, colW, 28), "Acheter", sWRow);
+            GUI.Label(new Rect(x2, 0, colW, 28), "Vendre", sWRow);
             GUI.color = old;
 
-            float y1 = 42f;
-            foreach (var id in Database.Shop)
+            float y1 = 34f;
+            for (int i = 0; i < Database.Shop.Length; i++)
             {
-                var d = Database.Item(id);
+                var d = Database.Item(Database.Shop[i]);
                 if (d == null) continue;
-                GUI.Label(new Rect(0, y1, colW - 170, 64), d.name + " — " + d.price + " or", sTextMid);
-                if (Btn(new Rect(colW - 160, y1, 160, 64), "Acheter")) g.Buy(id);
-                y1 += 72f;
+                if (ShopRow(new Rect(0f, y1, colW, ShopRowH), d, d.price + " or", "Acheter", 0)) g.Buy(d.id);
+                y1 += ShopRowH + 6f;
             }
 
-            float y2 = 42f;
-            tmpKeys.Clear();
-            tmpKeys.AddRange(g.inv.Keys);
-            for (int i = 0; i < tmpKeys.Count; i++)
+            // Le sac est recopié avant d'être parcouru : vendre le modifie.
+            float y2 = 34f;
+            bagIds.Clear();
+            foreach (var kv in g.inv)
+                if (kv.Value > 0) bagIds.Add(kv.Key);
+            for (int i = 0; i < bagIds.Count; i++)
             {
-                string id = tmpKeys[i];
-                var d = Database.Item(id);
-                int n = g.Count(id);
-                if (d == null || n <= 0 || d.kind == ItemKind.Quest || d.kind == ItemKind.Key) continue;
-                GUI.Label(new Rect(x2, y2, colW - 170, 64), d.name + " x" + n + " — " + Game.SellPrice(d) + " or", sTextMid);
-                if (Btn(new Rect(x2 + colW - 160, y2, 160, 64), "Vendre")) g.Sell(id);
-                y2 += 72f;
+                var d = Database.Item(bagIds[i]);
+                if (d == null || d.kind == ItemKind.Quest || d.kind == ItemKind.Key) continue;
+                if (ShopRow(new Rect(x2, y2, colW, ShopRowH), d, Game.SellPrice(d) + " or", "Vendre", g.Count(d.id))) g.Sell(d.id);
+                y2 += ShopRowH + 6f;
             }
             EndList(Mathf.Max(y1, y2));
         }

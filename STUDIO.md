@@ -14,6 +14,21 @@
 | ux-mobile | Commandes tactiles, interface, lisibilité iPhone |
 | testeur-qa | Tests avant publication, rapports de bugs |
 
+## Fait — bêta 0.8 « Menus, portraits d'équipe, portail de retour » (19 déc. 2026) — code écrit sans compilateur, à compiler et tester sur le Mac
+Spécification : `specs/menus-0.8.md`. Images dans `Assets/Resources/UI` et `Assets/Resources/Icons` (déjà commitées). Chaque image a un dessin de secours si elle manque.
+- **Fenêtre de menu** : cadre de bois et de fer en 9 tranches (les coins gardent leurs proportions sur tous les écrans), onglets Personnage, Sac, Compétences, Quêtes, Options, médaillons des héros et bouton fermer en haut à droite, ouverture en 0,15 s (léger zoom, sortie du noir). Les fiches (objet, compétence) sont sur le parchemin clair, texte à l'encre.
+- **Personnage** : le héros en grand sur son socle, 6 cases d'équipement autour (tête, torse, mains à gauche ; arme, bijou, pieds à droite ; silhouette grise si la case est vide), attributs avec le bonus d'équipement en vert, niveau, barre d'XP, or. Toucher une case : fiche de l'objet et bouton Retirer.
+- **Sac** : grille de 8 x 4 cases avec images et quantités, rappel des 6 emplacements portés, fiche de l'objet (nom à la couleur de la rareté, bonus, comparaison verte ou rouge avec l'objet porté, prix de revente), boutons Équiper, Utiliser, Jeter (avec confirmation). À la souris : fiche au survol.
+- **Compétences** : la barre en 6 socles avec les icônes, grille d'icônes de la catégorie choisie (bloquées : assombries, cadenas, niveau requis), fiche à droite avec grande icône. Mêmes règles que la 0.7 (2e toucher = équiper, Barre conseillée, réglage d'IA).
+- **Échoppe** : même cadre, images des objets, 12 articles.
+- **Portraits d'équipe** en haut à gauche, à la place du bouton « Héros » : un médaillon par héros dans le cadre de portrait (le héros contrôlé plus grand, liseré doré ; K.O. : grisé), niveau, jauge de PV rouge et de PM bleue. Toucher un médaillon prend le contrôle du héros. Tab change toujours de héros.
+- **Barre de combat** : les boutons ronds montrent l'icône de la compétence, la recharge (voile qui se retire et secondes), le coût en PM en petit ; l'icône de l'attaque de base est en fond du gros bouton. Potions avec leur image.
+- **Équipement à 6 emplacements** : tête, torse, mains, pieds, arme, bijou. 7 nouveaux objets (capuche et casque, gants et gantelets, bottes de cuir et ferrées, Amulette de brume) ; nouveaux bonus : PV, PM, critique, vitesse de déplacement. Rareté commun / magique / unique. Butin décrit dans `Database.Loot` (pièces de cuir à 1,2 % par monstre, amulette à 40 % sur le Cerf, sinon 250 or).
+- **Portail de retour** : objet Parchemin de portail (25 or, 3 au départ, butin à 4 %), bouton rond près des potions, touche T. Hors du village : 1,5 s d'incantation (barre au-dessus du héros, interrompue par un coup reçu ou un déplacement), puis le portail s'ouvre à côté du héros ; y marcher ou le toucher ramène tout le groupe devant le Maître des portails. Au village, le portail de retour reste ouvert à côté de lui et ramène à l'endroit exact ; ensuite il se referme (arche éteinte). Refusé pendant un combat de boss. Sauvegardé.
+- **Passages d'une case** : quand le héros contrôlé bute contre un coin de mur et que la manette pousse vers un passage tout proche, il glisse jusqu'en face (comme pour les sorties).
+- **Clavier** : I sac, C personnage, K compétences, T portail (J, K, L ne doublent plus 1, 2, 3).
+- **Sauvegarde** : nouveaux champs seulement. Une ancienne sauvegarde garde son arme et son armure (emplacements Arme et Torse) et reçoit 3 parchemins.
+
 ## Fait — grilles de collision recalées sur les cartes peintes (19 déc. 2026) — données seulement, à tester sur l'iPhone
 Retour de Nicolas sur la 0.7 : « En bas à gauche dans le village, je ne peux pas aller parler au forgeron. Les chemins sont mal faits. » Les deux grilles 32 x 18 ont été redessinées case par case sur `carte_brumeval.png` et `carte_lisiere.png` (`tools/maps.py`, `MapData.cs` régénéré). Images de contrôle avant/après (cases bloquées en rouge) : `/mnt/user-data/outputs/grilles/`.
 - **Ce qui était faux** : l'ancienne grille était décalée d'une demi-case à une case sur la peinture. Au village, on marchait dans le bas des maisons et dans les clôtures (lignes 4 et 8), l'herbe devant la forge était bloquée, et Bram (7,13) n'était joignable que par un couloir d'une case qui traversait les bougies, le pilier du portail et la clôture. À la Lisière, la falaise, le plateau, les buissons du sud-ouest et les pierres levées ne correspondaient pas à l'image ; trois meutes étaient posées dans des buissons, sur le tronc couché ou dans la falaise.
@@ -71,6 +86,12 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Version web en ligne, testée au démarrage sur ordinateur.
 
 ## Problèmes connus
+- Bêta 0.8 : écrite sans compilateur, jamais compilée ni jouée. À regarder en premier : les trois onglets en 16:9, 19,5:9 et 4:3 (textes coupés, fiche du Sac quand la comparaison a 3 lignes), les médaillons (visage bien dans le rond), le portail (taille, tourbillon qui tourne, entrée et retour), les icônes sur les boutons de combat.
+- Bêta 0.8 : le cadre de portrait troué et le tourbillon du portail sont fabriqués au lancement en recopiant l'image par la carte graphique. Si les couleurs de ces deux images paraissent délavées ou trop sombres, c'est là qu'il faut regarder (`Art.Masked`).
+- Bêta 0.8 : le cadre de fenêtre fait 1008 px de large pour un écran de 2 500 : il sera un peu flou sur l'iPhone. Une version 2K le corrigerait.
+- Bêta 0.8 : pas de compte à rebours sur un héros K.O. (il ne se relève pas tout seul dans le jeu actuel : auberge, Aube ou défaite). Pas de son de portail (`Sfx/portail` attendu, repli sur `quete`). Les jauges des portraits et la barre de boss n'utilisent pas `UI/barre_vie` (trop ornée pour une jauge de 10 px).
+- Bêta 0.8 : revenir par le portail recharge la carte : les monstres sont de nouveau tous là, on peut reparaître au milieu d'une meute.
+- Bêta 0.8 : les nouveaux objets ne sont pas équilibrés en jeu (prix et bonus de la spec). Le sac montre 32 sortes d'objets au plus (16 existent).
 - Bêta 0.7 : écrite sans compilateur, jamais compilée ni jouée. À regarder en premier : le menu Compétences en 16:9, 19,5:9 et 4:3 (textes coupés ?), le bouton doré, la trace du coup de base, le Tourbillon, la sortie de la Lisière, une ancienne sauvegarde.
 - Bêta 0.7 : la sortie élargie de la Lisière déborde un peu sur le pied de l'arbre (ligne 3) et sur un buisson (ligne 5) de la carte peinte.
 - Grilles (19 déc.) : l'entrée de la petite place du portail de Sibre (12-14, 15) ne fait qu'une case de haut, car la peinture n'a pas d'ouverture (clôture à droite, buissons en bas). Si le portail de ville ramène le groupe devant Sibre, on passera par là à chaque retour. Correctifs possibles : retoucher l'image (ouvrir la clôture droite en 14,13-14) au directeur-artistique, ou une aide générale au programmeur (le héros glisse vers l'ouverture quand il bute dans le coin d'un passage d'une case, comme pour les sorties).
@@ -95,7 +116,6 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Deux meutes voisines peuvent s'enchaîner (les loups du centre-est sont à 5 cases des deux meutes de slimes) : la carte est petite.
 - La meute de slimes du sud est à 5 cases du Cerf (repérage à 6) : s'y battre côté est peut attirer le boss.
 - Sons `comp_bond` et `comp_tourbillon` : fichiers absents à l'écriture du code (repli : `coup` pour le Bond, rien pour le départ du Tourbillon).
-- Interface dessinée par code (formes simples) : pas encore de cadres illustrés.
 - Le boss peut être attiré loin de son coin : il abandonne alors le combat et se soigne (comportement de la 0.3, non revu).
 - Une sauvegarde faite hors de l'auberge reprend toujours au centre du village.
 - Version web lourde (environ 80 Mo) : chargement long.
@@ -103,20 +123,16 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Emblème d'éveil sans effet.
 - Pas de message « Tourne ton téléphone » pendant le chargement de la page (à faire dans le modèle de page web, car le build écrase `docs/`).
 
-## Prochaine étape proposée — valider la 0.7
-1. Compiler sur le Mac, corriger les erreurs éventuelles, puis jouer (testeur-qa) : bouton Attaque, Parler, sortie de la Lisière, Bond par-dessus un rocher, Tourbillon, menu Compétences, montée d'une compétence, ultime au niveau 5, chargement d'une ancienne sauvegarde.
-2. Relecture tactile du menu Compétences et du bouton doré sur iPhone (ux-mobile).
-3. Rejouer le Cerf à 8 000 PV et régler ses dégâts (combat-designer).
-4. Sons des 6 ultimes et de la montée de compétence (sound-designer, après chiffrage et accord).
-5. Lot 2 de `specs/menu-competences.md`.
-6. Alléger la version web (programmeur-unity).
+## Prochaine étape proposée — valider la 0.8
+1. Compiler sur le Mac, corriger les erreurs éventuelles, puis jouer (testeur-qa) : les trois onglets, équiper et retirer dans les 6 emplacements, acheter à l'échoppe, portraits, portail aller et retour, sortie de la place du portail, chargement d'une sauvegarde de la 0.7.
+2. Relecture tactile des menus sur iPhone (ux-mobile) : taille des cases du Sac, boutons des fiches, médaillons.
+3. Ce qui restait de la 0.7 : rejouer le Cerf à 8 000 PV, sons des ultimes, lot 2 des compétences, alléger la version web (48 icônes et 27 images de plus : surveiller le poids de `docs/Build`).
 
 ## Plus tard
 - Suite de la refonte hack'n'slash : combos, annonces pour tous les monstres, rôles variés, meutes mixtes et chefs de meute (combat-designer).
 - Marais des Lanternes, Crypte du Guetteur (3 étages), boss final, prologue.
 - Animations d'attaque.
-- Emblèmes d'éveil, fusion à la forge, portails.
-- Interface illustrée.
+- Emblèmes d'éveil, fusion à la forge, portails entre zones.
 - Version iPhone native.
 
 ## Bruitages (19 déc. 2026)

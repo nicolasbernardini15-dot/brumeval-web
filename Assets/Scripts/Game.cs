@@ -22,6 +22,9 @@ namespace Brumeval
         public List<string> aiIds = new List<string>();         // réglage d'IA par compétence (0 Normal, 1 Élevé, 2 Off)
         public List<int> aiModes = new List<int>();
         public List<string> skSeen = new List<string>();        // compétences débloquées déjà regardées dans le menu
+        // Ajouté en bêta 0.8 : les 6 emplacements d'équipement (ordre de Database.Eq…). Absent d'une ancienne
+        // sauvegarde : on relit alors « weapon » et « armor », qui restent écrits pour les versions précédentes.
+        public string[] gear;
     }
 
     [System.Serializable]
@@ -38,6 +41,11 @@ namespace Brumeval
         // Ajoutés en bêta 0.4 : absents des anciennes sauvegardes, ils valent alors 0.
         public float playTime;
         public int kills;
+        // Ajoutés en bêta 0.8 (absents avant : « fileVer » vaut alors 0 et le portail est fermé).
+        public int fileVer;                 // 3 = bêta 0.8 (parchemins de portail déjà donnés)
+        public bool portalOpen;
+        public string portalMap = "";
+        public float portalBackX, portalBackY, portalGateX, portalGateY;
     }
 
     /// Réglages du joueur, enregistrés à part de la sauvegarde (ils survivent à une nouvelle partie).
@@ -130,6 +138,32 @@ namespace Brumeval
         int upCount;
         float upFlushAt;
         const int SaveVersion = 2;
+        const int FileVersion = 3;          // version du fichier de sauvegarde (SaveData.fileVer)
+
+        // --- Portail de ville. Ouvert, il relie le village à l'endroit où le parchemin a été lu, dans les deux
+        // sens, jusqu'à ce qu'on le reprenne depuis le village.
+        public bool portalOpen;
+        public string portalMap = "";       // carte où il a été ouvert
+        public Vector2 portalBack;          // où le groupe reparaît en revenant du village
+        public Vector2 portalGate;          // où le portail se dresse sur cette carte
+        public TownPortal portal;           // portail de la carte en cours (ouvert, ou arche éteinte du village), null sinon
+        bool portalCasting;
+        float portalCastT, portalCastStart;
+        Vector2 portalCastPos;
+        Actor portalCaster;
+        // Cases essayées autour du Maître des portails (ou autour du héros), de la préférée à la dernière.
+        static readonly Vector2[] GateSpots =
+        {
+            new Vector2(1f, 0f), new Vector2(-1f, 0f), new Vector2(0f, 1f), new Vector2(1f, -1f), new Vector2(-1f, -1f),
+            new Vector2(0f, -1f), new Vector2(1f, 1f), new Vector2(-1f, 1f), new Vector2(2f, 0f), new Vector2(-2f, 0f)
+        };
+        static readonly Vector2[] ArriveSpots =
+        {
+            new Vector2(0f, -1f), new Vector2(0f, -2f), new Vector2(1f, -1f), new Vector2(-1f, -1f), new Vector2(-1f, 0f),
+            new Vector2(1f, 0f), new Vector2(2f, 0f), new Vector2(-2f, 0f), new Vector2(0f, 1f), new Vector2(0f, 2f)
+        };
+        const float ArriveMinGap = 1.3f;    // le groupe arrive à plus de 1,3 case du portail (sinon il y rentrerait aussitôt)
+        const float RareLootToast = 3.5f;
 
         const int MercenaryPrice = 60;
         static readonly string[] MercNames = { "Brenn", "Sora", "Talis", "Mirko", "Ivy", "Corwin" };
@@ -269,6 +303,10 @@ namespace Brumeval
             gold = 30;
             inv.Clear();
             inv["potion_soin"] = 3;
+            inv[Database.PortalScroll] = Database.StartScrolls;
+            portalOpen = false;
+            portalMap = "";
+            portalCasting = false;
             qState.Clear();
             qProg.Clear();
             bosses.Clear();
@@ -381,6 +419,12 @@ namespace Brumeval
             // Près d'un PNJ, la touche d'attaque sert aussi à parler (comme le gros bouton) ; E parle toujours.
             if (InputBridge.Down(GKey.Interact) || (hud.TalkMode && InputBridge.Down(GKey.Attack))) TryTalk();
             if (InputBridge.Down(GKey.Menu)) hud.OpenMenu();
+            if (InputBridge.Down(GKey.Bag)) hud.OpenMenu(Hud.TabBag);
+            if (InputBridge.Down(GKey.Character)) hud.OpenMenu(Hud.TabChar);
+            if (InputBridge.Down(GKey.SkillMenu)) hud.OpenMenu(Hud.TabSkills);
+            if (InputBridge.Down(GKey.Portal)) TryPortal();
+            TickPortal(L);
+            if (busy) return;           // on vient d'entrer dans un portail : le fondu a commencé
 
             ExitDef ex;
             // Un héros en plein bond ne change pas de carte en survolant une sortie : il faut s'y poser.
@@ -395,12 +439,209 @@ namespace Brumeval
         IEnumerator ChangeMap(string map, char spawn)
         {
             busy = true;
+            portalCasting = false;
             yield return hud.Fade(1f);
             World.Load(map, spawn);
             UpdateObjective();
             hud.Toast(World.map.name);
             busy = false;
             yield return hud.Fade(0f);
+        }
+
+        // ------------------------------------------------------------------ portail de ville
+
+        /// Vrai pendant l'incantation du parchemin de portail.
+        public bool PortalCasting { get { return portalCasting; } }
+
+        /// Avancement de l'incantation, de 0 à 1.
+        public float PortalCast01 { get { return portalCasting ? Mathf.Clamp01(portalCastT / Database.PortalCastTime) : 0f; } }
+
+        /// Bouton « Portail » (ou touche T, ou parchemin utilisé depuis le sac) : commence l'incantation.
+        public void TryPortal()
+        {
+            var L = Leader;
+            if (!started || busy || wiping || L == null || L.dead || portalCasting) return;
+            if (mapId == Database.TownMap)
+            {
+                hud.Toast(portalOpen ? "Le portail de retour t'attend près de l'arche" : "Tu es déjà au village");
+                return;
+            }
+            if (bossActive != null) { hud.Toast(Database.PortalRefused); return; }
+            if (Count(Database.PortalScroll) <= 0) { hud.Toast("Plus de parchemin de portail"); return; }
+            portalCasting = true;
+            portalCastT = 0f;
+            portalCastStart = Time.time;
+            portalCastPos = L.Pos;
+            portalCaster = L;
+            Sfx("ui");
+            Fx.Ring(L.Pos, 0.9f, new Color(0.6f, 0.5f, 1f, 0.6f), 0.4f);
+        }
+
+        /// Incantation en cours (elle s'arrête si le héros bouge, change, tombe ou prend un coup), puis entrée
+        /// dans le portail quand le héros contrôlé marche dedans.
+        void TickPortal(Actor L)
+        {
+            if (portalCasting)
+            {
+                bool moved = (L.Pos - portalCastPos).sqrMagnitude > Database.PortalCastMove * Database.PortalCastMove;
+                if (L != portalCaster || L.dead || moved || L.lastHurtAt > portalCastStart)
+                {
+                    portalCasting = false;
+                    hud.Toast("Incantation interrompue");
+                }
+                else if (bossActive != null)
+                {
+                    portalCasting = false;
+                    hud.Toast(Database.PortalRefused);
+                }
+                else
+                {
+                    portalCastT += Time.deltaTime;
+                    if (portalCastT >= Database.PortalCastTime) OpenPortal(L);
+                }
+                return;
+            }
+            if (portal == null || !portal.open || L.dead || L.Leaping) return;
+            float d = (L.Pos - portal.Pos).sqrMagnitude;
+            // Le portail ne prend le héros qu'après qu'il s'en est écarté une fois : pas d'aller-retour involontaire.
+            if (!portal.armed) { if (d > Database.PortalArm * Database.PortalArm) portal.armed = true; return; }
+            if (d < Database.PortalEnter * Database.PortalEnter) EnterPortal();
+        }
+
+        /// Fin de l'incantation : le parchemin est consommé et le portail s'ouvre à côté du héros.
+        void OpenPortal(Actor L)
+        {
+            portalCasting = false;
+            if (!RemoveItem(Database.PortalScroll, 1)) return;
+            if (portal != null) Destroy(portal.gameObject);     // un seul portail à la fois : l'ancien se referme
+            portalOpen = true;
+            portalMap = mapId;
+            portalBack = L.Pos;
+            portalGate = FreeSpot(L.Pos, GateSpots, L.Pos, 0f, L.Pos);
+            portal = TownPortal.Create(portalGate, true, Database.Maps[Database.TownMap].name);
+            if (portal != null && World.Root != null) portal.transform.SetParent(World.Root, true);
+            Sfx(Database.SfxPortal, "quete");
+            Fx.Ring(portalGate, 1.4f, new Color(0.6f, 0.5f, 1f, 0.7f), 0.5f);
+            hud.Toast("Le portail est ouvert : entre dedans pour rentrer à Brumeval");
+        }
+
+        /// Première place libre autour de « center » parmi « spots » (décalages en cases) : praticable, reliée à
+        /// pied à « center », et à plus de « minGap » cases de « avoid ». À défaut : « fallback ».
+        static Vector2 FreeSpot(Vector2 center, Vector2[] spots, Vector2 avoid, float minGap, Vector2 fallback)
+        {
+            for (int i = 0; i < spots.Length; i++)
+            {
+                Vector2 p = center + spots[i];
+                if (!World.Walkable(p, 0.28f) || !World.SameArea(center, p)) continue;
+                if ((p - avoid).sqrMagnitude < minGap * minGap) continue;
+                return p;
+            }
+            return fallback;
+        }
+
+        /// Le joueur a touché le portail du doigt (ou cliqué dessus) : on y entre s'il est assez près.
+        public void TouchPortal()
+        {
+            var L = Leader;
+            if (L == null || L.dead || portal == null || !portal.open) return;
+            if ((L.Pos - portal.Pos).sqrMagnitude > Database.PortalTouch * Database.PortalTouch) { hud.Toast("Approche-toi du portail"); return; }
+            EnterPortal();
+        }
+
+        void EnterPortal()
+        {
+            if (busy || wiping || portal == null || !portal.open) return;
+            if (bossActive != null)
+            {
+                // Pas de fuite par un portail déjà ouvert pendant un combat de boss.
+                portal.armed = false;
+                hud.Toast(Database.PortalRefused);
+                return;
+            }
+            exitLock = Time.time + 1.5f;
+            StartCoroutine(PortalTravel(mapId != Database.TownMap));
+        }
+
+        /// Voyage par le portail, avec fondu. « toTown » : vers le village (le portail reste ouvert) ; sinon retour
+        /// à l'endroit exact où il a été ouvert, et il se referme derrière le groupe.
+        IEnumerator PortalTravel(bool toTown)
+        {
+            busy = true;
+            portalCasting = false;
+            Sfx(Database.SfxPortal, "quete");
+            yield return hud.Fade(1f);
+            if (toTown)
+            {
+                World.Load(Database.TownMap, '@');
+                Vector2 gate, arrive;
+                ArchSpots(out gate, out arrive);
+                PlaceParty(arrive);
+                hud.Toast(World.map.name + " — le portail reste ouvert pour repartir");
+            }
+            else
+            {
+                string map = portalMap;
+                Vector2 back = portalBack;
+                portalOpen = false;
+                portalMap = "";
+                if (Database.Maps.ContainsKey(map))
+                {
+                    // On charge la carte par son entrée habituelle, puis on pose le groupe là où le portail
+                    // avait été ouvert (si la carte a changé depuis et que l'endroit est bouché, on reste à l'entrée).
+                    World.Load(map, EntrySpawn(map));
+                    if (World.Walkable(back, 0.28f)) PlaceParty(back);
+                }
+                else World.Load(Database.TownMap, '@');      // carte inconnue (sauvegarde abîmée) : on reste au village
+                hud.Toast(World.map.name);
+            }
+            UpdateObjective();
+            busy = false;
+            yield return hud.Fade(0f);
+        }
+
+        /// Repère d'arrivée sur la carte « map » quand on y vient du village à pied.
+        static char EntrySpawn(string map)
+        {
+            foreach (var kv in Database.Maps[Database.TownMap].exits)
+                if (kv.Value.map == map) return kv.Value.spawn;
+            return '<';
+        }
+
+        /// Au village : place du portail (à côté du Maître des portails) et place d'arrivée du groupe (devant lui).
+        void ArchSpots(out Vector2 gate, out Vector2 arrive)
+        {
+            Vector2 arch = Leader != null ? Leader.Pos : Vector2.zero;
+            bool found = false;
+            for (int i = 0; i < npcs.Count; i++)
+            {
+                if (npcs[i].def.role != "portal") continue;
+                arch = npcs[i].Pos;
+                found = true;
+                break;
+            }
+            gate = FreeSpot(arch, GateSpots, arch, 0.5f, arch);
+            // Sans Maître des portails sur la carte, le groupe reste où il est.
+            arrive = found ? FreeSpot(arch, ArriveSpots, gate, ArriveMinGap, arch) : arch;
+        }
+
+        /// Appelé par World.Load quand une carte vient d'être construite : redresse le portail s'il doit y être.
+        /// Au village : le portail de retour s'il est ouvert, sinon l'arche éteinte. Ailleurs : le portail ouvert
+        /// sur cette carte, s'il y en a un.
+        public void OnMapReady()
+        {
+            portal = null;                  // l'ancien a disparu avec la carte précédente
+            portalCasting = false;
+            if (mapId == Database.TownMap)
+            {
+                Vector2 gate, arrive;
+                ArchSpots(out gate, out arrive);
+                MapDef origin;
+                string dest = portalOpen && Database.Maps.TryGetValue(portalMap, out origin) ? "Retour : " + origin.name : "";
+                portal = TownPortal.Create(gate, portalOpen, dest);
+            }
+            else if (portalOpen && portalMap == mapId)
+                portal = TownPortal.Create(portalGate, true, Database.Maps[Database.TownMap].name);
+            if (portal != null && World.Root != null) portal.transform.SetParent(World.Root, true);
         }
 
         /// Bouton de mobilité du héros contrôlé (Esquive, Bond, Pas de l'ombre…), dans la direction de la
@@ -721,10 +962,17 @@ namespace Brumeval
                 AddItem("chapeau", 1);
                 hud.Toast("Chapeau de champignon : " + Count("chapeau") + "/4");
             }
-            if (Random.value < 0.08f)
+            // Butin : chaque ligne de Database.Loot est tirée à part.
+            var loot = Database.Loot;
+            for (int i = 0; i < loot.Length; i++)
             {
-                AddItem("potion_soin", 1);
-                hud.Toast("Butin : Potion de soin");
+                bool match = loot[i].mob.Length == 0 ? !md.boss : loot[i].mob == md.id;
+                if (!match || Random.value >= loot[i].chance) continue;
+                var it = Database.Item(loot[i].item);
+                if (it == null) continue;
+                AddItem(it.id, 1);
+                if (it.rarity >= 2) hud.ToastGold("Butin rare : " + it.name + " !", RareLootToast);
+                else hud.Toast("Butin : " + it.name);
             }
             if (md.boss)
             {
@@ -826,19 +1074,13 @@ namespace Brumeval
                 Sfx("soin");
                 return true;
             }
-            if (d.kind == ItemKind.Weapon || d.kind == ItemKind.Armor)
+            int slot = Database.EquipSlot(d.kind);
+            if (slot >= 0)
             {
+                // L'objet prend sa place sur le héros ; celui qu'il remplace retourne dans le sac.
                 RemoveItem(id, 1);
-                if (d.kind == ItemKind.Weapon)
-                {
-                    if (!string.IsNullOrEmpty(hero.weaponId)) AddItem(hero.weaponId, 1);
-                    hero.weaponId = id;
-                }
-                else
-                {
-                    if (!string.IsNullOrEmpty(hero.armorId)) AddItem(hero.armorId, 1);
-                    hero.armorId = id;
-                }
+                if (!string.IsNullOrEmpty(hero.gear[slot])) AddItem(hero.gear[slot], 1);
+                hero.gear[slot] = id;
                 hero.Recompute(false);
                 hud.Toast(hero.displayName + " équipe " + d.name);
                 return true;
@@ -846,13 +1088,25 @@ namespace Brumeval
             return false;
         }
 
-        public void Unequip(Actor hero, bool weapon)
+        /// Retire l'objet de l'emplacement « slot » (Database.Eq…) et le remet dans le sac.
+        public void Unequip(Actor hero, int slot)
         {
-            string id = weapon ? hero.weaponId : hero.armorId;
+            if (hero == null || slot < 0 || slot >= hero.gear.Length) return;
+            string id = hero.gear[slot];
             if (string.IsNullOrEmpty(id)) return;
             AddItem(id, 1);
-            if (weapon) hero.weaponId = ""; else hero.armorId = "";
+            hero.gear[slot] = "";
             hero.Recompute(false);
+        }
+
+        /// Jette un exemplaire d'un objet du sac (jamais un objet de quête ni un objet clé).
+        public bool Drop(string id)
+        {
+            var d = Database.Item(id);
+            if (d == null || d.kind == ItemKind.Quest || d.kind == ItemKind.Key) return false;
+            if (!RemoveItem(id, 1)) return false;
+            hud.Toast("Jeté : " + d.name);
+            return true;
         }
 
         public void Buy(string id)
@@ -1181,14 +1435,23 @@ namespace Brumeval
 
         public void Save()
         {
-            var s = new SaveData { gold = gold, playTime = playTime, kills = kills };
+            var s = new SaveData
+            {
+                gold = gold, playTime = playTime, kills = kills, fileVer = FileVersion,
+                portalOpen = portalOpen, portalMap = portalMap ?? "",
+                portalBackX = portalBack.x, portalBackY = portalBack.y, portalGateX = portalGate.x, portalGateY = portalGate.y
+            };
             foreach (var p in party)
             {
                 var h = new HeroSave
                 {
-                    cls = p.cls.id, name = p.displayName, weapon = p.weaponId, armor = p.armorId,
-                    level = p.level, xp = p.xp, ver = SaveVersion, bar = new string[Database.BarSlots]
+                    cls = p.cls.id, name = p.displayName,
+                    // « weapon » et « armor » restent écrits : une version précédente du jeu sait encore les lire.
+                    weapon = p.gear[Database.EqArme] ?? "", armor = p.gear[Database.EqTorse] ?? "",
+                    level = p.level, xp = p.xp, ver = SaveVersion, bar = new string[Database.BarSlots],
+                    gear = new string[Database.EquipSlots]
                 };
+                for (int slot = 0; slot < h.gear.Length; slot++) h.gear[slot] = p.gear[slot] ?? "";
                 // Les compétences sont retenues par leur id : l'ordre de la liste d'une classe peut changer.
                 var sk = p.cls.skills;
                 for (int i = 0; i < sk.Length; i++)
@@ -1227,6 +1490,7 @@ namespace Brumeval
             session++;
             ClearParty();
             bool converted = false;
+            strays.Clear();
             foreach (var h in s.heroes)
             {
                 var a = Actor.CreateHero(Database.Class(h.cls), h.name);
@@ -1236,8 +1500,7 @@ namespace Brumeval
                 if (h.ver >= SaveVersion) ReadSkills(a, h);
                 else { ConvertOldSkills(a, h); converted = true; }
                 a.ReadyAll();
-                a.weaponId = h.weapon ?? "";
-                a.armorId = h.armor ?? "";
+                ReadGear(a, h);
                 a.Recompute(true);
                 party.Add(a);
             }
@@ -1246,6 +1509,8 @@ namespace Brumeval
             inv.Clear();
             if (s.invIds != null && s.invCounts != null)
                 for (int i = 0; i < s.invIds.Count && i < s.invCounts.Count; i++) inv[s.invIds[i]] = s.invCounts[i];
+            for (int i = 0; i < strays.Count; i++) AddItem(strays[i], 1);
+            strays.Clear();
             qState.Clear();
             qProg.Clear();
             if (s.qIds != null)
@@ -1264,13 +1529,51 @@ namespace Brumeval
             lastQuestId = "";
             inInn = false;
             wiping = false;
+            // Portail de ville : on ne le rouvre que s'il mène à une carte qui existe encore.
+            portalCasting = false;
+            portalMap = s.portalMap ?? "";
+            portalOpen = s.portalOpen && portalMap != Database.TownMap && Database.Maps.ContainsKey(portalMap);
+            if (!portalOpen) portalMap = "";
+            portalBack = new Vector2(s.portalBackX, s.portalBackY);
+            portalGate = new Vector2(s.portalGateX, s.portalGateY);
+            // Sauvegarde d'avant la bêta 0.8 : elle reçoit ses parchemins de départ, une seule fois.
+            bool oldFile = s.fileVer < FileVersion;
+            if (oldFile) AddItem(Database.PortalScroll, Database.StartScrolls);
 
             started = true;
             World.Load("brumeval", '@');
             UpdateObjective();
             if (converted) hud.Toast("Nouveau : tes compétences montent à l'usage. Regarde Menu > Compétences");
+            if (oldFile) hud.Toast("Nouveau : " + Database.StartScrolls + " parchemins de portail dans ton sac");
             return true;
         }
+
+        /// Équipement d'une sauvegarde. Bêta 0.8 : 6 emplacements. Avant : une arme et une armure, qui vont
+        /// dans les emplacements Arme et Torse. Un objet inconnu, ou rangé dans le mauvais emplacement, est
+        /// rendu au sac plutôt que perdu (le sac est relu juste après, d'où la liste « strays »).
+        void ReadGear(Actor a, HeroSave h)
+        {
+            for (int slot = 0; slot < a.gear.Length; slot++) a.gear[slot] = "";
+            if (h.gear != null && h.gear.Length == Database.EquipSlots)
+            {
+                for (int slot = 0; slot < a.gear.Length; slot++) PutGear(a, slot, h.gear[slot]);
+                return;
+            }
+            PutGear(a, Database.EqArme, h.weapon);
+            PutGear(a, Database.EqTorse, h.armor);
+        }
+
+        void PutGear(Actor a, int slot, string id)
+        {
+            var d = Database.Item(id);
+            if (d == null) return;                  // vide, ou objet retiré du jeu depuis
+            int fits = Database.EquipSlot(d.kind);
+            if (fits == slot) a.gear[slot] = id;
+            else if (fits >= 0 && string.IsNullOrEmpty(a.gear[fits])) a.gear[fits] = id;    // rangé au bon endroit
+            else strays.Add(id);                    // rendu au sac après la lecture de l'inventaire
+        }
+
+        readonly List<string> strays = new List<string>();
 
         /// Compétences d'une sauvegarde de la bêta 0.7 ou plus. Tout champ absent ou inconnu est ignoré :
         /// le héros garde alors la valeur de départ (niveau 1, barre conseillée).
