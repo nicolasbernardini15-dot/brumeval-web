@@ -88,6 +88,12 @@ namespace Brumeval
         public float hp, mp, atk, def, hpLv, mpLv, atkLv, defLv, range, interval, speed = 3.6f, crit;
         public bool ranged;
         public bool support;                   // soigneur du groupe : les monstres lui préfèrent une autre cible
+        // Bêta 0.15d : de profil, le « passage » du cycle de marche est le profil immobile pieds joints
+        // (heros_<classe>_profil.png) au lieu de la case de repos d'origine. Pour une classe dont la case de repos
+        // de profil a déjà les jambes écartées (Barbare : 217 px entre les pieds, contre 90 pieds joints) : sinon
+        // ses 4 temps sont 3 enjambées presque pareilles et il glisse. Il faut que le profil immobile tienne
+        // l'arme comme les images de marche (vérifié pour le Barbare : hache à l'horizontale, fer devant).
+        public bool profilPassage;
         // Toutes les compétences de la classe, toutes catégories confondues (l'Esquive commune comprise).
         // L'ordre ne compte pas pour les sauvegardes : elles retiennent les « id ».
         public SkillDef[] skills;
@@ -553,7 +559,7 @@ namespace Brumeval
         public const float PortalSafeRange = 7f;
 
         // --- Chapitre en cours et textes d'habillage
-        public const string Version = "Bêta 0.15c";
+        public const string Version = "Bêta 0.15f";
         public const string GameTitle = "Les Veilleurs de Brumeval";
         public const string GameSubtitle = "Quand la lanterne s'éteint, quelque chose remonte de la crypte.";
         public const string ChapterLabel = "Chapitre 1";
@@ -874,7 +880,7 @@ namespace Brumeval
             {
                 id = "barbare", name = "Barbare", role = "Dégâts de zone, résistant", pitch = "Fonce dans la mêlée et frappe tout ce qui l'entoure. Simple et solide.", color = new Color(0.78f, 0.36f, 0.24f),
                 hp = 130, mp = 30, atk = 13, def = 5, hpLv = 16, mpLv = 3, atkLv = 2.6f, defLv = 1.0f,
-                range = 1.2f, interval = 1.0f, crit = 0.08f,
+                range = 1.2f, interval = 1.0f, crit = 0.08f, profilPassage = true,
                 combo = Combo(0.08f, 0.52f, 0.6f, 100f, 0.15f, 0.16f, 0.69f, 0.95f, 170f, 0.4f, 0.35f, 0.12f),
                 skills = new[] { taille, bond, esquive, tourbillon, cri, colosse, rage },
                 legacy = new[] { "tourbillon", "cri_guerre", "rage" },
@@ -1026,7 +1032,7 @@ namespace Brumeval
             {
                 id = "archimage", name = "Archimage", role = "Magie de zone", pitch = "Feu et givre sur toute une zone. Dévastateur, mais à protéger.", color = new Color(0.30f, 0.50f, 0.90f),
                 hp = 80, mp = 80, atk = 13, def = 2, hpLv = 9, mpLv = 8, atkLv = 2.8f, defLv = 0.6f,
-                range = 5f, interval = 1.3f, crit = 0.06f, ranged = true,
+                range = 5f, interval = 1.3f, crit = 0.06f, ranged = true, profilPassage = true,
                 combo = Shot(0.12f, 0.98f, 0.85f),
                 skills = new[] { etincelle, esquive, feu, givre, bouclier, etoile },
                 legacy = new[] { "boule_feu", "pluie_givre", "bouclier_mana" },

@@ -918,6 +918,7 @@ namespace Brumeval
     {
         public NpcDef def;
         TextMesh marker;
+        float markerY;                  // hauteur de base du marqueur au-dessus du PNJ
         GameObject label;
 
         public Vector2 Pos { get { return transform.position; } }
@@ -937,7 +938,8 @@ namespace Brumeval
             Rig.Attach(sr, RigProfils.NomPour("pnj_" + d.id));      // squelette : le PNJ respire (specs/squelettes.md)
             n.label = Art.WorldText(go.transform, d.name, new Color(0.85f, 0.88f, 1f, 0.9f), Feel.LabelSize, new Vector3(0, top + 0.18f, 0)).gameObject;
             n.label.SetActive(false);
-            n.marker = Art.WorldText(go.transform, "", Color.yellow, 0.5f, new Vector3(0, top + 0.6f, 0));
+            n.markerY = top + 0.6f;
+            n.marker = Art.WorldText(go.transform, "", Color.yellow, 0.5f, new Vector3(0, n.markerY, 0));
             return n;
         }
 
@@ -948,10 +950,14 @@ namespace Brumeval
             if (label.activeSelf != near) label.SetActive(near);
         }
 
-        public void SetMarker(string s, Color c)
+        /// « size » : 1 = normal. Bêta 0.15e : la quête principale a un grand marqueur doré, une secondaire un petit
+        /// marqueur bleu argenté (Game.RefreshMarkers).
+        public void SetMarker(string s, Color c, float size = 1f)
         {
             marker.text = s;
             marker.color = c;
+            marker.transform.localScale = Vector3.one * size;
+            marker.transform.localPosition = new Vector3(0f, markerY + (size - 1f) * 0.25f, 0f);     // un grand marqueur monte un peu
         }
     }
 }

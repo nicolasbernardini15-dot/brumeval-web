@@ -88,8 +88,21 @@ namespace Brumeval
         const float HeroUnits = 1.7f;               // taille d'une case de feuille de héros, en unités du monde
         const float WalkFps = 8f;                   // images par seconde à la vitesse de référence (2 pas par cycle de 4 images)
         const float WalkRefSpeed = 3.6f;            // vitesse de marche normale d'un héros (cases par seconde)
-        const float WalkRateMin = 0.6f, WalkRateMax = 1.5f;   // le cycle suit la vitesse réelle, dans ces limites
+        const float WalkRateMin = 0.3f, WalkRateMax = 1.5f;   // le cycle suit la vitesse réelle, dans ces limites
         const float WalkHold = 0.08f;               // un arrêt plus court que cela ne coupe pas le cycle (arrêt sur image)
+        // Bêta 0.15d (retour iPhone : « les jambes du Barbare ne sont toujours pas bonnes », celles du compagnon
+        // oui). Trois causes trouvées, propres au héros dirigé ou au Barbare :
+        // 1) La croix dérive sous le pouce : près d'une diagonale, la direction passait de face à profil et
+        //    retour presque à chaque image, et la feuille changeait avec. Il faut maintenant que l'autre axe
+        //    l'emporte nettement (DirKeep) pour quitter la direction affichée.
+        // 2) Le héros dirigé regardait l'ennemi le plus proche à portée, même en marchant dans l'autre sens : il
+        //    reculait en marchant à l'envers. Tant que la croix le fait avancer, il regarde où il va (SteerHold).
+        // 3) La case de repos de profil du Barbare a les jambes écartées : voir ClassDef.profilPassage.
+        // 4) Croix à demi poussée, le héros dirigé va lentement, mais le cycle ne descendait pas sous 60 % de sa
+        //    cadence : les jambes allaient deux fois trop vite et il patinait. Plancher abaissé à 30 % (le
+        //    compagnon, lui, marche toujours à pleine vitesse, d'où la différence).
+        const float DirKeep = 1.35f;                // l'autre axe doit être 1,35 fois plus fort pour changer d'image
+        const float SteerHold = 0.2f;               // après la croix lâchée, ce temps avant de se tourner vers l'ennemi
         // Rebond de marche d'un acteur sans images de marche (forme provisoire). Avec de vraies images, aucun rebond
         // ajouté : il n'était pas calé sur les pas et faisait flotter les pieds (l'image s'étire depuis la taille).
         const float BobPlain = 0.06f;
@@ -166,6 +179,8 @@ namespace Brumeval
         Sprite[] dirSprites;          // bas, haut, gauche, droite
         Sprite[] walk1, walk2;        // images de marche (même ordre), null si les fichiers n'existent pas
         Sprite[] walkPass;            // image de passage du cycle de marche : feuille de repos d'origine (voir WalkFps)
+        int dirShown;                 // direction affichée (0 face, 1 dos, 2 gauche, 3 droite), voir DirKeep
+        float steerUntil;             // héros dirigé : jusque-là, il regarde où la croix l'emmène (voir SteerHold)
         float stepT, lastMoveAt = -10f;
         bool wasMoving;
         bool flipWhenRight;           // monstres dessinés tournés vers la gauche
@@ -368,7 +383,8 @@ namespace Brumeval
                 Sprite[] rest = sides != null ? new[] { sheet[0], sheet[1], sides[0], sides[1] } : sheet;
                 a.UseArt(rest, null, 0.62f);
                 // Passage du cycle de marche : la feuille d'origine, déjà en mémoire (aucun chargement de plus).
-                a.walkPass = sheet;
+                // Bêta 0.15d : de profil, le profil pieds joints pour les classes qui le demandent (Barbare).
+                a.walkPass = c.profilPassage && sides != null ? rest : sheet;
                 // Images de marche : chargées seulement pour les héros du groupe (mémoire de l'iPhone).
                 a.walk1 = Art.Sheet("heros_" + c.id + "_marche1", HeroUnits);
                 a.walk2 = Art.Sheet("heros_" + c.id + "_marche2", HeroUnits);
@@ -1335,10 +1351,11 @@ namespace Brumeval
 
             sr.sortingOrder = 2000 - Mathf.RoundToInt(Pos.y * 10f);
             // En plein bond ou en plein coup, le héros garde sa direction.
-            if (!casting && !leaping && atkState == AtkNone && target != null && !target.dead && (target.Pos - Pos).sqrMagnitude < range * range * 1.6f) facing = (target.Pos - Pos).normalized;
+            // Bêta 0.15d : sauf le héros dirigé pendant qu'il marche (il regarde où il va, voir SteerHold).
+            if (!casting && !leaping && atkState == AtkNone && Time.time >= steerUntil && target != null && !target.dead && (target.Pos - Pos).sqrMagnitude < range * range * 1.6f) facing = (target.Pos - Pos).normalized;
             if (dirSprites != null)
             {
-                int d = Mathf.Abs(facing.x) > Mathf.Abs(facing.y) ? (facing.x < 0 ? 2 : 3) : (facing.y > 0 ? 1 : 0);
+                int d = ShownDir(facing);
                 // Tourbillon : l'image passe très vite par ses 4 directions, et l'image d'avant reste un instant
                 // en transparence derrière elle (léger flou de rotation).
                 int prev = d;
@@ -1478,6 +1495,7 @@ namespace Brumeval
             {
                 rig.fige = halted;
                 rig.Direction(facing);
+                rig.vue = dirSprites != null ? dirShown : -1;      // bêta 0.15d : même vue que l'image (ShownDir)
                 if (leaping) rig.Vitesse(Vector2.zero);     // en l'air, on ne marche pas
                 RigEtat e = RigEtat.Repos;
                 if (dead) e = RigEtat.Mort;
@@ -1489,6 +1507,18 @@ namespace Brumeval
                 rigCast = mob != null && casting && !dead;
                 rig.Etat(e, poseAmount);
             }
+        }
+
+        /// Bêta 0.15d : direction à afficher (0 face, 1 dos, 2 gauche, 3 droite), avec une marge autour des
+        /// diagonales : on ne quitte le profil que si le haut ou le bas l'emporte nettement, et inversement
+        /// (DirKeep). Le sens (gauche ou droite, face ou dos) change, lui, tout de suite.
+        int ShownDir(Vector2 f)
+        {
+            float ax = Mathf.Abs(f.x), ay = Mathf.Abs(f.y);
+            if (ax + ay < 0.0001f) return dirShown;
+            bool side = dirShown >= 2 ? ax * DirKeep >= ay : ax > ay * DirKeep;
+            dirShown = side ? (f.x < 0f ? 2 : 3) : (f.y > 0f ? 1 : 0);
+            return dirShown;
         }
 
         /// Fait avancer le cycle de marche d'un héros. « moved » = distance parcourue pendant cette image.
@@ -1563,6 +1593,7 @@ namespace Brumeval
                 Vector2 beforeStep = Pos;
                 Move(m, mv);
                 CornerSlide(m, beforeStep, mv);
+                if (m.sqrMagnitude > 0.04f) steerUntil = Time.time + SteerHold;
                 // Aide aux sorties : près d'un couloir de sortie, si la manette pousse vers lui, le héros y glisse
                 // (au téléphone, viser un couloir étroit au pixel près est pénible).
                 Vector2 exitCell;

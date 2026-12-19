@@ -568,6 +568,7 @@ namespace Brumeval
             if (InputBridge.Down(GKey.Bag) || InputBridge.Down(GKey.Character)) hud.OpenMenu(Hud.TabBag);
             if (InputBridge.Down(GKey.SkillMenu)) hud.OpenMenu(Hud.TabSkills);
             if (InputBridge.Down(GKey.Codex)) hud.OpenMenu(Hud.TabEnc);     // bêta 0.13 : L comme « livre »
+            if (InputBridge.Down(GKey.Map)) hud.OpenMap(false);              // bêta 0.15f : M comme « carte »
             if (InputBridge.Down(GKey.Portal)) TryPortal();
             TickPortal(L);
             if (busy) return;           // on vient d'entrer dans un portail : le fondu a commencé
@@ -1544,6 +1545,8 @@ namespace Brumeval
             if (p.dead) return;
             p.xp += amount;
             int before = p.level;
+            // Bêta 0.15d : chiffres d'avant, pour montrer ce que la montée a donné (Hud.LevelUp, HudNiveau.cs).
+            int hp0 = Mathf.RoundToInt(p.maxHp), atk0 = Mathf.RoundToInt(p.atk), def0 = Mathf.RoundToInt(p.def), mp0 = Mathf.RoundToInt(p.maxMp);
             while (p.xp >= XpNeed(p.level))
             {
                 p.xp -= XpNeed(p.level);
@@ -1556,8 +1559,12 @@ namespace Brumeval
             if (p.level == before) return;
             Fx.Ring(p.Pos, 1.4f, new Color(1f, 0.9f, 0.4f, 0.5f), 0.5f);
             Sfx(Database.SfxLevel);
+            // Bêta 0.15d (retour iPhone, R2) : le bandeau dit ce que le niveau rapporte, au lieu de « X passe niveau N ».
+            hud.LevelUp(p.displayName, p.level, Mathf.RoundToInt(p.maxHp) - hp0, Mathf.RoundToInt(p.atk) - atk0,
+                Mathf.RoundToInt(p.def) - def0, Mathf.RoundToInt(p.maxMp) - mp0);
+            if (flags.Add("vu_gains_niveau")) hud.Tip("Tes héros gagnent en force à chaque niveau. Dans le Sac, touche leurs chiffres pour le détail.");
             // Plus de point à répartir : un niveau peut débloquer des compétences (annoncées dans le même message).
-            if (!CheckUnlocks(p, before)) hud.Toast(p.displayName + " passe niveau " + p.level);
+            CheckUnlocks(p, before);
         }
 
         /// Compétences débloquées entre le niveau « fromLevel » (exclu) et le niveau actuel du héros : elles vont
@@ -2301,6 +2308,7 @@ namespace Brumeval
         public void Talk(Npc n)
         {
             string id = n.def.id, who = n.def.name;
+            flags.Add("pnj_vu_" + id);      // bêta 0.15e : le journal liste les quêtes des PNJ déjà rencontrés (GameQuetes.cs)
 
             foreach (var q in Database.Quests)
             {
@@ -2376,13 +2384,16 @@ namespace Brumeval
                 return true;
             }
             var qq = q;
-            hud.Say(who, q.offer, () => hud.Choose(qq.title, new[] { "Accepter", "Refuser" }, k =>
+            // Bêta 0.15e (R4, R6) : la fenêtre dit si la quête est principale ou secondaire, et ce qu'elle rapporte.
+            string gains, objets;
+            RewardLines(qq, out gains, out objets);
+            hud.Say(who, q.offer, () => hud.ChooseQuest(qq.title, QuestKind(qq), qq.main, gains, objets, new[] { "Accepter", "Refuser" }, k =>
             {
                 if (k != 0) return;
                 qState[qq.id] = 1;
                 qProg[qq.id] = 0;
                 lastQuestId = qq.id;
-                hud.Toast("Nouvelle quête : " + qq.title);
+                hud.Toast((qq.main ? "Nouvelle quête principale : " : "Nouvelle quête secondaire : ") + qq.title);
                 var given = Database.Item(qq.giveItem);
                 if (given != null && Count(given.id) <= 0)
                 {
@@ -2537,25 +2548,6 @@ namespace Brumeval
                 a.transform.position = Leader != null ? Leader.Pos + new Vector2(0.7f, -0.6f) : Vector2.zero;
                 hud.Toast(a.displayName + " (" + c.name + ") rejoint le groupe");
             });
-        }
-
-        public void RefreshMarkers()
-        {
-            foreach (var n in npcs)
-            {
-                string id = n.def.id;
-                bool turn = false, offer = false, gray = false;
-                foreach (var q in Database.Quests)
-                {
-                    int s = St(q.id);
-                    if (s == 1 && q.turnIn == id) { if (Turnable(q)) turn = true; else gray = true; }
-                    if (q.giver == id && Offerable(q)) offer = true;
-                }
-                if (turn) n.SetMarker("?", new Color(1f, 0.85f, 0.2f));
-                else if (offer) n.SetMarker("!", new Color(1f, 0.85f, 0.2f));
-                else if (gray) n.SetMarker("?", new Color(0.6f, 0.6f, 0.65f));
-                else n.SetMarker("", Color.clear);
-            }
         }
 
         // ------------------------------------------------------------------ objectif et astuces

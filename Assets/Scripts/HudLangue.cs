@@ -473,30 +473,6 @@ namespace Brumeval
 
         // ------------------------------------------------------------------ Carnet des Échos (onglet Quêtes)
 
-        /// L'onglet Quêtes : deux boutons en haut (Quêtes, Carnet des Échos), puis la liste choisie. Un mot appris
-        /// depuis la dernière ouverture du Carnet : point doré sur son bouton (et sur l'icône Quêtes du jeu).
-        void DrawQuests(Rect a)
-        {
-            float bw = Mathf.Min(230f, (a.width - 8f) * 0.5f);
-            var r1 = new Rect(a.x, a.y, bw, 38f);
-            var r2 = new Rect(a.x + bw + 8f, a.y, bw, 38f);
-            if (WBtn(r1, "Quêtes", !carnetOpen) && carnetOpen) { carnetOpen = false; ResetList(); }
-            if (WBtn(r2, "Carnet des Échos", carnetOpen) && !carnetOpen) { carnetOpen = true; ResetList(); }
-            if (g.carnetNew && !carnetOpen)
-            {
-                var mark = new Rect(r2.xMax - 18f, r2.y - 4f, 18f, 18f);
-                Tint(texDisc, mark, new Color(0f, 0f, 0f, 0.7f));
-                Tint(texDisc, Scaled(mark, 0.78f), Gold);
-            }
-            var body = new Rect(a.x, a.y + 46f, a.width, a.height - 46f);
-            if (carnetOpen)
-            {
-                g.carnetNew = false;
-                DrawCarnet(body);
-            }
-            else DrawQuestList(body);
-        }
-
         /// Les mots à montrer : ceux qui sont compris, puis ceux qui ont été vus dans une phrase entendue, dans
         /// l'ordre de la bible. Refaite seulement quand un mot est appris ou une phrase entendue.
         void CarnetWordsRefresh()

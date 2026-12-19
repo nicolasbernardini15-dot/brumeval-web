@@ -217,6 +217,10 @@ namespace Brumeval
         /// ne rajoute alors pas sa propre marche (roulis du bassin, rebond) : elle n'était pas calée sur les
         /// images et, les pieds étant fixés, elle tordait les hanches de côté (effet « canard » vu de dos).
         public bool marcheDessinee;
+        // Bêta 0.15d : vue choisie par Actor pour un héros (0 face, 1 dos, 2 gauche, 3 droite ; -1 = la déduire de la
+        // direction). Actor garde une marge autour des diagonales (Actor.DirKeep) : le squelette doit prendre la
+        // même vue que l'image affichée, sinon il déformerait un profil avec les os de face.
+        public int vue = -1;
         /// Vrai pendant un arrêt sur image ou un menu : l'animation se fige, l'affichage continue de suivre.
         public bool fige;
 
@@ -412,8 +416,10 @@ namespace Brumeval
             int variante = 0;
             if (profil.quatreVues && profil.osProfil != null)
             {
-                if (Mathf.Abs(direction.x) > Mathf.Abs(direction.y)) variante = direction.x * fl < 0f ? 2 : 3;
-                else variante = direction.y > 0f ? 1 : 0;
+                int v = vue;
+                if (v < 0) v = Mathf.Abs(direction.x) > Mathf.Abs(direction.y) ? (direction.x < 0f ? 2 : 3) : (direction.y > 0f ? 1 : 0);
+                if (v >= 2) variante = (v == 2 ? -fl : fl) < 0f ? 2 : 3;
+                else variante = v;
             }
             bool neuf = image != imageVue || variante != varianteVue;
             if (neuf) ChangerImage(image, variante);

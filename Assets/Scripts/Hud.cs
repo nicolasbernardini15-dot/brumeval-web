@@ -46,7 +46,7 @@ namespace Brumeval
         public Vector2 joyAim;
         public bool attackHeld;
 
-        enum Mode { Title, ClassPick, Play, Menu, Shop, Options, ChapterEnd, Slots, Stash }
+        enum Mode { Title, ClassPick, Play, Menu, Shop, Options, ChapterEnd, Slots, Stash, Map }
         Mode mode = Mode.Title;
 
         // Rôle du gros bouton rond : attaquer, parler à un PNJ, ouvrir le coffre, ou relever un allié (il suffit
@@ -456,6 +456,7 @@ namespace Brumeval
             choiceTitle = title;
             choiceOpts = opts;
             onChoice = cb;
+            choiceKind = choiceGain = choiceItems = "";      // bêta 0.15e : ni étiquette ni butin (voir ChooseQuest)
             epoch++;
         }
 
@@ -862,7 +863,7 @@ namespace Brumeval
                 ClassPickInput();
                 return;
             }
-            if (mode == Mode.Menu || mode == Mode.Shop || mode == Mode.Options || mode == Mode.Slots || mode == Mode.Stash)
+            if (mode == Mode.Menu || mode == Mode.Shop || mode == Mode.Options || mode == Mode.Slots || mode == Mode.Stash || mode == Mode.Map)
             {
                 joyId = NoPointer;
                 // L'encyclopédie a deux listes qui défilent côte à côte (la grille et la fiche) : elle suit le doigt elle-même.
@@ -873,6 +874,7 @@ namespace Brumeval
                 }
                 else TickScroll();
                 if (mode == Mode.Menu) MenuKeys();
+                if (mode == Mode.Map && InputBridge.Down(GKey.Map)) { CloseOverlay(); return; }     // bêta 0.15f : M referme la carte
                 if (InputBridge.Down(GKey.Menu))
                 {
                     if (mode == Mode.Options || mode == Mode.Slots) SetMode(Mode.Title);
@@ -986,7 +988,9 @@ namespace Brumeval
                     int icon = -1;
                     for (int k = 0; k < IconCount; k++) if (InDisc(rIcon[k], q)) { icon = k; break; }
                     if (icon >= 0) { OpenMenu(IconTabs[icon] == TabBag && menuTab == TabEnc ? TabEnc : IconTabs[icon]); return; }
-                    if (questLine.Length > 0 && rQuest.Contains(q)) { OpenMenu(TabQuests); return; }
+                    // Bêta 0.15f : toucher la mini-carte l'ouvre en grand.
+                    if (World.MiniMap != null && Grow(rMini, 8f).Contains(q)) { OpenMap(false); return; }
+                    if (questLine.Length > 0 && rQuest.Contains(q)) { questSub = questMain ? 0 : 1; OpenMenu(TabQuests); return; }
                     bool used = false;
                     for (int i = 0; i < 3; i++)
                     {
@@ -1495,6 +1499,7 @@ namespace Brumeval
                 case Mode.ChapterEnd: DrawChapterEnd(); break;
                 case Mode.Slots: DrawSlots(); break;
                 case Mode.Stash: DrawStash(); break;
+                case Mode.Map: DrawBigMap(); break;
             }
             if (InDialogue) DrawDialogue();
 
@@ -1890,6 +1895,7 @@ namespace Brumeval
             // Pendant un dialogue ou un choix, les commandes sont rangées : rien ne transparaît sous le parchemin.
             if (InDialogue) return;
 
+            DrawLevelBanner();              // bêta 0.15d : ce que la montée de niveau vient de donner (HudNiveau.cs)
             DrawPortalCast(L);
             DrawRevive();
             DrawImpactVeils();
@@ -2270,8 +2276,10 @@ namespace Brumeval
                 Tint(texDiamond, new Rect(mr.x + g.objPos.x * sc - 6, mr.y + (World.H - 1 - g.objPos.y) * sc - 6, 12, 12), Gold);
             if (L != null) Panel(new Rect(mr.x + L.Pos.x * sc - 3, mr.y + (World.H - 1 - L.Pos.y) * sc - 3, 6, 6), Color.white);
 
-            // Sous la mini-carte : l'or seulement (le nom de la carte est annoncé à l'arrivée, il ne reste pas affiché).
+            // Sous la mini-carte : « Carte » (elle s'ouvre en grand au toucher), et l'or.
             var old = GUI.color;
+            GUI.color = Dim;
+            Shadow(new Rect(rMini.x, rMini.yMax + 3, 80, 22), "Carte", sTiny);
             GUI.color = Gold;
             sTiny.alignment = TextAnchor.MiddleRight;
             Shadow(new Rect(rMini.xMax - 110, rMini.yMax + 3, 110, 22), tGold.Of(null, g.gold, "", "", " or"), sTiny);
@@ -2285,6 +2293,7 @@ namespace Brumeval
             var boss = g.bossActive;
             if (boss != null && boss.dead) boss = null;
             bandKey = "";                   // pas de barre : pas d'appui long possible
+            topBarShown = false;            // bêta 0.15d : le bandeau de niveau se range dessous (HudNiveau.cs)
             // Bêta 0.9 : une élite ciblée a droit à la même grande barre qu'un boss, avec son trait.
             bool eliteBar = false;
             if (boss == null && L != null && L.target != null && !L.target.dead && L.target.elite)
@@ -2308,6 +2317,7 @@ namespace Brumeval
                 var r = new Rect(cx - w * 0.5f, 8f, w, 44);
                 // Bêta 0.13 : appui long sur cette barre = la fiche du monstre (voir Tick).
                 rBand = r;
+                topBarShown = true;
                 if (!ReferenceEquals(boss, bandFor))
                 {
                     bandFor = boss;
@@ -2381,7 +2391,7 @@ namespace Brumeval
                 DrawNotesSide();
                 return;
             }
-            else if (mode == Mode.Menu || mode == Mode.Shop || mode == Mode.Stash)
+            else if (mode == Mode.Menu || mode == Mode.Shop || mode == Mode.Stash || mode == Mode.Map)
             {
                 // Dans les fenêtres : tout en haut, sur la bordure du cadre. En bas, elles couvriraient les boutons.
                 w = Mathf.Min(520f, vw - 40f);
@@ -2457,14 +2467,15 @@ namespace Brumeval
             {
                 if (Event.current.type != EventType.Repaint) return;
                 // Bêta 0.15c : même largeur que le parchemin, posée en bas au centre : l'action reste visible.
-                float h = ChoiceHead + choiceOpts.Length * ChoiceRow + ChoicePadBottom;
+                float head = ChoiceHead + ChoiceExtraH();      // bêta 0.15e : une fenêtre de quête est plus haute
+                float h = head + choiceOpts.Length * ChoiceRow + ChoicePadBottom;
                 float w = DlgMaxWidth();
                 var r = new Rect(vw * 0.5f - w * 0.5f, Mathf.Max(DlgBottom, VH - DlgBottom - h), w, h);
                 Box(r, bxDark);
-                GUI.Label(new Rect(r.x + 12, r.y + 12, r.width - 24, 44), choiceTitle, sCenter);
+                DrawChoiceHead(r);
                 int picked = -1;
                 for (int i = 0; i < choiceOpts.Length; i++)
-                    if (Btn(new Rect(r.x + 30, r.y + ChoiceHead + i * ChoiceRow, r.width - 60, ChoiceBtnH), choiceOpts[i])) picked = i;
+                    if (Btn(new Rect(r.x + 30, r.y + head + i * ChoiceRow, r.width - 60, ChoiceBtnH), choiceOpts[i])) picked = i;
                 if (picked >= 0)
                 {
                     var cb = onChoice;
@@ -2896,6 +2907,7 @@ namespace Brumeval
             bagVal[2] = chVal[3];
             bagVal[3] = Mathf.RoundToInt(h.maxMp).ToString();
             bagVal[4] = chVal[4];
+            BuildDetailTexts(h);            // bêta 0.15d : tableau base / niveau / équipement (HudNiveau.cs)
         }
 
         /// Case d'équipement : l'objet porté, ou la silhouette grise de l'emplacement vide.
@@ -3399,6 +3411,7 @@ namespace Brumeval
 
             // --- Mesures : les caractéristiques en bas, le héros et ses cases dans ce qui reste.
             float statsY = doll.yMax - DollStatsH;
+            DetailTaps(doll, statsY);       // bêta 0.15d : toucher les chiffres = leur détail (HudNiveau.cs)
             // Bêta 0.13 : une ligne pour l'aspect du légendaire porté, juste au-dessus des caractéristiques.
             float aspH = h.aspSlot >= 0 ? DollAspectH : 0f;
             float top = doll.y + 32f, areaH = Mathf.Max(60f, statsY - 12f - aspH - top);
@@ -3462,6 +3475,7 @@ namespace Brumeval
             var xr = new Rect(doll.x + cw + 2f, statsY + 2f * DollStatRow, cw - 6f, DollStatRow);
             Gauge(xr, need > 0 ? (float)h.xp / need : 0f, Gold, uiBarXp);
             Shadow(xr, chLevel, sBarNum);
+            DrawStatDetail(doll);
             return tapped;
         }
 
@@ -3823,49 +3837,6 @@ namespace Brumeval
             }
         }
 
-        /// La liste des quêtes (en cours, terminées). L'onglet lui-même, avec le Carnet des Échos : HudLangue.cs.
-        void DrawQuestList(Rect a)
-        {
-            BeginList(a);
-            float lw = a.width - 8f;
-            float y = 0f;
-            for (int pass = 1; pass <= 2; pass++)
-            {
-                var old = GUI.color;
-                GUI.color = Gold;
-                GUI.Label(new Rect(0, y, lw, 28), pass == 1 ? "En cours" : "Terminées (" + g.QuestsDone() + " / " + Database.Quests.Count + ")", sWName);
-                GUI.color = old;
-                y += 32f;
-                bool any = false;
-                foreach (var q in Database.Quests)
-                {
-                    if (g.St(q.id) != pass) continue;
-                    any = true;
-                    Tint(texDiamond, new Rect(4, y + 6, 14, 14), q.main ? Gold : new Color(0.7f, 0.75f, 0.85f));
-                    GUI.color = pass == 1 ? Cream : Dim;
-                    GUI.Label(new Rect(28, y, lw - 36, 26), q.title + (pass == 1 ? g.Progress(q) : ""), sWRow);
-                    if (pass == 1)
-                    {
-                        // Bêta 0.15c : objectif atteint : la ligne dit à qui rendre la quête, en doré.
-                        string back = g.TurnInName(q);
-                        GUI.color = back.Length > 0 ? Gold : Dim;
-                        GUI.Label(new Rect(28, y + 26, lw - 36, 40), back.Length > 0 ? "Objectif atteint. Retourne voir " + back + "." : g.Summary(q), sWSmall);
-                        y += 72f;
-                    }
-                    else y += 30f;
-                    GUI.color = old;
-                }
-                if (!any)
-                {
-                    GUI.color = Dim;
-                    GUI.Label(new Rect(28, y, lw - 36, 24), pass == 1 ? "Aucune quête en cours. Les villageois marqués d'un « ! » ont besoin d'aide." : "Aucune pour l'instant.", sWSmall);
-                    GUI.color = old;
-                    y += 30f;
-                }
-                y += 16f;
-            }
-            EndList(y);
-        }
 
         // ------------------------------------------------------------------ options
 
