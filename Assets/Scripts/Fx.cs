@@ -9,8 +9,8 @@ namespace Brumeval
         // Couleurs des annonces des sorts du groupe (les annonces rouges sont celles des monstres).
         static readonly Color AllyEdge = new Color(1f, 0.85f, 0.4f, 0.9f);
         static readonly Color AllyFill = new Color(1f, 0.8f, 0.35f, 0.4f);
-        const int SlashBars = 5;            // traits de la trace d'un coup de mêlée
-        const float SlashLife = 0.14f;
+        const int SlashSegs = 11;           // petits traits du croissant d'un coup de mêlée
+        const float SlashLife = 0.22f;
 
         public static void Text(Vector2 pos, string s, Color c, float size = 0.36f)
         {
@@ -109,21 +109,38 @@ namespace Brumeval
             go.AddComponent<Fader>().life = life;
         }
 
-        /// Trace d'un coup de mêlée : un éventail de traits clairs devant le héros, sur l'arc du coup. On la voit
-        /// même quand le coup part dans le vide.
+        /// Trace d'un coup de mêlée : un croissant lumineux sur l'arc du coup, fait de petits traits tangents. Le
+        /// début de l'arc s'efface plus vite que la fin, ce qui donne l'impression d'un balayage rapide de la lame.
+        /// On la voit même quand le coup part dans le vide.
         public static void Slash(Vector2 pos, Vector2 dir, float reach, float arcDeg, Color c)
         {
             float mid = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
-            for (int i = 0; i < SlashBars; i++)
+            float r = reach * 0.78f;
+            float segLen = r * arcDeg * Mathf.Deg2Rad / (SlashSegs - 1) * 1.35f;
+            for (int i = 0; i < SlashSegs; i++)
             {
-                float k = SlashBars > 1 ? i / (float)(SlashBars - 1) - 0.5f : 0f;      // de -0,5 à +0,5
-                float ang = mid + k * arcDeg;
+                float k = i / (float)(SlashSegs - 1);                       // 0 = début du coup, 1 = fin
+                float ang = mid + (k - 0.5f) * arcDeg;
                 float rad = ang * Mathf.Deg2Rad;
                 Vector2 o = new Vector2(Mathf.Cos(rad), Mathf.Sin(rad));
-                // Chaque trait va du milieu de la portée jusqu'au bout ; ceux du centre sont plus marqués.
-                var col = new Color(c.r, c.g, c.b, 0.75f - Mathf.Abs(k) * 0.7f);
-                Ghost(pos + o * reach * 0.65f, ang, reach * 0.7f, 0.09f, col, SlashLife, 5500);
+                float bell = 1f - Mathf.Abs(k - 0.5f) * 2f;                 // plus épais au milieu du croissant
+                float width = 0.07f + 0.13f * bell;
+                float life = SlashLife * (0.55f + 0.9f * k);
+                // Halo de la couleur de la classe, puis cœur blanc plus fin par-dessus.
+                Ghost(pos + o * r, ang + 90f, segLen, width * 1.9f, new Color(c.r, c.g, c.b, 0.45f + 0.3f * bell), life, 5500);
+                Ghost(pos + o * r, ang + 90f, segLen, width, new Color(1f, 1f, 1f, 0.7f + 0.3f * bell), life, 5501);
             }
+            // Éclat au bout de la lame.
+            float endRad = (mid + arcDeg * 0.5f) * Mathf.Deg2Rad;
+            Vector2 tip = pos + new Vector2(Mathf.Cos(endRad), Mathf.Sin(endRad)) * r;
+            var go = new GameObject("eclat");
+            go.transform.position = tip;
+            go.transform.localScale = Vector3.one * 0.55f;
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
+            sr.color = new Color(1f, 1f, 1f, 0.8f);
+            sr.sortingOrder = 5502;
+            go.AddComponent<Fader>().life = SlashLife;
         }
 
         /// Grain de poussière projeté : il file dans la direction « vel » en s'effaçant.

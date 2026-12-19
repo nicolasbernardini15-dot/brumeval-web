@@ -599,6 +599,8 @@ namespace Brumeval
                     if (InDisc(rMana, q)) { g.UseManaPotion(); continue; }
                     // Le gros bouton parle quand un PNJ est à portée (voir talkMode) ; sinon il attaque (plus bas).
                     if (talkMode && InDisc(rAttack, q)) { g.Sfx("ui"); g.TryTalk(); joyId = NoPointer; return; }
+                    // Tap très bref (posé et levé dans la même image, fréquent sur iPhone) : le coup part quand même.
+                    if (InDisc(rAttack, q)) { attackHeld = true; pAttack = true; if (p.ended) continue; }
                     if (!InDisc(rAttack, q) && JoyZone(q))
                     {
                         joyId = p.id;
