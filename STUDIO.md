@@ -61,3 +61,6 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Emblèmes d'éveil, fusion à la forge, portails.
 - Interface illustrée.
 - Version iPhone native.
+
+## Bruitages (19 déc. 2026)
+11 bruitages générés avec ElevenLabs Sound Effects v3 (environ 27 crédits ElevenLabs) : coup, critique, esquive, mort_monstre, soin, niveau, quete, ui, pietinement, charge, boss_phase. Mono, OGG, normalisés au pic (clic d'interface et esquive plus discrets). Dans `Assets/Resources/Sfx`. À valider à l'oreille par Nicolas.
