@@ -225,6 +225,13 @@ namespace Brumeval
         public float[] propVals;                // …et valeur
         public string propText = "";            // les mêmes, une par ligne (en bleu sur la fiche)
         public int propCount;
+        // --- Bêta 0.11 : marchands (specs/equilibrage-0.11.md, Marchands.cs)
+        public string forCls = "";              // arme réservée à une classe (id de ClassDef), "" = tout le monde
+        public int plus;                        // amélioration de Bram : +1 à +5 sur les bonus de base
+        public bool unid;                       // objet rare pas encore identifié : propriétés cachées, impossible à équiper
+        public string trueName = "";            // objet généré : son vrai nom, sans le « +2 » ni le « non identifié »
+        public int enchSlot = -1;               // numéro de la seule propriété qu'on peut encore ré-enchanter (-1 = aucune encore)
+        public int enchCount;                   // nombre de ré-enchantements déjà payés (le prix monte)
         // Préparés une fois au démarrage (voir BuildItems), pour ne rien refabriquer à l'affichage.
         public string icon;                     // « obj_<id> » (Assets/Resources/Icons)
         public string typeName = "";            // « Tête », « Arme », « Consommable »…
@@ -272,6 +279,11 @@ namespace Brumeval
         public string[] shop;                   // rôle « shop » : ce qu'il vend (ids d'objets)
         public string shopTitle = "";
         public NpcTalk[] extras;                // répliques dites une fois, sous condition
+        // --- Bêta 0.11 : marchands
+        public int[] services;                  // services proposés (Database.Sv…), null = aucun
+        public int magicCount;                  // objets magiques en vitrine, retirés à chaque arrivée sur sa carte
+        public int[] magicSlots;                // emplacements de ces objets (Database.Eq…), null = tous
+        public int openTab;                     // onglet ouvert d'abord : 0 Acheter, 1 Vendre, 2 Services
     }
 
     public class ExitDef
@@ -352,7 +364,7 @@ namespace Brumeval
         public static readonly Dictionary<string, MapDef> Maps = new Dictionary<string, MapDef>();
         public static readonly Dictionary<string, PropDef> Props = new Dictionary<string, PropDef>();
         // Cabane d'Oriane, à l'entrée du Marais : de quoi tenir avant le donjon.
-        public static readonly string[] ShopOriane = { "potion_soin", "potion_mana", "parchemin_portail" };
+        public static readonly string[] ShopOriane = { "potion_soin", "potion_soin_grande", "potion_mana", "potion_mana_grande", "parchemin_portail", "parchemin_identification" };
 
         // --- Marais : façons de se battre, formes du coup de base, attaques spéciales, objets à toucher
         public const int AiMelee = 0, AiRanged = 1, AiKamikaze = 2;
@@ -370,15 +382,18 @@ namespace Brumeval
         public const float AmbienceVolume = 0.35f;
         public const string LighthouseNpc = "orso";         // le phare se rallume au-dessus de lui à la fin de la démo
         public const string SfxMistLift = "brume_levee", SfxChest = "coffre", SfxBeacon = "balise_allumee";
-        // Échoppe d'Ysolde : consommables, puis les pièces de cuir et de fer des 6 emplacements, et l'amulette.
-        public static readonly string[] Shop =
-        {
-            "potion_soin", "potion_mana", "parchemin_portail", "arme_fer", "armure_cuir", "capuche_cuir", "casque_fer",
-            "gants_cuir", "gantelets_fer", "bottes_cuir", "bottes_ferrees", "amulette_brume"
-        };
+        // Bêta 0.11 : un marchand par métier, comme dans les jeux du genre. Ysolde garde le bric-à-brac (et rachète
+        // tout) ; les armes sont chez Bram, les armures chez Solenn, les bijoux chez Aubin, les fioles et les
+        // parchemins chez Mahaut. Le Colporteur ne vend que des sacs fermés (voir Marchands.cs).
+        public static readonly string[] Shop = { "potion_soin", "arme_fer" };
+        public static readonly string[] ShopBram = { "hache_fer", "epee_fer", "dagues_fer", "arbalete_fer", "baton_frene", "baguette_sorbier" };
+        public static readonly string[] ShopArmure = { "armure_cuir", "capuche_cuir", "casque_fer", "gants_cuir", "gantelets_fer", "bottes_cuir", "bottes_ferrees" };
+        public static readonly string[] ShopJoaillier = { "anneau_cuivre", "amulette_verre", "amulette_brume", "parchemin_identification" };
+        public static readonly string[] ShopApothicaire = { "potion_soin", "potion_soin_grande", "potion_mana", "potion_mana_grande", "parchemin_portail", "parchemin_identification" };
+        public static readonly string[] ShopNone = { };
         // Butin fixe des monstres : consommables et butin propre à un monstre. Chaque ligne est tirée à part, et
         // l'objet tombe au sol. L'équipement, lui, est généré (bêta 0.9 : voir Loot.cs, DropItemChance et RollItem).
-        // L'amulette est le butin du Cerf (sinon : 250 or à l'échoppe).
+        // L'amulette est le butin du Cerf (sinon : 250 or chez Aubin le joaillier).
         public static readonly LootDef[] Loot =
         {
             new LootDef { item = "potion_soin", chance = 0.06f },
@@ -409,16 +424,25 @@ namespace Brumeval
         public const string TownMap = "brumeval";
         public const string PortalScroll = "parchemin_portail";
         public const int StartScrolls = 3;                  // parchemins au début d'une partie (et offerts à une ancienne sauvegarde)
-        public const float PortalCastTime = 1.5f;           // incantation, interrompue par un coup reçu ou un déplacement
-        public const float PortalCastMove = 0.2f;           // déplacement toléré pendant l'incantation, en cases
+        public const float PortalCastTime = 1.5f;           // incantation : le héros reste sur place, un coup reçu l'interrompt
+        // Bêta 0.11 : la manette qui dérive n'annule plus rien. Le héros est retenu sur place pendant l'incantation ;
+        // il faut pousser franchement la manette (à plus de la moitié) pendant un court instant pour l'annuler.
+        public const float PortalCastMove = 0.8f;           // déplacement subi toléré (recul d'un coup esquivé, poussée), en cases
+        public const float PortalCancelPush = 0.5f;         // poussée de la manette qui compte comme « je veux partir »
+        public const float PortalCancelHold = 0.3f;         // …si elle dure au moins ce temps
+        public const float PortalFxEvery = 0.3f;            // une onde violette au sol à ce rythme pendant l'incantation
+        // Un boss n'empêche le portail que s'il se bat vraiment : à moins de 9 cases du héros contrôlé, ou touché
+        // il y a moins de 8 s. (Avant : dès qu'il avait une cible, même à l'autre bout de la carte.)
+        public const float BossFightRange = 9f, BossFightMemory = 8f;
+        public const string SfxPortalCast = "portail_incantation";      // bruitage attendu (repli : « ui »)
         public const float PortalEnter = 0.6f;              // on entre dans le portail en marchant à moins de 0,6 case
         public const float PortalArm = 0.9f;                // …après s'en être éloigné d'au moins 0,9 case une première fois
         public const float PortalTouch = 3f;                // ou en le touchant, à moins de 3 cases
         public const string SfxPortal = "portail";          // bruitage attendu (repli : « quete »)
-        public const string PortalRefused = "Le portail refuse de s'ouvrir ici";
+        public const string PortalRefused = "Impossible pendant un combat de boss";
 
         // --- Chapitre en cours et textes d'habillage
-        public const string Version = "Bêta 0.10";
+        public const string Version = "Bêta 0.11";
         public const string GameTitle = "Les Veilleurs de Brumeval";
         public const string GameSubtitle = "Quand la lanterne s'éteint, quelque chose remonte de la crypte.";
         public const string ChapterLabel = "Chapitre 1";
@@ -429,7 +453,7 @@ namespace Brumeval
         public const string EndCardBig = "Chapitre 2 : la Crypte du Guetteur";
         public const string ChapterTeaser = "La flamme brûle, mais elle ne chauffe pas. Derrière la porte scellée, quelqu'un attend…\nÀ suivre — Chapitre 2 : la Crypte du Guetteur.";
         public const float EndCardTime = 4f;
-        public const float ChapterCardTime = 2.5f;
+        public const float ChapterCardTime = 1.8f;            // carton bref : on veut jouer
 
         // --- Bruitages génériques (fichiers dans Assets/Resources/Sfx). Liste des sons par classe : specs/sons-classes.md
         public const string SfxHit = "coup", SfxCrit = "critique", SfxHeal = "soin", SfxKill = "mort_monstre";
@@ -503,6 +527,7 @@ namespace Brumeval
 
         // --- Astuces de première fois (une seule fois chacune). Même ordre dans les trois tableaux.
         public const int TipAttack = 0, TipSkill = 1, TipTalk = 2, TipLoot = 3;
+        public const string TipUnid = "Objet non identifié : Aubin le joaillier le révèle, ou un parchemin d'identification";
         public static readonly string[] TipIds = { "attaque", "competence", "parler", "butin" };
         public static readonly string[] TipsTouch =
         {
@@ -899,16 +924,25 @@ namespace Brumeval
             Monsters["loup"] = new MonsterDef { id = "loup", level = 2, name = "Loup gris", color = new Color(0.50f, 0.52f, 0.58f), hp = 29, atk = 7.2f, def = 2, speed = 3.0f, aggro = 4.5f, xp = 9, goldMin = 1, goldMax = 4, windup = 0.3f, windBack = 1.6f, lunge = 0.9f, windSx = 1.08f, windSy = 0.92f, weight = 1f, matter = Feel.MatChair, death = DeathStyle.Projete };
             Monsters["champignon"] = new MonsterDef { id = "champignon", level = 1, name = "Champignon rôdeur", color = new Color(0.72f, 0.30f, 0.42f), hp = 21, atk = 5.6f, def = 1, speed = 1.8f, aggro = 3.5f, xp = 9, goldMin = 1, goldMax = 3, scale = 0.8f, windup = 0.35f, lunge = 0.3f, windSx = 1.1f, windSy = 0.85f, weight = 0.7f, matter = Feel.MatChampignon, squash = 1.2f, death = DeathStyle.Pouf };
             Monsters["slime"] = new MonsterDef { id = "slime", level = 3, name = "Slime de mousse", color = new Color(0.36f, 0.66f, 0.30f), hp = 38, atk = 6.4f, def = 4, speed = 1.6f, aggro = 3.5f, xp = 10, goldMin = 1, goldMax = 5, windup = 0.4f, lunge = 0.4f, windSx = 1.12f, windSy = 1.12f, windPulses = 2, weight = 1.4f, matter = Feel.MatGelee, squash = 1.6f, death = DeathStyle.Eclabousse };
-            // Bêta 0.7 : 520 -> 8 000 PV. Avec les PM rendus par l'attaque de base, les compétences qui montent et
-            // les ultimes, un groupe de 3 de niveau 6 fait environ 125 à 155 dégâts par seconde (70 % du temps passé
-            // à frapper, calcul dans STUDIO.md) : le combat dure à peu près 55 à 65 s sur le papier, un peu plus avec
-            // des compagnons qui ne lancent pas tout dès que c'est prêt. À 520 PV, il tombait en 5 s.
-            Monsters["cerf"] = new MonsterDef { id = "cerf", level = 6, name = "Grand Cerf blanc", color = new Color(0.92f, 0.93f, 0.98f), hp = 8000, atk = 20, def = 6, speed = 3.2f, range = 1.5f, interval = 1.4f, aggro = 6f, xp = 220, goldMin = 60, goldMax = 90, boss = true, scale = 1.6f, phase2Msg = "Le Cerf se cabre !", weight = 0f, matter = Feel.MatOs, squash = 0.4f, flash = new Color(1f, 0.6f, 0.6f), flashAlpha = 0.7f, death = DeathStyle.Dissolution };
-            // --- Marais des Lanternes (specs/marais.md § 9). Héros attendus : niveaux 6 à 8. Chiffres de départ.
+            // Bêta 0.11 (retour iPhone : « le boss est trop dur pour un début ») : 8 000 -> 3 200 PV, attaque 20 -> 16,
+            // niveau 6 -> 5. Visé : un groupe de 2 héros de niveau 4-5 équipé chez les marchands, 60 à 90 s de combat.
+            // Ses coups de base grignotent ; ce sont les attaques annoncées qui tuent si on reste dedans
+            // (piétinement et charge x 2,2, second anneau x 1,6). Calculs : specs/equilibrage-0.11.md.
+            Monsters["cerf"] = new MonsterDef
+            {
+                id = "cerf", level = 5, name = "Grand Cerf blanc", color = new Color(0.92f, 0.93f, 0.98f), hp = 3200, atk = 16, def = 5, speed = 3.2f, range = 1.5f, interval = 1.4f, aggro = 6f, xp = 220, goldMin = 60, goldMax = 90, boss = true, scale = 1.6f,
+                slamMult = 2.2f, chargeMult = 2.2f, ring2Mult = 1.6f,
+                phase2Msg = "Le Cerf se cabre !", weight = 0f, matter = Feel.MatOs, squash = 0.4f, flash = new Color(1f, 0.6f, 0.6f), flashAlpha = 0.7f, death = DeathStyle.Dissolution
+            };
+            // --- Marais des Lanternes (specs/marais.md § 9). Héros attendus : niveaux 6 à 8.
+            // Bêta 0.11 : attaques relevées (échassier 13 -> 22, crapaud 12 -> 20, follet 30 -> 42, tourbier 18 -> 28,
+            // lanternier 11 -> 19, Sonneur 22 -> 30, Avaleuse 26 -> 34). Avec la défense d'un héros équipé (0,6 point
+            // de dégât retiré par point de défense), les anciens chiffres ne faisaient plus que 1 ou 2 dégâts par coup.
+            // L'Avaleuse passe de 11 000 à 8 500 PV (environ 100 s à deux héros, 70 s à trois).
             // Échassier pâle : mêlée rapide. Il replie le cou (fine ligne rouge de 2 cases), puis pique en ligne.
             Monsters["echassier"] = new MonsterDef
             {
-                id = "echassier", level = 6, name = "Échassier pâle", color = new Color(0.78f, 0.80f, 0.84f), hp = 95, atk = 13, def = 4, speed = 3.4f, range = 1.6f, interval = 1.3f, aggro = 4.5f, xp = 22, goldMin = 3, goldMax = 7, scale = 1f,
+                id = "echassier", level = 6, name = "Échassier pâle", color = new Color(0.78f, 0.80f, 0.84f), hp = 95, atk = 22, def = 4, speed = 3.4f, range = 1.6f, interval = 1.3f, aggro = 4.5f, xp = 22, goldMin = 3, goldMax = 7, scale = 1f,
                 basic = BasicLine, windup = 0.45f, shotLen = 2f, lunge = 0.8f, windSx = 0.94f, windSy = 1.08f, eliteShots = 2, eliteSpread = 20f,
                 weight = 0.9f, matter = Feel.MatOs, death = DeathStyle.Projete, sfxBasic = "echassier_bec"
             };
@@ -916,7 +950,7 @@ namespace Brumeval
             // une flaque ; il bondit en arrière quand on l'approche.
             Monsters["crapaud"] = new MonsterDef
             {
-                id = "crapaud", level = 6, name = "Crapaud-falot", color = new Color(0.45f, 0.50f, 0.30f), hp = 75, atk = 12, def = 3, speed = 1.4f, range = 5.5f, interval = 2.2f, aggro = 6f, xp = 24, goldMin = 3, goldMax = 8, scale = 0.9f,
+                id = "crapaud", level = 6, name = "Crapaud-falot", color = new Color(0.45f, 0.50f, 0.30f), hp = 75, atk = 20, def = 3, speed = 1.4f, range = 5.5f, interval = 2.2f, aggro = 6f, xp = 24, goldMin = 3, goldMax = 8, scale = 0.9f,
                 ai = AiRanged, basic = BasicLob, windup = 0.6f, shotDelay = 0.8f, shotRadius = 1.1f, slowTime = 2f, slowK = 0.7f, puddleTime = 3f,
                 hopAt = 2f, hopDist = 2f, hopEvery = 5f, windSx = 1.15f, windSy = 1.1f,
                 weight = 1.2f, matter = Feel.MatGelee, squash = 1.3f, death = DeathStyle.Eclabousse, sfxBasic = "crapaud_crachat", sfxImpact = "crapaud_impact"
@@ -925,14 +959,14 @@ namespace Brumeval
             // dégâts aux héros, et la moitié aux autres monstres. Tué avant : il s'éteint sans exploser.
             Monsters["follet"] = new MonsterDef
             {
-                id = "follet", level = 6, name = "Follet de tourbe", color = new Color(0.45f, 0.95f, 0.85f), hp = 24, atk = 30, def = 0, speed = 3.9f, range = 1.2f, aggro = 5.5f, xp = 8, goldMin = 0, goldMax = 2, scale = 0.7f,
+                id = "follet", level = 6, name = "Follet de tourbe", color = new Color(0.45f, 0.95f, 0.85f), hp = 24, atk = 42, def = 0, speed = 3.9f, range = 1.2f, aggro = 5.5f, xp = 8, goldMin = 0, goldMax = 2, scale = 0.7f,
                 ai = AiKamikaze, fuseTime = 1f, fuseRadius = 1.8f, fuseAllies = 0.5f,
                 weight = 0.6f, matter = Feel.MatBrume, death = DeathStyle.Pouf, sfxBasic = "follet_gonfle", sfxImpact = "follet_explosion"
             };
             // Tourbier : tank lent. Poing annoncé, et toutes les 7 s un écrasement en cône qui repousse.
             Monsters["tourbier"] = new MonsterDef
             {
-                id = "tourbier", level = 7, name = "Tourbier", color = new Color(0.36f, 0.28f, 0.20f), hp = 320, atk = 18, def = 9, speed = 1.3f, range = 1.4f, interval = 1.6f, aggro = 4f, xp = 55, goldMin = 8, goldMax = 15, scale = 1.25f,
+                id = "tourbier", level = 7, name = "Tourbier", color = new Color(0.36f, 0.28f, 0.20f), hp = 320, atk = 28, def = 9, speed = 1.3f, range = 1.4f, interval = 1.6f, aggro = 4f, xp = 55, goldMin = 8, goldMax = 15, scale = 1.25f,
                 windup = 0.4f, lunge = 0.25f, windSx = 1.08f, windSy = 0.92f,
                 skills = new[] { new MobSkill { kind = SkCone, every = 7f, first = 3f, delay = 1f, radius = 2.6f, angle = 120f, mult = 1.8f, knock = 1.5f, reach = 2.3f, sfx = "tourbier_ecrasement" } },
                 weight = 3f, matter = Feel.MatTourbe, squash = 0.6f, death = DeathStyle.Pouf
@@ -941,7 +975,7 @@ namespace Brumeval
             // des follets toutes les 10 s (cercle violet). Ses follets s'éteignent quand il meurt.
             Monsters["lanternier"] = new MonsterDef
             {
-                id = "lanternier", level = 7, name = "Lanternier noyé", color = new Color(0.55f, 0.45f, 0.75f), hp = 130, atk = 11, def = 4, speed = 2f, range = 5f, interval = 2.4f, aggro = 6f, xp = 40, goldMin = 6, goldMax = 12, scale = 1.05f,
+                id = "lanternier", level = 7, name = "Lanternier noyé", color = new Color(0.55f, 0.45f, 0.75f), hp = 130, atk = 19, def = 4, speed = 2f, range = 5f, interval = 2.4f, aggro = 6f, xp = 40, goldMin = 6, goldMax = 12, scale = 1.05f,
                 ai = AiRanged, keep = 4f, basic = BasicBolt, windup = 0.5f, shotSpeed = 6f, eliteShots = 3, eliteSpread = 18f, windSx = 1.05f, windSy = 0.96f,
                 skills = new[] { new MobSkill { kind = SkSummon, every = 10f, first = 4f, delay = 1.2f, summon = "follet", count = 2, max = 3, sfx = "lanternier_invocation" } },
                 weight = 1.1f, matter = Feel.MatOs, death = DeathStyle.Fondu
@@ -950,7 +984,7 @@ namespace Brumeval
             // protège en se collant à lui (disque bleu). Sous 50 % : double glas, et des noyés remontent des canaux.
             Monsters["sonneur"] = new MonsterDef
             {
-                id = "sonneur", level = 8, name = "Le Sonneur noyé", color = new Color(0.50f, 0.60f, 0.70f), hp = 5200, atk = 22, def = 7, speed = 2.3f, range = 1.8f, interval = 2.6f, aggro = 6f, xp = 260, goldMin = 70, goldMax = 100, boss = true, scale = 1.7f,
+                id = "sonneur", level = 8, name = "Le Sonneur noyé", color = new Color(0.50f, 0.60f, 0.70f), hp = 5200, atk = 30, def = 7, speed = 2.3f, range = 1.8f, interval = 2.6f, aggro = 6f, xp = 260, goldMin = 70, goldMax = 100, boss = true, scale = 1.7f,
                 basic = BasicCone,
                 basicSkill = new MobSkill { kind = SkCone, delay = 0.8f, radius = 2.8f, angle = 140f, mult = 1.6f, knock = 1f, sfx = "sonneur_volee" },
                 skills = new[]
@@ -967,7 +1001,7 @@ namespace Brumeval
             // lueurs, follets relâchés par les bassins (en faire exploser un contre elle l'étourdit), puis enragée.
             Monsters["avaleuse"] = new MonsterDef
             {
-                id = "avaleuse", level = 9, name = "L'Avaleuse de lueurs", fem = true, color = new Color(0.85f, 0.88f, 0.98f), hp = 11000, atk = 26, def = 8, speed = 2.8f, range = 2f, interval = 1.5f, aggro = 20f, xp = 450, goldMin = 120, goldMax = 160, boss = true, scale = 1.9f,
+                id = "avaleuse", level = 9, name = "L'Avaleuse de lueurs", fem = true, color = new Color(0.85f, 0.88f, 0.98f), hp = 8500, atk = 34, def = 8, speed = 2.8f, range = 2f, interval = 1.5f, aggro = 20f, xp = 450, goldMin = 120, goldMax = 160, boss = true, scale = 1.9f,
                 windup = 0.5f, lunge = 0.6f, windSx = 1.06f, windSy = 0.94f, wakeX = 14, fuseStun = 2f,
                 skills = new[]
                 {
@@ -995,11 +1029,23 @@ namespace Brumeval
             Items["potion_soin"] = new ItemDef { id = "potion_soin", name = "Potion de soin", desc = "Rend 60 PV.", kind = ItemKind.Potion, price = 15, healHp = 60 };
             Items["potion_mana"] = new ItemDef { id = "potion_mana", name = "Potion de mana", desc = "Rend 40 PM.", kind = ItemKind.Potion, price = 20, healMp = 40 };
             Items["parchemin_portail"] = new ItemDef { id = "parchemin_portail", name = "Parchemin de portail", desc = "Ouvre un portail vers Brumeval. Le portail du village ramène ensuite là où tu l'as ouvert.", kind = ItemKind.Parchemin, price = 25 };
+            // Bêta 0.11 : grandes fioles, parchemin d'identification (images empruntées tant qu'ils n'ont pas la leur).
+            Items["potion_soin_grande"] = new ItemDef { id = "potion_soin_grande", name = "Grande potion de soin", desc = "Rend 150 PV.", kind = ItemKind.Potion, price = 40, healHp = 150, iconId = "potion_soin" };
+            Items["potion_mana_grande"] = new ItemDef { id = "potion_mana_grande", name = "Grande potion de mana", desc = "Rend 100 PM.", kind = ItemKind.Potion, price = 45, healMp = 100, iconId = "potion_mana" };
+            Items["parchemin_identification"] = new ItemDef { id = "parchemin_identification", name = "Parchemin d'identification", desc = "Révèle les propriétés d'un objet non identifié.", kind = ItemKind.Parchemin, price = 25, iconId = "parchemin_portail" };
             // Bêta 0.9 : « baseLv » fait d'un objet une base d'objets générés (à partir de ce niveau d'objet), avec
             // « noun », « fem » et « plural » pour accorder les noms tirés. Les objets vendus à l'échoppe sont tous
             // communs ; le magique et le rare ne viennent que du butin. Rareté 3 = unique (objet fixe).
             // --- Arme
             Items["arme_fer"] = new ItemDef { id = "arme_fer", name = "Arme de fer", desc = "Simple et bien équilibrée.", kind = ItemKind.Arme, price = 90, atk = 5, baseLv = 1, noun = "Arme", fem = true };
+            // Bêta 0.11 : une arme par classe, vendue par Bram (« forCls » : la classe qui peut la porter). Elles servent
+            // aussi de bases aux armes générées. L'Arme de fer reste l'arme de tout le monde.
+            Items["hache_fer"] = new ItemDef { id = "hache_fer", name = "Hache de fer", desc = "Lourde en tête. Elle finit ce qu'elle commence.", kind = ItemKind.Arme, price = 90, atk = 6, baseLv = 1, noun = "Hache", fem = true, forCls = "barbare", iconId = "arme_fer" };
+            Items["epee_fer"] = new ItemDef { id = "epee_fer", name = "Épée de fer", desc = "Garde large : elle pare autant qu'elle frappe.", kind = ItemKind.Arme, price = 90, atk = 4, def = 2, baseLv = 1, noun = "Épée", fem = true, forCls = "templier", iconId = "arme_fer" };
+            Items["dagues_fer"] = new ItemDef { id = "dagues_fer", name = "Dagues de fer", desc = "Deux lames courtes, pour deux mains pressées.", kind = ItemKind.Arme, price = 90, atk = 4, crit = 0.04f, baseLv = 1, noun = "Dagues", fem = true, plural = true, forCls = "voleur", iconId = "arme_fer" };
+            Items["arbalete_fer"] = new ItemDef { id = "arbalete_fer", name = "Arbalète de chasse", desc = "La corde ne chante pas : elle claque.", kind = ItemKind.Arme, price = 90, atk = 5, crit = 0.02f, baseLv = 1, noun = "Arbalète", fem = true, forCls = "chasseur", iconId = "arme_fer" };
+            Items["baton_frene"] = new ItemDef { id = "baton_frene", name = "Bâton de frêne", desc = "Taillé dans un arbre du parvis. Il tient chaud à la main.", kind = ItemKind.Arme, price = 90, atk = 3, mp = 15, baseLv = 1, noun = "Bâton", forCls = "pretre", iconId = "arme_fer" };
+            Items["baguette_sorbier"] = new ItemDef { id = "baguette_sorbier", name = "Baguette de sorbier", desc = "Le sorbier, dit-on, n'aime pas la brume.", kind = ItemKind.Arme, price = 90, atk = 5, mp = 8, baseLv = 1, noun = "Baguette", fem = true, forCls = "archimage", iconId = "arme_fer" };
             Items["arme_veilleur"] = new ItemDef { id = "arme_veilleur", name = "Arme de Veilleur", desc = "Gravée d'une lanterne.", kind = ItemKind.Arme, price = 0, atk = 9, rarity = 3 };
             // --- Torse
             Items["armure_cuir"] = new ItemDef { id = "armure_cuir", name = "Armure de cuir", desc = "Souple, cousue à Brumeval.", kind = ItemKind.Torse, price = 70, def = 4, baseLv = 1, noun = "Armure", fem = true };
@@ -1019,6 +1065,7 @@ namespace Brumeval
             Items["semelles_brume"] = new ItemDef { id = "semelles_brume", name = "Semelles de brume", desc = "On n'entend plus ses propres pas.", kind = ItemKind.Pieds, price = 200, def = 3, move = 0.12f, cdr = 0.05f, rarity = 3, iconId = "bottes_cuir" };
             // --- Bijou
             Items["amulette_verre"] = new ItemDef { id = "amulette_verre", name = "Amulette de verre", desc = "Une perle soufflée à Brumeval, tiède au creux de la main.", kind = ItemKind.Bijou, price = 60, mp = 8, baseLv = 1, noun = "Amulette", fem = true, iconId = "amulette_brume" };
+            Items["anneau_cuivre"] = new ItemDef { id = "anneau_cuivre", name = "Anneau de cuivre", desc = "Il verdit au doigt de ceux qui ont peur.", kind = ItemKind.Bijou, price = 60, hp = 10, baseLv = 1, noun = "Anneau", iconId = "amulette_brume" };
             Items["amulette_brume"] = new ItemDef { id = "amulette_brume", name = "Amulette de brume", desc = "Une goutte de brume prise dans le verre.", kind = ItemKind.Bijou, price = 250, mp = 20, crit = 0.05f, rarity = 3 };
             // --- Quête et objets clés
             Items["chapeau"] = new ItemDef { id = "chapeau", name = "Chapeau de champignon", desc = "Ingrédient pour Ysolde.", kind = ItemKind.Quest };
@@ -1060,10 +1107,19 @@ namespace Brumeval
         {
             Npcs["maelle"] = new NpcDef { id = "maelle", name = "Maëlle l'Ancienne", color = new Color(0.75f, 0.70f, 0.85f), lines = new[] { "La brume rend toujours ce qu'on lui confie, petit. Toujours.", "Rentre avant la nuit. La lisière n'aime pas les curieux." } };
             Npcs["aubergiste"] = new NpcDef { id = "aubergiste", name = "Corentin, aubergiste", role = "inn", color = new Color(0.80f, 0.55f, 0.35f), lines = new[] { "Un lit, une soupe, pas de questions. Entrez." } };
-            Npcs["marchande"] = new NpcDef { id = "marchande", name = "Ysolde, marchande", role = "shop", shop = Shop, shopTitle = "Échoppe d'Ysolde", color = new Color(0.45f, 0.70f, 0.60f), lines = new[] { "Tout ce que la brume n'a pas pris est à vendre. Dépêche-toi." } };
+            // Bêta 0.11 : Ysolde tient le bric-à-brac et rachète tout le butin (sa fenêtre s'ouvre sur « Vendre »).
+            Npcs["marchande"] = new NpcDef
+            {
+                id = "marchande", name = "Ysolde, marchande", role = "shop", shop = Shop, shopTitle = "Bric-à-brac d'Ysolde", color = new Color(0.45f, 0.70f, 0.60f),
+                magicCount = 4, openTab = 1,
+                lines = new[] { "Tout ce que la brume n'a pas pris est à vendre. Le reste, je te le rachète.", "Vide ton sac ici. Je ne demande pas d'où ça vient." }
+            };
             Npcs["forgeron"] = new NpcDef
             {
                 id = "forgeron", name = "Bram, forgeron", color = new Color(0.60f, 0.45f, 0.40f),
+                // Bêta 0.11 : il vend les armes, améliore l'équipement porté et démonte ce qui ne sert plus.
+                role = "shop", shop = ShopBram, shopTitle = "Forge de Bram", services = new[] { SvUpgrade, SvSalvage },
+                magicCount = 3, magicSlots = new[] { EqArme },
                 lines = new[] { "Le fer rouille en une nuit, maintenant. Ça, ce n'est pas normal.", "Mon père forgeait pour les Veilleurs. Contre quoi ? Il ne l'a jamais dit." },
                 extras = new[] { new NpcTalk { cond = "item:page_ancel", flag = "vu_page_bram", lines = new[] { "Montre… C'est l'écriture d'Ancel.", "La cotte que je t'ai donnée… c'était pour lui." } } }
             };
@@ -1077,6 +1133,30 @@ namespace Brumeval
             };
             Npcs["pecheur"] = new NpcDef { id = "pecheur", name = "Vieux Gaël", color = new Color(0.45f, 0.55f, 0.70f), lines = new[] { "Ça ne mord plus. Les poissons restent au fond, tournés vers le nord.", "Il y a vingt ans, un Veilleur est descendu dans la crypte. Chut. On n'en parle pas." } };
             // Marais : Oriane compte tout (les planches, les lanternes, les jours). Elle a connu Ancel.
+            // --- Bêta 0.11 : quatre marchands de plus au village. Dialogues courts : ils en savent plus qu'ils n'en disent.
+            Npcs["armuriere"] = new NpcDef
+            {
+                id = "armuriere", name = "Solenn, armurière", role = "shop", shop = ShopArmure, shopTitle = "Armurerie de Solenn", color = new Color(0.62f, 0.50f, 0.36f),
+                magicCount = 4, magicSlots = new[] { EqTete, EqTorse, EqMains, EqPieds },
+                lines = new[] { "Le cuir tient mieux que le fer, ces temps-ci. Le fer, la brume le mange.", "Ma mère cousait pour les Veilleurs. Une armure, disait-elle, c'est une promesse de revenir." }
+            };
+            Npcs["joaillier"] = new NpcDef
+            {
+                id = "joaillier", name = "Aubin, joaillier", role = "shop", shop = ShopJoaillier, shopTitle = "Établi d'Aubin", color = new Color(0.50f, 0.66f, 0.85f),
+                services = new[] { SvIdentify, SvEnchant }, magicCount = 3, magicSlots = new[] { EqBijou },
+                lines = new[] { "Une pierre garde ce qu'on y enferme. Certaines, il vaut mieux ne pas les ouvrir.", "Montre ce que tu as trouvé. La brume signe toujours son travail." }
+            };
+            Npcs["apothicaire"] = new NpcDef
+            {
+                id = "apothicaire", name = "Mahaut, apothicaire", role = "shop", shop = ShopApothicaire, shopTitle = "Fioles de Mahaut", color = new Color(0.55f, 0.75f, 0.50f),
+                lines = new[] { "Fièvre de brume, engelures, mauvais rêves. J'ai une fiole pour chaque. Presque.", "Bois avant d'avoir mal. Après, c'est déjà tard." }
+            };
+            Npcs["colporteur"] = new NpcDef
+            {
+                id = "colporteur", name = "Le Colporteur", role = "shop", shop = ShopNone, shopTitle = "Sacs du Colporteur", color = new Color(0.45f, 0.40f, 0.55f),
+                services = new[] { SvGamble }, openTab = 2,
+                lines = new[] { "Je ne sais pas ce qu'il y a dans mes sacs. C'est ce qui fait leur prix.", "Je passe quand la lanterne faiblit. Ne me demande pas par où." }
+            };
             Npcs["oriane"] = new NpcDef { id = "oriane", name = "Oriane, cueilleuse de joncs", role = "shop", shop = ShopOriane, shopTitle = "Cabane d'Oriane", color = new Color(0.50f, 0.62f, 0.45f), lines = new[] { "Trente-deux balises, autrefois. Il en reste trois debout. Je les compte chaque soir.", "Ne marche jamais là où la lumière ne va pas." } };
         }
 
@@ -1205,6 +1285,9 @@ namespace Brumeval
             v.exits['1'] = new ExitDef { map = "lisiere", spawn = '<' };
             v.npcs['a'] = "maelle"; v.npcs['i'] = "aubergiste"; v.npcs['m'] = "marchande"; v.npcs['b'] = "forgeron";
             v.npcs['p'] = "portails"; v.npcs['o'] = "orso"; v.npcs['e'] = "enfant"; v.npcs['f'] = "pecheur";
+            // Bêta 0.11 : Solenn devant la maison de l'ouest (voisine de la forge), Aubin sur l'herbe en face de la
+            // maison de l'est, Mahaut au coin de la place près du puits, le Colporteur sous la lanterne du carrefour sud.
+            v.npcs['u'] = "armuriere"; v.npcs['k'] = "joaillier"; v.npcs['h'] = "apothicaire"; v.npcs['v'] = "colporteur";
             Maps[v.id] = v;
 
             var l = new MapDef { id = "lisiere", name = "Lisière des Saules", level = 2, rows = MapLisiere };

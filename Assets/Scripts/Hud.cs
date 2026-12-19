@@ -38,7 +38,7 @@ namespace Brumeval
     /// Interface : écran titre, choix du héros, manette tactile, boutons, portraits, barre de boss,
     /// flèche d'objectif, notifications, dialogues, menus, boutique, options, fin de chapitre, fondus.
     /// Tout est placé en unités virtuelles (hauteur 720) à l'intérieur de la zone sûre de l'écran.
-    public class Hud : MonoBehaviour
+    public partial class Hud : MonoBehaviour
     {
         public Vector2 joy;
         // Dernière direction connue de la manette. Les boutons sont lus avant la manette dans Tick : au moment où un
@@ -148,9 +148,12 @@ namespace Brumeval
         const float IconInCell = 0.74f;        // côté de l'icône d'objet dans sa case
         const int BagCols = 8, BagRows = 4;
         const float BagGap = 6f;
-        const float ShopRowH = 60f;
         // --- Portraits d'équipe (en haut à gauche)
-        const float PortraitBig = 104f, PortraitSmall = 84f, PortraitGap = 6f, PortraitTop = 4f;
+        // Bêta 0.11 (écran allégé) : médaillons, suivi de quête, bouton Menu, mini-carte et boutons d'objets réduits.
+        const float PortraitBig = 96f, PortraitSmall = 78f, PortraitGap = 6f, PortraitTop = 4f;
+        const float QuestW = 320f, QuestH = 32f;
+        const float ItemBtn = 64f, ItemBtnGap = 9f;        // potions et parchemin, en bas au centre
+        const float HudBackAlpha = 0.72f;                  // fonds sombres à demi transparents de l'écran de jeu
         const float PortraitPunch = 0.18f;     // petit rebond du médaillon quand on prend le contrôle du héros
         const float PortraitBarsH = 20f;       // place des deux jauges sous le médaillon
         const float PortalTapRadius = 70f;     // toucher le portail à l'écran, à cette distance au plus
@@ -217,9 +220,6 @@ namespace Brumeval
         readonly bool[] pSkill = new bool[3];
         int actionMode;                 // rôle du gros bouton (Act…), recalculé à chaque image
         string actionVerb = "";         // mot du gros bouton près d'un objet à toucher (« Allumer », « Ouvrir », « Lire »)
-        // Échoppe ouverte : ce qu'elle vend et son nom (Ysolde au village, Oriane au marais)
-        string[] shopItems = Database.Shop;
-        string shopTitle = "Échoppe";
         string questLine = "";
         bool questMain;
         float nextQuestRefresh;
@@ -254,7 +254,6 @@ namespace Brumeval
         readonly List<string> stashIds = new List<string>();
         string stashNote = "";              // dernière action dans la fenêtre du coffre
         ItemDef stashHover;                 // objet survolé à la souris dans la fenêtre du coffre
-        bool sellArmed;                     // « Vendre les objets communs » demande une confirmation
         int slotArmed;                      // emplacement dont « Nouvelle partie » attend une confirmation (0 = aucun)
         readonly bool[] slUsed = new bool[Database.SaveSlots];
         readonly string[] slName = new string[Database.SaveSlots], slLine = new string[Database.SaveSlots], slPlace = new string[Database.SaveSlots];
@@ -271,7 +270,7 @@ namespace Brumeval
         readonly string[] chVal = { "", "", "", "", "", "", "" }, chBonus = { "", "", "", "", "", "", "" };
         // Textes de la fiche d'objet
         ItemDef itDef, itWorn;
-        string itType = "", itSell = "", itVs = "";
+        string itType = "", itSell = "", itVs = "", itClass = "";
         readonly string[] itCmp = new string[Database.ItemStats];
         readonly bool[] itCmpGood = new bool[Database.ItemStats];
         int itCmpCount;
@@ -435,17 +434,6 @@ namespace Brumeval
             joyId = NoPointer;
         }
 
-        public void OpenShop(NpcDef seller)
-        {
-            shopItems = seller != null && seller.shop != null ? seller.shop : Database.Shop;
-            shopTitle = seller != null && seller.shopTitle.Length > 0 ? seller.shopTitle : "Échoppe";
-            SetMode(Mode.Shop);
-            g.Sfx(Feel.SfxUiOpen, "ui");
-            sellArmed = false;
-            ResetList();
-            joyId = NoPointer;
-        }
-
         /// Ouvre la fenêtre du coffre de l'auberge (coffre à gauche, sac à droite).
         public void OpenStash()
         {
@@ -541,6 +529,7 @@ namespace Brumeval
 
         void CloseOverlay()
         {
+            ShopClosing();                  // un ré-enchantement payé mais pas choisi garde l'ancienne propriété
             SetMode(Mode.Play);
             g.Sfx(Feel.SfxUiClose, null);
             menuClosedFrame = Time.frameCount;
@@ -625,9 +614,9 @@ namespace Brumeval
                 px += size + PortraitGap;
             }
             float underPortraits = PortraitTop + PortraitBig * MedalAspect + PortraitBarsH;
-            rQuest = new Rect(10, underPortraits + 6f, 360, 44);
-            rMenu = new Rect(vw - 126, 8, 116, 60);
-            rMini = new Rect(vw - 210, 76, 200, 112);
+            rQuest = new Rect(10, underPortraits + 6f, QuestW, QuestH);
+            rMenu = new Rect(vw - 104, 8, 94, 46);
+            rMini = new Rect(vw - 172, 62, 162, 91);
 
             // Pouce droit : l'attaque, la plus grosse, et autour d'elle la mobilité, les deux compétences et,
             // le plus loin du pouce (pas d'appui par erreur), l'emplacement doré de l'ultime.
@@ -639,10 +628,10 @@ namespace Brumeval
             rSkill[2] = Around(a + new Vector2(24, -168), 92);
 
             // Bas de l'écran, au centre : potion de soin, potion de mana, parchemin de portail.
-            float bx = vw * 0.5f - 126f;
-            rPotion = new Rect(bx, VH - 92, 76, 76);
-            rMana = new Rect(bx + 88, VH - 92, 76, 76);
-            rPortal = new Rect(bx + 176, VH - 92, 76, 76);
+            float bx = vw * 0.5f - (ItemBtn * 3f + ItemBtnGap * 2f) * 0.5f;
+            rPotion = new Rect(bx, VH - ItemBtn - 14f, ItemBtn, ItemBtn);
+            rMana = new Rect(bx + ItemBtn + ItemBtnGap, rPotion.y, ItemBtn, ItemBtn);
+            rPortal = new Rect(bx + (ItemBtn + ItemBtnGap) * 2f, rPotion.y, ItemBtn, ItemBtn);
             joyHome = new Vector2(44 + JoyR, VH - 44 - JoyR);
             // Sur un écran étroit (4:3), le bandeau du haut passe sous le suivi de quête.
             topY = vw >= 1180f ? 86f : rQuest.yMax + 8f;
@@ -1159,7 +1148,7 @@ namespace Brumeval
             sWText.clipping = TextClipping.Clip;
             sWSmall = TextStyle(15, TextAnchor.UpperLeft, Color.white, true);
             sWSmall.clipping = TextClipping.Clip;
-            sWSmallC = TextStyle(13, TextAnchor.MiddleCenter, Color.white, false);
+            sWSmallC = TextStyle(14, TextAnchor.MiddleCenter, Color.white, false);
             sWSmallC.clipping = TextClipping.Clip;
             sWBtn = TextStyle(19, TextAnchor.MiddleCenter, Color.white, false);
             sWBtn.fontStyle = FontStyle.Bold;
@@ -1169,7 +1158,7 @@ namespace Brumeval
             sWTab.clipping = TextClipping.Clip;
             sQty = TextStyle(15, TextAnchor.LowerRight, Color.white, false);
             sQty.fontStyle = FontStyle.Bold;
-            sCellName = TextStyle(11, TextAnchor.MiddleCenter, Color.white, true);
+            sCellName = TextStyle(14, TextAnchor.MiddleCenter, Color.white, true);
             sCellName.clipping = TextClipping.Clip;
 
             var border = new Color(0.62f, 0.58f, 0.46f, 0.9f);
@@ -1292,7 +1281,7 @@ namespace Brumeval
             text += line;
             longest = Mathf.Max(longest, line.Length);
             sk.hudLabel = text;
-            sk.hudSize = longest <= perLine ? 15 : Mathf.Max(11, Mathf.FloorToInt(15f * perLine / longest));
+            sk.hudSize = longest <= perLine ? 15 : Mathf.Max(14, Mathf.FloorToInt(15f * perLine / longest));
         }
 
         /// Bouton rond du jeu : disque teinté, contour clair, état enfoncé (plus clair et un peu réduit),
@@ -1726,9 +1715,13 @@ namespace Brumeval
             // Suivi de quête : une ligne, touchable (ouvre l'onglet Quêtes)
             if (questLine.Length > 0)
             {
-                Box(rQuest, bxPanel);
-                Tint(texDiamond, new Rect(rQuest.x + 10, rQuest.y + 12, 20, 20), questMain ? Gold : new Color(0.7f, 0.75f, 0.85f));
-                GUI.Label(new Rect(rQuest.x + 36, rQuest.y, rQuest.width - 44, rQuest.height), questLine, sLine);
+                // Une ligne fine sur fond sombre à demi transparent : elle se lit sans peser sur l'image.
+                var oldQ = GUI.color;
+                GUI.color = new Color(1f, 1f, 1f, HudBackAlpha);
+                Box(rQuest, bxDark);
+                GUI.color = oldQ;
+                Tint(texDiamond, new Rect(rQuest.x + 9, rQuest.y + 9, 14, 14), questMain ? Gold : new Color(0.7f, 0.75f, 0.85f));
+                GUI.Label(new Rect(rQuest.x + 28, rQuest.y, rQuest.width - 34, rQuest.height), questLine, sTiny);
             }
 
             DrawSmallButton(rMenu, "Menu", pMenu);
@@ -1796,7 +1789,7 @@ namespace Brumeval
             }
 
             // Potions et parchemin de portail
-            int nSoin = g.Count("potion_soin"), nMana = g.Count("potion_mana"), nScroll = g.Count(Database.PortalScroll);
+            int nSoin = g.PotionCount(false), nMana = g.PotionCount(true), nScroll = g.Count(Database.PortalScroll);
             ItemButton(rPotion, Art.Icon("obj_potion_soin"), "Soin", new Color(0.9f, 0.3f, 0.35f), pPotion, nSoin, false, 0f);
             ItemButton(rMana, Art.Icon("obj_potion_mana"), "Mana", new Color(0.3f, 0.5f, 0.95f), pMana, nMana, false, 0f);
             // Au village, le parchemin ne sert à rien : le bouton est grisé. Pendant l'incantation, il se remplit.
@@ -1811,20 +1804,25 @@ namespace Brumeval
             bool off = count <= 0 || dim;
             Disc(r, col, pressed && !off, off, fill01);
             if (pic != null) Tint(pic, Scaled(r, 0.66f), new Color(1f, 1f, 1f, off ? 0.45f : 1f));
-            else Shadow(new Rect(r.x, r.y + 12, r.width, 26), label, sDisc);
-            Shadow(new Rect(r.x, r.yMax - 30, r.width, 22), Qty[Mathf.Clamp(count, 0, Qty.Length - 1)], sBarNum);
+            else Shadow(new Rect(r.x, r.y + 8, r.width, 26), label, sDisc);
+            Shadow(new Rect(r.x, r.yMax - 24, r.width, 20), Qty[Mathf.Clamp(count, 0, Qty.Length - 1)], sBarNum);
         }
 
-        /// Incantation du parchemin de portail : barre de progression au-dessus du héros.
+        /// Incantation du parchemin de portail : au-dessus du héros, une barre qui se remplit sur un fond sombre,
+        /// avec la consigne. Petit, mais impossible à manquer : c'est le seul retour pendant 1,5 s.
         void DrawPortalCast(Actor L)
         {
             var cam = g.Cam;
             if (!g.PortalCasting || L == null || cam == null) return;
             Vector3 sp = cam.WorldToScreenPoint(new Vector3(L.Pos.x, L.Pos.y + 1.35f, 0f));
             Vector2 c = ToGui(new Vector2(sp.x, sp.y));
-            var br = new Rect(c.x - 70f, c.y - 7f, 140f, 14f);
-            Bar(br, g.PortalCast01, PortalColor);
-            Shadow(new Rect(br.x - 40f, br.y - 26f, br.width + 80f, 24f), "Portail…", sBarNum);
+            var back = new Rect(c.x - 96f, c.y - 34f, 192f, 46f);
+            var old = GUI.color;
+            GUI.color = new Color(1f, 1f, 1f, HudBackAlpha);
+            Box(back, bxDark);
+            GUI.color = old;
+            Shadow(new Rect(back.x, back.y + 3f, back.width, 20f), "Portail… reste sur place", sBarNum);
+            Bar(new Rect(back.x + 12f, back.y + 27f, back.width - 24f, 10f), g.PortalCast01, PortalColor);
         }
 
         /// Bords de l'écran rougis un instant quand le héros contrôlé prend un gros coup, et écran blanchi un
@@ -2000,9 +1998,12 @@ namespace Brumeval
         void DrawSmallButton(Rect r, string label, bool pressed)
         {
             if (pressed) r = Scaled(r, 0.94f);
-            Box(r, bxPanel);
+            var oldB = GUI.color;
+            GUI.color = new Color(1f, 1f, 1f, HudBackAlpha + 0.1f);
+            Box(r, bxDark);
+            GUI.color = oldB;
             if (pressed) Panel(new Rect(r.x + 6, r.y + 6, r.width - 12, r.height - 12), new Color(1f, 1f, 1f, 0.25f));
-            GUI.Label(r, label, sCenter);
+            GUI.Label(r, label, sCenterSmall);
         }
 
         /// Portrait d'équipe : médaillon du héros (plus grand et doré pour celui que l'on contrôle, grisé s'il est
@@ -2051,7 +2052,7 @@ namespace Brumeval
         void DrawMiniMap(Actor L)
         {
             if (World.MiniMap == null || World.map == null) return;
-            Panel(Grow(rMini, 3f), new Color(0f, 0f, 0f, 0.6f));
+            Panel(Grow(rMini, 2f), new Color(0f, 0f, 0f, 0.5f));
             float sc = Mathf.Min(rMini.width / World.W, rMini.height / World.H);
             var mr = new Rect(rMini.x, rMini.y, World.W * sc, World.H * sc);
             GUI.DrawTexture(mr, World.MiniMap);
@@ -2080,11 +2081,11 @@ namespace Brumeval
                 Tint(texDiamond, new Rect(mr.x + g.objPos.x * sc - 6, mr.y + (World.H - 1 - g.objPos.y) * sc - 6, 12, 12), Gold);
             if (L != null) Panel(new Rect(mr.x + L.Pos.x * sc - 3, mr.y + (World.H - 1 - L.Pos.y) * sc - 3, 6, 6), Color.white);
 
-            Shadow(new Rect(rMini.x, rMini.yMax + 4, 130, 24), World.map.name, sTiny);
+            // Sous la mini-carte : l'or seulement (le nom de la carte est annoncé à l'arrivée, il ne reste pas affiché).
             var old = GUI.color;
             GUI.color = Gold;
             sTiny.alignment = TextAnchor.MiddleRight;
-            Shadow(new Rect(rMini.xMax - 90, rMini.yMax + 4, 90, 24), tGold.Of(null, g.gold, "", "", " or"), sTiny);
+            Shadow(new Rect(rMini.xMax - 110, rMini.yMax + 3, 110, 22), tGold.Of(null, g.gold, "", "", " or"), sTiny);
             sTiny.alignment = TextAnchor.MiddleLeft;
             GUI.color = old;
         }
@@ -2152,7 +2153,7 @@ namespace Brumeval
             // Zone de jeu libre : à droite de la manette, à gauche des boutons ronds,
             // sous les bandeaux du haut et la mini-carte, au-dessus des potions.
             float x0 = joyHome.x + JoyR + 30f, x1 = rSkill[0].x - 40f;
-            float y0 = rMini.yMax + 50f, y1 = rPotion.y - 30f;
+            float y0 = rMini.yMax + 40f, y1 = rPotion.y - 30f;
             if (x1 - x0 < 60f || y1 - y0 < 60f) return;
 
             // On part du héros à l'écran (ramené dans la zone libre) et on avance dans la direction jusqu'au bord de la zone.
@@ -2633,7 +2634,7 @@ namespace Brumeval
 
             // --- Onglets
             float tw = Mathf.Min(178f, (right - a.x) / Tabs.Length - 4f);
-            sWTab.fontSize = tw < 104f ? 12 : (tw < 132f ? 14 : 17);
+            sWTab.fontSize = tw < 132f ? 14 : 17;
             for (int i = 0; i < Tabs.Length; i++)
             {
                 var tr = new Rect(a.x + i * (tw + 4f), a.y + 2f, tw, TopRowH - 6f);
@@ -2813,10 +2814,6 @@ namespace Brumeval
                 Shadow(xr, chXp, sBarNum);
                 y += 36f;
                 GoldLine(new Rect(x, y, w, 28f));
-                y += 38f;
-                GUI.color = Dim;
-                GUI.Label(new Rect(x, y, w, Mathf.Max(20f, info.yMax - y)), "Touche une case d'équipement pour voir l'objet porté.", sWSmall);
-                GUI.color = old;
                 return;
             }
 
@@ -2851,11 +2848,13 @@ namespace Brumeval
             itWorn = worn;
             itType = d.typeName + " · " + Database.RarityNames[Database.Rar(d)];
             // Objet généré : son niveau d'objet (il fixe la force de ses bonus).
-            if (d.generated) itType += " · niveau d'objet " + d.ilvl;
+            if (d.generated) itType += " · niv. " + d.ilvl;
+            if (d.unid) itType += " · non identifié";
+            itClass = d.forCls.Length > 0 ? "Réservé : " + Database.Class(d.forCls).name : "";
             itSell = d.kind == ItemKind.Quest || d.kind == ItemKind.Key ? "" : "Revente : " + Game.SellPrice(d) + " or";
             itVs = worn != null ? "Par rapport à " + worn.name + " :" : "";
             itCmpCount = 0;
-            if (slot < 0 || worn == null || ReferenceEquals(worn, d)) return;
+            if (slot < 0 || worn == null || ReferenceEquals(worn, d) || d.unid) return;
             for (int k = 0; k < Database.ItemStats; k++)
             {
                 float delta = Database.ItemStat(d, k) - Database.ItemStat(worn, k);
@@ -2871,7 +2870,9 @@ namespace Brumeval
         /// porte au même emplacement (vert : mieux, rouge : moins bien), sur deux colonnes, et le prix de revente.
         /// « headReserve » : largeur laissée libre en haut à droite pour un bouton. Les couleurs « k… » s'adaptent
         /// au fond (parchemin clair ou cadre sombre). Rien n'est dessiné sous le bas de « r ».
-        void ItemCard(Rect r, ItemDef d, Actor h, bool compare, float headReserve)
+        /// Bêta 0.11 : une arme de classe dit à qui elle est réservée (rouge si ce héros ne peut pas la porter) ;
+        /// un objet non identifié cache ses bonus ; « sell » = faux retire la ligne du prix de revente (boutiques).
+        void ItemCard(Rect r, ItemDef d, Actor h, bool compare, float headReserve, bool sell = true)
         {
             BuildItemCard(d, h);
             var old = GUI.color;
@@ -2883,6 +2884,29 @@ namespace Brumeval
             GUI.color = kDim;
             GUI.Label(new Rect(x, y, w - headReserve, 20f), itType, sWLine);
             y += 24f;
+            if (itClass.Length > 0)
+            {
+                GUI.color = h == null || Database.CanWear(d, h.cls) ? kGood : kBad;
+                GUI.Label(new Rect(x, y, w, 20f), itClass, sWLine);
+                y += 22f;
+            }
+            if (d.unid)
+            {
+                // Rien n'est montré avant l'identification, pas même les bonus de base.
+                GUI.color = kMagic;
+                GUI.Label(new Rect(x, y, w, 22f), "Propriétés inconnues", sWLine);
+                y += 24f;
+                GUI.color = kDim;
+                GUI.Label(new Rect(x, y, w, 64f), "À faire identifier par Aubin le joaillier, ou avec un parchemin d'identification.", sWSmall);
+                y += 68f;
+                if (sell && compare && itSell.Length > 0 && y + 22f <= r.yMax + 2f)
+                {
+                    GUI.color = kTitle;
+                    GUI.Label(new Rect(x, y, w, 22f), itSell, sWLine);
+                }
+                GUI.color = old;
+                return;
+            }
             if (d.statCount > 0)
             {
                 GUI.color = kText;
@@ -2945,7 +2969,7 @@ namespace Brumeval
                         y += 2f;
                     }
                 }
-                if (itSell.Length > 0 && y + 22f <= r.yMax + 2f)
+                if (sell && itSell.Length > 0 && y + 22f <= r.yMax + 2f)
                 {
                     var coin = new Rect(x, y + 1f, 20f, 20f);
                     GUI.color = old;
@@ -3019,6 +3043,7 @@ namespace Brumeval
                 Cell(cr, CellState(d, id == bagSel, over));
                 RarityGlow(cr, d);
                 ItemIcon(cr, d, 1f);
+                DrawMark(cr, CompareMark(d, h));        // flèche verte ou rouge : mieux ou moins bien que l'objet porté
                 int n = g.Count(id);
                 if (n > 1) Shadow(new Rect(cr.x, cr.y, cr.width - 7f, cr.height - 5f), Qty[Mathf.Min(n, Qty.Length - 1)], sQty);
                 if (Tap(cr))
@@ -3058,7 +3083,7 @@ namespace Brumeval
             if (show == null)
             {
                 GUI.color = Dim;
-                GUI.Label(card, bagIds.Count == 0 ? "Le sac est vide." : "Touche un objet pour voir sa fiche, l'équiper ou l'utiliser.", sWSmall);
+                GUI.Label(card, bagIds.Count == 0 ? "Le sac est vide." : "Touche un objet pour voir sa fiche.", sWSmall);
                 GUI.color = old;
                 return;
             }
@@ -3079,7 +3104,12 @@ namespace Brumeval
                 }
                 return;
             }
-            if (Database.EquipSlot(show.kind) >= 0)
+            if (show.unid)
+            {
+                // Objet caché : un parchemin d'identification le révèle sur place.
+                if (WBtn(b1, "Identifier")) g.IdentifyItem(bagSel, true);
+            }
+            else if (Database.EquipSlot(show.kind) >= 0)
             {
                 if (WBtn(b1, "Équiper")) g.UseItemOn(bagSel, h);
             }
@@ -3091,9 +3121,17 @@ namespace Brumeval
             {
                 if (WBtn(b1, "Utiliser"))
                 {
-                    // Le portail s'incante en jeu : on referme le menu.
-                    CloseOverlay();
-                    g.TryPortal();
+                    if (show.id == Database.PortalScroll)
+                    {
+                        // Le portail s'incante en jeu : on referme le menu.
+                        CloseOverlay();
+                        g.TryPortal();
+                        return;
+                    }
+                    // Parchemin d'identification : il révèle le premier objet caché du sac, et on montre sa fiche.
+                    string hidden = g.FirstUnid();
+                    if (hidden.Length == 0) Toast("Aucun objet à identifier dans le sac");
+                    else if (g.IdentifyItem(hidden, true)) bagSel = hidden;
                     return;
                 }
             }
@@ -3148,11 +3186,9 @@ namespace Brumeval
                 // Liseré doré : l'emplacement de l'ultime, et l'emplacement choisi.
                 if (chosen) Tint(texRing, Scaled(sr, 1.08f), Gold);
                 else if (slot == Database.SlotUlt) Tint(texRing, Scaled(sr, 1.04f), new Color(Gold.r, Gold.g, Gold.b, 0.6f));
-                var col = new Rect(left.x + pitch * slot, left.y, pitch, sock + 44f);
+                var col = new Rect(left.x + pitch * slot, left.y, pitch, sock + 26f);
                 GUI.color = chosen ? Gold : CatColors[(int)cat];
                 GUI.Label(new Rect(col.x, sr.yMax + 3f, pitch, 18f), SlotShort[slot], sWSmallC);
-                GUI.color = idx >= 0 ? Cream : new Color(Dim.r, Dim.g, Dim.b, 0.6f);
-                GUI.Label(new Rect(col.x + 2f, sr.yMax + 21f, pitch - 4f, 18f), idx >= 0 ? h.cls.skills[idx].name : "vide", sWSmallC);
                 GUI.color = old;
                 // Pastille dorée : une compétence pas encore regardée attend dans cette catégorie.
                 if (blink && h.UnseenIn(slot)) Tint(texDisc, new Rect(sr.xMax - 12f, sr.y, 14f, 14f), Gold);
@@ -3165,7 +3201,7 @@ namespace Brumeval
             }
 
             // --- Les compétences de la catégorie choisie
-            float gy = left.y + sock + 50f;
+            float gy = left.y + sock + 32f;
             var slotCat = Database.SlotCat(skSlot);
             GUI.color = CatColors[(int)slotCat];
             GUI.Label(new Rect(left.x + 2f, gy, left.width - 4f, 22f), Database.CatLists[(int)slotCat], sSkTag);
@@ -3458,27 +3494,32 @@ namespace Brumeval
             {
                 var old = GUI.color;
                 GUI.color = Gold;
-                GUI.Label(new Rect(0, y, lw, 34), pass == 1 ? "En cours" : "Terminées (" + g.QuestsDone() + " / " + Database.Quests.Count + ")", sText);
+                GUI.Label(new Rect(0, y, lw, 28), pass == 1 ? "En cours" : "Terminées (" + g.QuestsDone() + " / " + Database.Quests.Count + ")", sWName);
                 GUI.color = old;
-                y += 40f;
+                y += 32f;
                 bool any = false;
                 foreach (var q in Database.Quests)
                 {
                     if (g.St(q.id) != pass) continue;
                     any = true;
-                    Tint(texDiamond, new Rect(4, y + 7, 18, 18), q.main ? Gold : new Color(0.7f, 0.75f, 0.85f));
-                    GUI.Label(new Rect(32, y, lw - 40, 32), q.title + (pass == 1 ? g.Progress(q) : ""), sText);
+                    Tint(texDiamond, new Rect(4, y + 6, 14, 14), q.main ? Gold : new Color(0.7f, 0.75f, 0.85f));
+                    GUI.color = pass == 1 ? Cream : Dim;
+                    GUI.Label(new Rect(28, y, lw - 36, 26), q.title + (pass == 1 ? g.Progress(q) : ""), sWRow);
                     if (pass == 1)
                     {
-                        GUI.Label(new Rect(32, y + 34, lw - 40, 52), g.Summary(q), sSmall);
-                        y += 90f;
+                        GUI.color = Dim;
+                        GUI.Label(new Rect(28, y + 26, lw - 36, 40), g.Summary(q), sWSmall);
+                        y += 72f;
                     }
-                    else y += 40f;
+                    else y += 30f;
+                    GUI.color = old;
                 }
                 if (!any)
                 {
-                    GUI.Label(new Rect(32, y, lw - 40, 30), pass == 1 ? "Aucune quête en cours. Les villageois marqués d'un « ! » ont besoin d'aide." : "Aucune pour l'instant.", sSmall);
-                    y += 36f;
+                    GUI.color = Dim;
+                    GUI.Label(new Rect(28, y, lw - 36, 24), pass == 1 ? "Aucune quête en cours. Les villageois marqués d'un « ! » ont besoin d'aide." : "Aucune pour l'instant.", sWSmall);
+                    GUI.color = old;
+                    y += 30f;
                 }
                 y += 16f;
             }
@@ -3582,82 +3623,6 @@ namespace Brumeval
             return steps / 10f;
         }
 
-        // ------------------------------------------------------------------ boutique
-
-        /// Une ligne de l'échoppe : case et image de l'objet, nom à la couleur de sa rareté, bonus (ou
-        /// description), prix, et le bouton d'action. Renvoie vrai quand le bouton est touché.
-        bool ShopRow(Rect r, ItemDef d, string price, string action, int count)
-        {
-            var old = GUI.color;
-            var cellR = new Rect(r.x, r.y, r.height, r.height);
-            Cell(cellR, CellState(d, false, false));
-            RarityGlow(cellR, d);
-            ItemIcon(cellR, d, 1f);
-            if (count > 1) Shadow(new Rect(cellR.x, cellR.y, cellR.width - 6f, cellR.height - 4f), Qty[Mathf.Min(count, Qty.Length - 1)], sQty);
-            float bw = Mathf.Min(130f, r.width * 0.3f);
-            float tx = cellR.xMax + 10f, tw = Mathf.Max(40f, r.width - r.height - 20f - bw);
-            GUI.color = RarityColors[Database.Rar(d)];
-            GUI.Label(new Rect(tx, r.y + 4f, tw, 26f), d.name, sWRow);
-            GUI.color = Dim;
-            GUI.Label(new Rect(tx, r.y + 31f, tw - 76f, 22f), d.statCount > 0 ? d.statLine : d.desc, sWLine);
-            GUI.color = Gold;
-            GUI.Label(new Rect(tx + tw - 74f, r.y + 31f, 72f, 22f), price, sWNum);
-            GUI.color = old;
-            return WBtn(new Rect(r.xMax - bw, r.y + 6f, bw, r.height - 12f), action);
-        }
-
-        void DrawShop()
-        {
-            Panel(full, new Color(0.01f, 0.02f, 0.04f, MenuDark));
-            Rect a = Frame(new Rect(6f, 4f, vw - 12f, VH - 8f));
-            var old = GUI.color;
-            GUI.color = Gold;
-            Shadow(new Rect(a.x, a.y, Mathf.Max(60f, a.width - 250f), 44f), shopTitle, sWName);
-            GUI.color = old;
-            GoldLine(new Rect(a.xMax - 220f, a.y + 8f, 150f, 28f));
-            if (CloseBtn(new Rect(a.xMax - 48f, a.y, 48f, 48f))) { CloseOverlay(); return; }
-            Rule(new Rect(a.x, a.y + TopRowH, a.width, 10f), true);
-
-            var la = new Rect(a.x, a.y + TopRowH + 14f, a.width, a.height - TopRowH - 14f);
-            BeginList(la);
-            float lw = la.width - 8f, colW = (lw - 20f) * 0.5f, x2 = colW + 20f;
-            GUI.color = Gold;
-            GUI.Label(new Rect(0, 0, colW, 28), "Acheter", sWRow);
-            GUI.Label(new Rect(x2, 0, 84f, 28), "Vendre", sWRow);
-            GUI.color = old;
-            // Tout l'équipement commun du sac d'un coup (deux touchers : le second confirme).
-            float sellW = Mathf.Min(300f, colW - 90f);
-            string sellLabel = sellArmed ? "Confirmer la vente ?" : (sellW >= 290f ? "Vendre les objets communs" : "Vendre les communs");
-            if (WBtn(new Rect(x2 + colW - sellW, 0f, sellW, 30f), sellLabel, sellArmed))
-            {
-                if (sellArmed) g.SellCommons();
-                sellArmed = !sellArmed;
-            }
-
-            float y1 = 34f;
-            for (int i = 0; i < shopItems.Length; i++)
-            {
-                var d = Database.Item(shopItems[i]);
-                if (d == null) continue;
-                if (ShopRow(new Rect(0f, y1, colW, ShopRowH), d, d.price + " or", "Acheter", 0)) { g.Buy(d.id); sellArmed = false; }
-                y1 += ShopRowH + 6f;
-            }
-
-            // Le sac est recopié avant d'être parcouru : vendre le modifie.
-            float y2 = 34f;
-            bagIds.Clear();
-            foreach (var kv in g.inv)
-                if (kv.Value > 0) bagIds.Add(kv.Key);
-            for (int i = 0; i < bagIds.Count; i++)
-            {
-                var d = Database.Item(bagIds[i]);
-                if (d == null || d.kind == ItemKind.Quest || d.kind == ItemKind.Key) continue;
-                if (ShopRow(new Rect(x2, y2, colW, ShopRowH), d, Game.SellPrice(d) + " or", "Vendre", g.Count(d.id))) { g.Sell(d.id); sellArmed = false; }
-                y2 += ShopRowH + 6f;
-            }
-            EndList(Mathf.Max(y1, y2));
-        }
-
         // ------------------------------------------------------------------ coffre de l'auberge
 
         /// Grille d'objets (coffre ou sac) : « cols » x « rows » cases de côté « cell », remplies avec « ids »
@@ -3745,7 +3710,7 @@ namespace Brumeval
                 GUI.color = RarityColors[Database.Rar(stashHover)];
                 GUI.Label(new Rect(foot.x, foot.y, foot.width * 0.4f, foot.height), stashHover.name, sWRow);
                 GUI.color = Dim;
-                GUI.Label(new Rect(foot.x + foot.width * 0.4f, foot.y, foot.width * 0.6f, foot.height), stashHover.statLine.Length > 0 ? stashHover.statLine : stashHover.desc, sWLine);
+                GUI.Label(new Rect(foot.x + foot.width * 0.4f, foot.y, foot.width * 0.6f, foot.height), ItemLine(stashHover), sWLine);
             }
             else
             {

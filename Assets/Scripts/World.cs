@@ -437,9 +437,10 @@ namespace Brumeval
     /// carte, et nom de la destination affiché quand le héros contrôlé approche.
     public class ExitMarker : MonoBehaviour
     {
-        const float ShowName = 4.5f;        // le nom apparaît à moins de 4,5 cases
+        const float ShowName = Feel.LabelRange;     // le nom n'apparaît que de près, en petit
         const float Inset = 0.9f;           // le repère est dessiné un peu en retrait du bord, pour rester à l'écran
         static readonly Color Light = new Color(0.6f, 0.9f, 1f, 1f);
+        static readonly Color NameTone = new Color(0.75f, 0.92f, 1f, 0.8f);
 
         SpriteRenderer glow, barA, barB;
         GameObject label;
@@ -469,7 +470,7 @@ namespace Brumeval
             m.barA = Bar(go.transform, ang + 38f, d);
             m.barB = Bar(go.transform, ang - 38f, d);
 
-            m.label = Art.WorldText(go.transform, destination, Light, 0.3f, new Vector3(0f, 0.75f, 0f)).gameObject;
+            m.label = Art.WorldText(go.transform, destination, NameTone, Feel.LabelSize, new Vector3(0f, 0.7f, 0f)).gameObject;
             m.label.SetActive(false);
             return m;
         }
@@ -520,7 +521,7 @@ namespace Brumeval
         const float SwirlSpeed = 40f;       // degrés par seconde
         const float SwirlAlpha = 0.7f;
         const float MoteEvery = 0.12f;      // une étincelle toutes les 0,12 s
-        const float ShowName = 4.5f;        // le nom de la destination apparaît à moins de 4,5 cases
+        const float ShowName = Feel.LabelRange;     // le nom de la destination n'apparaît que de près
         static readonly Color Glow = new Color(0.55f, 0.45f, 1f, 1f);
         static readonly Color Mote = new Color(0.72f, 0.62f, 1f, 0.7f);
 
@@ -586,7 +587,7 @@ namespace Brumeval
 
             if (!string.IsNullOrEmpty(destination))
             {
-                p.label = Art.WorldText(go.transform, destination, new Color(0.8f, 0.75f, 1f), 0.3f, new Vector3(0f, Height + 0.1f, 0f)).gameObject;
+                p.label = Art.WorldText(go.transform, destination, new Color(0.8f, 0.75f, 1f, 0.9f), Feel.LabelSize, new Vector3(0f, Height + 0.1f, 0f)).gameObject;
                 p.label.SetActive(false);
             }
             return p;
@@ -701,7 +702,7 @@ namespace Brumeval
     /// c'est lui qui pose la flamme, le coffre et le repère lumineux. Son nom s'affiche quand le héros approche.
     public class Prop : MonoBehaviour
     {
-        const float ShowName = 3.5f;
+        const float ShowName = Feel.LabelRange;
         const float FlameSize = 0.95f, ChestSize = 0.9f;
         const float CheckEvery = 0.5f;
         static readonly Color Warm = new Color(1f, 0.8f, 0.4f, 1f);
@@ -739,7 +740,7 @@ namespace Brumeval
             p.body = b.AddComponent<SpriteRenderer>();
             p.body.sortingOrder = 2000 - Mathf.RoundToInt(pos.y * 10f);
 
-            p.label = Art.WorldText(go.transform, d.name, new Color(1f, 0.92f, 0.7f), 0.26f, new Vector3(0f, 1.25f, 0f)).gameObject;
+            p.label = Art.WorldText(go.transform, d.name, new Color(1f, 0.92f, 0.7f, 0.9f), Feel.LabelSize, new Vector3(0f, 1.25f, 0f)).gameObject;
             p.label.SetActive(false);
             p.lit = isLit;
             p.Dress();
@@ -839,11 +840,13 @@ namespace Brumeval
         }
     }
 
-    /// Personnage non joueur : nom au-dessus de la tête, marqueur de quête ( ! ou ? ).
+    /// Personnage non joueur : marqueur de quête ( ! ou ? ) toujours visible, nom au-dessus de la tête seulement
+    /// quand le héros contrôlé est tout près (bêta 0.11 : huit noms affichés en permanence chargeaient le village).
     public class Npc : MonoBehaviour
     {
         public NpcDef def;
         TextMesh marker;
+        GameObject label;
 
         public Vector2 Pos { get { return transform.position; } }
 
@@ -860,9 +863,17 @@ namespace Brumeval
             else { sr.sprite = Art.Get("pnj_" + d.id, Shape.Disc, d.color); go.transform.localScale = Vector3.one * 0.9f; }
             sr.sortingOrder = 2000 - Mathf.RoundToInt(pos.y * 10f);
             Rig.Attach(sr, RigProfils.NomPour("pnj_" + d.id));      // squelette : le PNJ respire (specs/squelettes.md)
-            Art.WorldText(go.transform, d.name, new Color(0.85f, 0.88f, 1f), 0.26f, new Vector3(0, top + 0.2f, 0));
-            n.marker = Art.WorldText(go.transform, "", Color.yellow, 0.6f, new Vector3(0, top + 0.7f, 0));
+            n.label = Art.WorldText(go.transform, d.name, new Color(0.85f, 0.88f, 1f, 0.9f), Feel.LabelSize, new Vector3(0, top + 0.18f, 0)).gameObject;
+            n.label.SetActive(false);
+            n.marker = Art.WorldText(go.transform, "", Color.yellow, 0.5f, new Vector3(0, top + 0.6f, 0));
             return n;
+        }
+
+        void Update()
+        {
+            var L = Game.I != null ? Game.I.Leader : null;
+            bool near = L != null && (Pos - L.Pos).sqrMagnitude < Feel.LabelRange * Feel.LabelRange;
+            if (label.activeSelf != near) label.SetActive(near);
         }
 
         public void SetMarker(string s, Color c)

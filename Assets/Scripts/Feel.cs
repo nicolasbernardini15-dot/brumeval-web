@@ -80,7 +80,8 @@ namespace Brumeval
 
         // --- Chiffres de dégâts
         public const int NumLead = 0, NumHeavy = 1, NumCrit = 2, NumAlly = 3, NumHurt = 4;
-        public static readonly float[] NumSize = { 0.40f, 0.48f, 0.62f, 0.28f, 0.32f };
+        // Bêta 0.11 (écran allégé) : chiffres réduits d'un quart, cumul plus long, 10 à l'écran au plus.
+        public static readonly float[] NumSize = { 0.30f, 0.36f, 0.46f, 0.22f, 0.26f };
         public static readonly Color[] NumColor =
         {
             new Color(1f, 0.95f, 0.85f), new Color(1f, 0.75f, 0.35f), new Color(1f, 0.84f, 0.25f),
@@ -89,8 +90,14 @@ namespace Brumeval
         public const float NumLife = 0.7f, NumCritHold = 0.15f, NumRise = 0.6f, NumSide = 0.3f, NumDown = 0.2f;
         public const float NumPop = 1.6f, NumPopTime = 0.08f, NumCritPop = 2f, NumCritPopTime = 0.1f, NumShake = 0.04f;
         public const float NumShadow = 0.025f, NumShadowAlpha = 0.8f;
-        public const float NumMerge = 0.25f, NumMergeGrow = 0.1f, NumMergeMax = 1.6f;
-        public const int MaxNumbers = 14;
+        public const float NumMerge = 0.4f, NumMergeGrow = 0.08f, NumMergeMax = 1.4f;
+        public const int MaxNumbers = 10;
+        // Textes flottants (« Esquive », « +12 or », « Niveau 5 ! »), en cases : petit, normal, grand. Le plus
+        // petit fait environ 14 points à l'écran : on ne descend pas en dessous.
+        public const float TextSmall = 0.22f, TextNote = 0.26f, TextBig = 0.34f;
+        // Noms au-dessus des têtes et des objets : petits (0,22 case = 14 points à l'écran, le minimum lisible sur
+        // iPhone), et seulement de près (PNJ, sorties, coffres, balises).
+        public const float LabelSize = 0.22f, LabelRange = 3f;
         public const float HurtEdgeAt = 0.1f, HurtEdgeAlpha = 0.35f, HurtEdgeTime = 0.3f;   // bords rougis : coup d'au moins 10 % des PV
 
         // --- Coup de base des héros

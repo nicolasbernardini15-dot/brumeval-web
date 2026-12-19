@@ -78,7 +78,7 @@ namespace Brumeval
 
         // ------------------------------------------------------------------ textes et chiffres
 
-        public static void Text(Vector2 pos, string s, Color c, float size = 0.36f)
+        public static void Text(Vector2 pos, string s, Color c, float size = Feel.TextNote)
         {
             var tm = Art.WorldText(null, s, c, size, new Vector3(pos.x + Random.Range(-0.2f, 0.2f), pos.y + 0.6f, 0));
             tm.gameObject.AddComponent<Floater>();

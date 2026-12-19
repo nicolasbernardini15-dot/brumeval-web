@@ -14,6 +14,41 @@
 | ux-mobile | Commandes tactiles, interface, lisibilité iPhone |
 | testeur-qa | Tests avant publication, rapports de bugs |
 
+## Fait — bêta 0.11 « Les marchands, l'écran allégé » (19 déc. 2026) — code écrit sans compilateur, à compiler et tester sur le Mac
+Retours de Nicolas après la 0.10 sur iPhone. Chiffres et calculs : `specs/equilibrage-0.11.md`. Nouveaux fichiers : `Assets/Scripts/Marchands.cs` (réglages et logique) et `Assets/Scripts/HudShop.cs` (fenêtre). Images attendues, toutes facultatives : `Sprites/pnj_armuriere.png`, `pnj_joaillier.png`, `pnj_apothicaire.png`, `pnj_colporteur.png` (repli : un disque de couleur).
+
+**Fichiers** : `Marchands.cs` = partie de `Database` (tous les prix et réglages : vitrines, amélioration, fragments, identification, ré-enchantement, sacs fermés) et partie de `Game` (achat, rachat, services). `HudShop.cs` = suite de `Hud` (fenêtre des marchands). `Game` et `Hud` sont donc des classes partielles. Qui vend quoi : `NpcDef.shop`, `services`, `magicCount`, `magicSlots` dans `Database.cs`. Un objet généré se refait sous le même identifiant (`MakeItem` dans `Loot.cs`) : c'est ainsi qu'on l'améliore, l'identifie ou le ré-enchante.
+
+**Écran allégé** — la règle : le centre de l'écran appartient à l'action, rien de gros ni de permanent dessus ; textes petits (jamais sous 14 points virtuels) sur fonds sombres à demi transparents ; on n'affiche que ce qui sert à l'instant ; dans les fenêtres, des images dans des cases et le détail dans la fiche de l'objet touché.
+- Monde : nom des PNJ, des sorties, des balises, des coffres et du portail seulement à moins de 3 cases, en petit ; nom d'un butin au sol seulement s'il est rare ou unique ; chiffres de dégâts réduits d'un quart, cumulés plus longtemps, 10 à l'écran au plus ; « +7 or » et autres textes flottants plus petits (`Feel.TextSmall`, `TextNote`, `TextBig`).
+- Écran de jeu : suivi de quête sur une ligne fine, bouton Menu, mini-carte, médaillons et boutons de potion réduits ; plus de nom de carte permanent sous la mini-carte (l'or seul) ; carton de chapitre plus bref.
+- Menus : fenêtre des marchands refaite (voir plus bas) ; Sac avec flèche verte ou rouge sur chaque objet (mieux ou moins bien que l'objet porté) ; consignes permanentes retirées ou raccourcies ; onglet Quêtes en plus petit.
+
+**Boss et courbe**
+- Grand Cerf blanc : 8 000 → 3 200 PV, attaque 20 → 16, piétinement et charge x 2,2, niveau 5. Calculé pour 2 héros de niveau 4-5 : 60 à 95 s selon les classes.
+- Marais : les monstres ne faisaient plus que 1 dégât à un héros équipé (la défense retire 0,6 par point). Attaques relevées (échassier 22, crapaud 20, follet 42, tourbier 28, lanternier 19, Sonneur 30, Avaleuse 34). Avaleuse : 11 000 → 8 500 PV.
+
+**Parchemin de portail**
+- Cause du « ne fonctionne pas » : le portail était refusé dès qu'un boss avait une cible, même semé à l'autre bout de la carte ; et l'incantation s'arrêtait au moindre déplacement de 0,2 case (pouce resté sur la manette).
+- Maintenant : refus seulement si le boss est à moins de 9 cases ou touché depuis moins de 8 s (« Impossible pendant un combat de boss ») ; pendant l'incantation le héros reste planté, la manette ne l'annule que par une poussée franche et nouvelle (plus de la moitié, 0,3 s) ; un coup reçu l'interrompt toujours. Retours : cadre « Portail… reste sur place » avec la barre au-dessus du héros, ondes violettes au sol, son `portail_incantation` (repli `ui`), « Interrompu ! » en rouge avec le son de refus, « Portail ouvert » à l'ouverture.
+
+**Marchands** (12 PNJ au village ; les 4 nouveaux placés par `tools/maps.py`)
+- **Bram** : une arme par classe (hache, épée, dagues, arbalète, bâton, baguette ; réservées à leur classe) ; **Améliorer** un objet porté de +1 à +5 (prix croissant, risque d'échec à partir de +3 : l'or est perdu, pas l'objet) ; **Démonter** un objet du sac contre des fragments, qui paient jusqu'à la moitié d'une amélioration.
+- **Solenn, armurière** (devant la maison de l'ouest) : armures, casques, gants, bottes.
+- **Aubin, joaillier** (en face de la maison de l'est) : anneau, amulettes ; **Identifier** (un objet rare tombe maintenant non identifié : propriétés cachées, impossible à porter) ; **Enchanter** : on remplace une propriété, on choisit entre l'ancienne et 2 tirages ; ensuite seule cette propriété peut encore changer sur l'objet.
+- **Mahaut, apothicaire** (près du puits) : potions de soin et de mana, petites et grandes, parchemins de portail et d'identification. Le bouton de potion boit la grande quand il manque assez de PV.
+- **Le Colporteur** (sous la lanterne du carrefour sud) : sacs fermés. On choisit l'emplacement, on paie, l'objet est tiré (62 % magique, 33 % rare, 5 % unique).
+- **Ysolde** : bric-à-brac, et sa fenêtre s'ouvre sur « Vendre ».
+- Partout : 3 ou 4 objets magiques en vitrine, refaits à chaque arrivée sur la carte (Oriane n'en a pas) ; on vend à tous ; « Racheter » rend le dernier objet vendu ; « Vendre les communs » en deux touchers.
+- Fenêtre : onglets Acheter / Vendre / Services, cases avec image et prix, flèche de comparaison, fiche à droite avec le bouton ; les médaillons en haut choisissent le héros comparé (et celui dont on améliore l'équipement).
+- **Correction** : un marchand qui avait une quête à donner ou en cours ne laissait plus acheter (Ysolde pendant « Remèdes de brume », Oriane pendant « Les balises éteintes »). Il propose maintenant « Voir la boutique » ou « Parler ».
+- **Sauvegarde** : champs en plus seulement (fragments ; amélioration, identification et ré-enchantement de chaque objet généré). Les anciennes sauvegardes se chargent telles quelles. Les vitrines et le rachat ne sont pas sauvegardés.
+
+**Écarts avec la demande**
+- Pas de catégorie « bouclier » : un 7e emplacement touchait l'écran Personnage, le Sac, le générateur et la lecture des sauvegardes (qui attend 6 emplacements). Les 6 emplacements sont gardés.
+- Mahaut et le Colporteur n'ont pas de vitrine d'objets magiques (elle vend des consommables, lui des sacs fermés).
+- L'amélioration ne se fait que sur un objet porté (comme demandé) ; un objet fixe amélioré (Arme de Veilleur, unique) devient un exemplaire à part.
+
 ## Fait — bêta 0.10 « Les coups » et Marais des Lanternes (19 déc. 2026) — code écrit sans compilateur, à compiler et tester sur le Mac
 Spécifications : `specs/coups-0.10.md` (lots A et B) et `specs/marais.md`. Deux commits : les coups, puis le Marais. Toutes les images et tous les sons sont facultatifs (repli en place).
 
@@ -124,6 +159,13 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Version web en ligne, testée au démarrage sur ordinateur.
 
 ## Problèmes connus
+- Bêta 0.11 : écrite sans compilateur, jamais compilée ni jouée. À regarder en premier : la fenêtre d'un marchand en 16:9, 19,5:9 et 4:3 (rangée du haut : onglets, médaillons, or), la fiche d'un objet rare en vitrine (rien ne doit passer sous le bouton), le ré-enchantement d'un objet à 4 propriétés (les 3 boutons de choix doivent tenir), le parchemin de portail manette tenue puis relâchée.
+- Bêta 0.11 : aucun prix n'a été joué (vitrines à 2 fois la valeur, sacs du Colporteur, amélioration, fragments). Les objets en vitrine sont du niveau du héros : au début ils sont meilleurs que le butin de la Lisière (niveau d'objet 2 ou 3), c'est voulu mais à surveiller.
+- Bêta 0.11 : les armes de classe, l'anneau, les grandes potions et le parchemin d'identification empruntent l'image d'un autre objet (Arme de fer, Amulette de brume, petites potions, parchemin de portail). 4 images de PNJ et 10 icônes à commander au directeur-artistique, avec chiffrage. Sons attendus sans fichier : `portail_incantation` (repli `ui`).
+- Bêta 0.11 : le bouton de potion choisit seul entre petite et grande (la grande s'il manque au moins 75 % de ce qu'elle rend). Pas de bouton séparé.
+- Bêta 0.11 : quitter la fenêtre d'Aubin après avoir payé un ré-enchantement sans choisir garde l'ancienne propriété (l'or est dépensé, et cette propriété devient la seule modifiable).
+- Bêta 0.11 : le duo Templier + Prêtre met environ 2 minutes sur le Cerf (deux héros qui frappent peu). Le Sonneur tombe en 45 s environ à trois héros : à juger en jeu.
+- Bêta 0.11 : un coup reçu interrompt toujours l'incantation du portail (règle de la 0.8 gardée) : au milieu d'une meute, il faut d'abord s'écarter.
 - Bêta 0.10 et Marais : écrits sans compilateur (un vérificateur maison contrôle seulement accolades, noms et variables en double). Jamais joués : tous les chiffres (durées du combo, poids, PV et dégâts du Marais, rythme des boss) sont des premières valeurs.
 - Bêta 0.10 : pas de décalage de l'image seule (recul de 0,04 case en préparation, recul du tireur) : l'image est posée sur le héros lui-même. Double frappe reste un seul coup. La manette ne tourne pas le héros pendant le début de la récupération.
 - Bêta 0.10 : sens du croissant de `fx_coups.png` réglé à l'aveugle (`Feel.SlashArtAngle = -135`, bosse en haut à gauche dans l'image) ; à vérifier à l'écran, comme le balayage inversé du 2e coup.
@@ -180,7 +222,12 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Emblème d'éveil sans effet.
 - Pas de message « Tourne ton téléphone » pendant le chargement de la page (à faire dans le modèle de page web, car le build écrase `docs/`).
 
-## Prochaine étape proposée — valider la bêta 0.10 complète (0.9 + coups + Marais)
+## Prochaine étape proposée — valider la bêta 0.11
+1. Compiler sur le Mac (`Logs/Editor.log`, chercher `error CS`), corriger. Fichiers nouveaux : `Marchands.cs`, `HudShop.cs` ; `Game` et `Hud` sont devenus des classes partielles.
+2. Jouer (testeur-qa) : portail (manette tenue, coup reçu, boss loin, aller et retour), les 6 marchands (acheter, vendre, racheter, chaque service), une sauvegarde de la 0.10, le Cerf à 2 héros de niveau 4.
+3. Générer les 4 images de PNJ, puis les 10 icônes d'objets (chiffrage d'abord).
+
+## Restait à faire pour valider la bêta 0.10 complète (0.9 + coups + Marais)
 1. Compiler sur le Mac (`Logs/Editor.log`, chercher `error CS`), corriger.
 2. Jouer (testeur-qa) : les 9 points de `specs/coups-0.10.md` § 9, puis le Marais de bout en bout (Maëlle → Oriane → 3 balises → chapelle → Sonneur → puits → Avaleuse → Orso), avec une sauvegarde de la 0.9 où « Le Cerf blanc » est déjà rendue.
 3. Équilibrer : `Feel.cs`, les `combo` des classes et les monstres du Marais dans `Database.cs`.

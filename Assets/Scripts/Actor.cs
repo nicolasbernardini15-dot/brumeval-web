@@ -365,7 +365,7 @@ namespace Brumeval
             a.Recompute(true);
             if (m.boss)
             {
-                a.label = Art.WorldText(a.transform, m.name, new Color(1f, 0.85f, 0.6f), 0.2f, new Vector3(0, a.halfH + 0.4f, 0)).gameObject;
+                a.label = Art.WorldText(a.transform, m.name, new Color(1f, 0.85f, 0.6f, 0.9f), Feel.LabelSize, new Vector3(0, a.halfH + 0.4f, 0)).gameObject;
                 a.chargeHit = new bool[8];
             }
             return a;
@@ -1519,6 +1519,9 @@ namespace Brumeval
         {
             var g = Game.I;
             Vector2 m = g.hud.joy + InputBridge.KeyboardMove();
+            // Incantation du portail : le héros reste planté. La manette qui dérive sous le pouce ne l'annule plus ;
+            // c'est Game.TickPortal qui décide si la poussée est assez franche pour vouloir dire « j'annule ».
+            if (g.PortalCasting) m = Vector2.zero;
             float mv = MoveMult;                            // ralenti pendant un tourbillon
             // Pendant la préparation d'un coup, et au tout début de la récupération d'un coup de mêlée, le héros
             // ne se déplace pas. Ensuite, pousser la manette coupe la récupération : il repart aussitôt.
@@ -1538,6 +1541,8 @@ namespace Brumeval
                 }
             }
             target = g.Nearest(this, SkillTargetRange);
+            // Pendant l'incantation du portail, ni coup ni approche automatique (elle ferait sortir du cercle).
+            if (g.PortalCasting) { attackWanted = 0f; return; }
             // Près d'un PNJ, du coffre ou d'un allié à relever (et sans ennemi proche), le gros bouton ne frappe pas.
             if (g.hud.ActionMode != Hud.ActAttack) { attackWanted = 0f; return; }
             if (g.hud.attackHeld || InputBridge.Held(GKey.Attack)) attackWanted = Time.time + Feel.SwingBuffer;
@@ -1955,7 +1960,7 @@ namespace Brumeval
                 bossEnraged = true;
                 speed *= mob.enrageSpeed;
                 tint = Color.Lerp(Color.white, Database.TraitColors[Database.TraitEnrage], EnrageTintK);
-                Fx.Text(Pos + Vector2.up * 0.6f, mob.enrageMsg, new Color(1f, 0.45f, 0.35f), 0.42f);
+                Fx.Text(Pos + Vector2.up * 0.6f, mob.enrageMsg, new Color(1f, 0.45f, 0.35f), Feel.TextBig);
                 Fx.Ring(Pos, 2.5f, new Color(1f, 0.35f, 0.25f, 0.5f), 0.4f);
             }
             if (mob.skills != null && MobSkills(d)) return;
@@ -2114,7 +2119,7 @@ namespace Brumeval
                 if (o.mob.fuseStun > 0f)
                 {
                     o.stunUntil = Mathf.Max(o.stunUntil, Time.time + o.mob.fuseStun);
-                    Fx.Text(o.Pos + Vector2.up * 0.7f, o.mob.fem ? "Étourdie !" : "Étourdi !", new Color(1f, 0.95f, 0.6f), 0.45f);
+                    Fx.Text(o.Pos + Vector2.up * 0.7f, o.mob.fem ? "Étourdie !" : "Étourdi !", new Color(1f, 0.95f, 0.6f), Feel.TextBig);
                 }
             }
             Fx.Ring(at, mob.fuseRadius, new Color(mob.color.r, mob.color.g, mob.color.b, 0.6f), 0.35f);
@@ -2684,7 +2689,7 @@ namespace Brumeval
             if (!string.IsNullOrEmpty(mob.phase2Msg))
             {
                 g.hud.Toast(mob.phase2Msg);
-                Fx.Text(Pos + Vector2.up * 0.6f, mob.phase2Msg, new Color(1f, 0.5f, 0.4f), 0.42f);
+                Fx.Text(Pos + Vector2.up * 0.6f, mob.phase2Msg, new Color(1f, 0.5f, 0.4f), Feel.TextBig);
             }
             Fx.Ring(Pos, 3f, new Color(1f, 0.3f, 0.2f, 0.5f), 0.5f);
             g.Shake(0.2f);
@@ -2847,7 +2852,7 @@ namespace Brumeval
                 eliteHalo.sortingOrder = 4;
             }
             if (label != null) Destroy(label);
-            label = Art.WorldText(transform, displayName, Color.Lerp(tc, Color.white, 0.3f), 0.2f, new Vector3(0, halfH + 0.34f, 0)).gameObject;
+            label = Art.WorldText(transform, displayName, Color.Lerp(tc, Color.white, 0.3f), Feel.LabelSize, new Vector3(0, halfH + 0.34f, 0)).gameObject;
         }
 
         /// Le chef d'élite redevient un monstre ordinaire (quand il réapparaît : pas d'élite à la chaîne).
@@ -3054,7 +3059,7 @@ namespace Brumeval
             {
                 // Palier 5 de l'Étincelle : la cible brûle (0,3 x l'attaque sur 3 s).
                 t.Burn(this, Database.EtincelleBurn / Database.EtincelleBurnTime, Database.EtincelleBurnTime);
-                Fx.Text(t.Pos, "Brûlure", new Color(1f, 0.6f, 0.3f), 0.3f);
+                Fx.Text(t.Pos, "Brûlure", new Color(1f, 0.6f, 0.3f), Feel.TextSmall);
             }
         }
 
@@ -3177,7 +3182,7 @@ namespace Brumeval
                             {
                                 f.Stun(Database.GivreFreeze);
                                 f.frostAt = -100f;
-                                Fx.Text(f.Pos, "Gelé", new Color(0.7f, 0.9f, 1f), 0.3f);
+                                Fx.Text(f.Pos, "Gelé", new Color(0.7f, 0.9f, 1f), Feel.TextSmall);
                             }
                             else f.frostAt = Time.time;
                         }
@@ -3303,7 +3308,7 @@ namespace Brumeval
                             if (f == null || f == t || f.dead || (f.Pos - t.Pos).magnitude > Database.FaiblesseSpread) continue;
                             f.vulnUntil = t.vulnUntil;
                             f.vulnK = t.vulnK;
-                            Fx.Text(f.Pos, "Exposé", new Color(0.8f, 0.5f, 1f), 0.3f);
+                            Fx.Text(f.Pos, "Exposé", new Color(0.8f, 0.5f, 1f), Feel.TextSmall);
                             extra--;
                             hits++;
                         }
@@ -3344,7 +3349,7 @@ namespace Brumeval
                     knock = Vector2.zero;
                     punch = 0.2f;
                     Fx.Ring(Pos, 2.2f, GoldFx, 0.6f);
-                    Fx.Text(Pos, s.name + " !", new Color(1f, 0.85f, 0.4f), 0.45f);
+                    Fx.Text(Pos, s.name + " !", new Color(1f, 0.85f, 0.4f), Feel.TextBig);
                     g.Shake(0.12f);
                     useful = foeNear;
                     break;
@@ -3353,7 +3358,7 @@ namespace Brumeval
                     GroundArea.Spawn(this, Pos, s.radius, step1 ? Database.RempartTimeP5 : s.duration, new Color(1f, 0.92f, 0.55f, 0.3f),
                         0f, Database.RempartHeal * LvMult(i), Database.RempartSlow, Database.RempartGuard);
                     Fx.Ring(Pos, s.radius, GoldFx, 0.5f);
-                    Fx.Text(Pos, s.name, new Color(1f, 0.9f, 0.5f), 0.4f);
+                    Fx.Text(Pos, s.name, new Color(1f, 0.9f, 0.5f), Feel.TextBig);
                     useful = foeNear;
                     break;
                 case SkillKind.MultiStrike:
@@ -3386,7 +3391,7 @@ namespace Brumeval
                         {
                             p.Revive(Database.AubeRevive);
                             raised = true;
-                            Fx.Text(p.Pos, "Relevé !", new Color(1f, 0.95f, 0.6f), 0.42f);
+                            Fx.Text(p.Pos, "Relevé !", new Color(1f, 0.95f, 0.6f), Feel.TextBig);
                         }
                         else given += p.Heal(p.maxHp);
                         p.stunUntil = 0f;
@@ -3640,7 +3645,7 @@ namespace Brumeval
                 if (!shieldShown)
                 {
                     shieldShown = true;
-                    Fx.Text(Pos + Vector2.up * 0.5f, "Bouclier : tue sa meute !", new Color(0.6f, 0.8f, 1f), 0.36f);
+                    Fx.Text(Pos + Vector2.up * 0.5f, "Bouclier : tue sa meute !", new Color(0.6f, 0.8f, 1f), Feel.TextNote);
                 }
             }
             if (shield > 0f)
@@ -3686,7 +3691,7 @@ namespace Brumeval
                     crustStep = quarter;
                     crustUntil = Time.time + Database.CrustTime;
                     Guard(Database.CrustTime, Database.CrustGuard);
-                    Fx.Text(Pos + Vector2.up * 0.5f, "Carapace de vase", new Color(0.85f, 0.7f, 0.5f), 0.36f);
+                    Fx.Text(Pos + Vector2.up * 0.5f, "Carapace de vase", new Color(0.85f, 0.7f, 0.5f), Feel.TextNote);
                     Fx.Ring(Pos, 1.4f, new Color(CrustTint.r, CrustTint.g, CrustTint.b, 0.6f), 0.3f);
                 }
             }
@@ -3695,14 +3700,14 @@ namespace Brumeval
                 // Élite « Enragée » : sous la moitié de ses PV, elle rougit et frappe plus vite (voir MobInterval).
                 enraged = true;
                 tint = Color.Lerp(Color.white, Database.TraitColors[Database.TraitEnrage], EnrageTintK);
-                Fx.Text(Pos + Vector2.up * 0.5f, "Enragé !", new Color(1f, 0.45f, 0.35f), 0.4f);
+                Fx.Text(Pos + Vector2.up * 0.5f, "Enragé !", new Color(1f, 0.45f, 0.35f), Feel.TextBig);
                 Fx.Ring(Pos, 1.3f, new Color(1f, 0.35f, 0.25f, 0.55f), 0.3f);
             }
             if (cls != null)
             {
                 // Passif du Barbare : un petit texte quand la Rage s'allume.
                 bool raging = RageBonus() > 0f;
-                if (raging && !rageOn) Fx.Text(Pos + Vector2.up * 0.3f, "Rage !", new Color(1f, 0.5f, 0.3f), 0.4f);
+                if (raging && !rageOn) Fx.Text(Pos + Vector2.up * 0.3f, "Rage !", new Color(1f, 0.5f, 0.3f), Feel.TextBig);
                 rageOn = raging;
             }
             return true;
@@ -3866,7 +3871,7 @@ namespace Brumeval
                 reviveT = 0f;
                 downT = 0f;
                 ShowTomb();
-                Fx.Text(Pos, "K.O.", new Color(1f, 0.5f, 0.5f), 0.45f);
+                Fx.Text(Pos, "K.O.", new Color(1f, 0.5f, 0.5f), Feel.TextBig);
                 Game.I.OnPartyDeath();
             }
         }

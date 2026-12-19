@@ -15,6 +15,11 @@ namespace Brumeval
         public int[] pk;                // propriétés : numéro (ordre de Database.ItemStatNames)…
         public float[] pv;              // …et valeur
         public string skill = "";       // compétence visée par la propriété « dégâts d'une compétence »
+        // Ajoutés en bêta 0.11 (absents avant : 0 et faux, soit un objet ni amélioré, ni caché, ni ré-enchanté).
+        public int plus;                // amélioration de Bram (0 à 5)
+        public bool unid;               // pas encore identifié
+        public int ench;                // numéro de la propriété ré-enchantée + 1 (0 = aucune)
+        public int enchN;               // nombre de ré-enchantements déjà payés
     }
 
     /// Bêta 0.9 « Le butin » : réglages du butin, des objets générés, des élites, du relèvement et du coffre.
@@ -265,6 +270,46 @@ namespace Brumeval
             return "";
         }
 
+        /// Nom montré tant que l'objet n'est pas identifié : « Gants non identifiés », « Capuche non identifiée ».
+        static string UnidName(ItemDef b)
+        {
+            string n = (b.noun.Length > 0 ? b.noun : b.name) + " non identifié";
+            if (b.fem) n += "e";
+            if (b.plural) n += "s";
+            return n;
+        }
+
+        /// Vrai si quelqu'un du groupe peut porter cette base (une arme de classe ne tombe que pour une classe du
+        /// groupe : le butin sert toujours à quelqu'un). Sans groupe connu : toujours vrai.
+        static bool ClassOk(ItemDef b, List<Actor> party)
+        {
+            if (b.forCls.Length == 0 || party == null) return true;
+            for (int p = 0; p < party.Count; p++)
+                if (party[p] != null && party[p].cls != null && party[p].cls.id == b.forCls) return true;
+            return false;
+        }
+
+        /// Valeur tirée d'une propriété numéro « k » pour un objet de niveau « ilvl » : chiffres ronds, plafonnés.
+        static float PropValue(int k, int ilvl)
+        {
+            float v = (PropBase[k] + PropPerLv[k] * ilvl) * Random.Range(PropRollMin, PropRollMax);
+            if (PropCap[k] > 0f) v = Mathf.Min(v, PropCap[k]);
+            // Chiffres ronds : des points entiers, ou des pourcentages entiers.
+            return StatPercent[k] ? Mathf.Max(0.01f, Mathf.Round(v * 100f) / 100f) : Mathf.Max(1f, Mathf.Round(v));
+        }
+
+        /// Texte d'une propriété tirée : « +5 Attaque », « +12 % dégâts : Tourbillon (Barbare) ».
+        public static string PropLabel(int k, float v, string skillId)
+        {
+            k = Mathf.Clamp(k, 0, ItemStats - 1);
+            if (k == StatSkill)
+            {
+                string label = DamageSkillLabel(skillId ?? "");
+                if (label.Length > 0) return "+" + Mathf.RoundToInt(v * 100f) + " % dégâts : " + label;
+            }
+            return StatText(k, v);
+        }
+
         static string NewUid()
         {
             string uid = "g" + GenNext;
@@ -280,26 +325,35 @@ namespace Brumeval
         /// Tire un équipement de niveau « ilvl » et de rareté « rarity » et l'ajoute aux objets connus du jeu.
         /// Commun : aucune propriété. Magique : 1 ou 2. Rare : 3 ou 4. Unique : un des objets uniques fixes
         /// (il n'est pas généré : on renvoie l'objet de Database tel quel). « party » sert à viser de préférence
-        /// les compétences du groupe. Renvoie null s'il n'existe aucune base pour ce niveau.
-        public static ItemDef RollItem(int ilvl, int rarity, List<Actor> party)
+        /// les compétences du groupe et à écarter les armes d'une classe absente. « slot » (Database.Eq…, -1 = tous)
+        /// impose l'emplacement (vitrines des marchands, pari du Colporteur). « hidden » : un rare sort non
+        /// identifié (butin des monstres). Renvoie null s'il n'existe aucune base pour ce niveau.
+        public static ItemDef RollItem(int ilvl, int rarity, List<Actor> party, int slot = -1, bool hidden = false)
         {
             ilvl = Mathf.Clamp(ilvl, 1, MaxItemLv);
             if (rarity >= RarUnique)
             {
-                if (uniques.Count > 0) return uniques[Random.Range(0, uniques.Count)];
+                tmpBases.Clear();
+                for (int i = 0; i < uniques.Count; i++)
+                    if (slot < 0 || EquipSlot(uniques[i].kind) == slot) tmpBases.Add(uniques[i]);
+                if (tmpBases.Count > 0) return tmpBases[Random.Range(0, tmpBases.Count)];
                 rarity = RarRare;
             }
             tmpBases.Clear();
             for (int i = 0; i < genBases.Count; i++)
-                if (genBases[i].baseLv <= ilvl) tmpBases.Add(genBases[i]);
+            {
+                var gb = genBases[i];
+                if (gb.baseLv > ilvl || (slot >= 0 && EquipSlot(gb.kind) != slot) || !ClassOk(gb, party)) continue;
+                tmpBases.Add(gb);
+            }
             if (tmpBases.Count == 0) return null;
             var b = tmpBases[Random.Range(0, tmpBases.Count)];
-            int slot = EquipSlot(b.kind);
-            if (slot < 0) return null;
+            int at0 = EquipSlot(b.kind);
+            if (at0 < 0) return null;
 
             int want = rarity == RarMagic ? Random.Range(1, 3) : (rarity == RarRare ? Random.Range(3, 5) : 0);
             tmpPool.Clear();
-            var pool = PropPools[slot];
+            var pool = PropPools[at0];
             for (int i = 0; i < pool.Length; i++) tmpPool.Add(pool[i]);
             want = Mathf.Min(want, tmpPool.Count);
             var kinds = new int[want];
@@ -311,38 +365,55 @@ namespace Brumeval
                 int at = Random.Range(0, tmpPool.Count);
                 int k = tmpPool[at];
                 tmpPool.RemoveAt(at);
-                float v = (PropBase[k] + PropPerLv[k] * ilvl) * Random.Range(PropRollMin, PropRollMax);
-                if (PropCap[k] > 0f) v = Mathf.Min(v, PropCap[k]);
-                // Chiffres ronds : des points entiers, ou des pourcentages entiers.
-                v = StatPercent[k] ? Mathf.Max(0.01f, Mathf.Round(v * 100f) / 100f) : Mathf.Max(1f, Mathf.Round(v));
                 kinds[n] = k;
-                vals[n] = v;
+                vals[n] = PropValue(k, ilvl);
                 if (k == StatSkill) skill = PickDamageSkill(party);
             }
-            return MakeItem(NewUid(), b, ilvl, rarity, kinds, vals, skill, GenName(b, rarity, kinds));
+            return MakeItem(NewUid(), b, ilvl, rarity, kinds, vals, skill, GenName(b, rarity, kinds), 0, hidden && rarity == RarRare, -1, 0);
         }
 
-        /// Fabrique l'exemplaire « uid » : bonus de la base mis à l'échelle du niveau d'objet, plus les propriétés
-        /// données. Les textes de la fiche sont préparés ici, une fois pour toutes.
-        static ItemDef MakeItem(string uid, ItemDef b, int ilvl, int rarity, int[] kinds, float[] vals, string skill, string name)
+        /// Fabrique l'exemplaire « uid » : bonus de la base mis à l'échelle du niveau d'objet (et de son amélioration
+        /// « plus »), plus les propriétés données. Les textes de la fiche sont préparés ici, une fois pour toutes.
+        /// Refaire un objet sous le même « uid » le remplace : c'est ainsi qu'on l'améliore, l'identifie ou le
+        /// ré-enchante, sans toucher au sac ni à l'équipement, qui ne retiennent que cet identifiant.
+        static ItemDef MakeItem(string uid, ItemDef b, int ilvl, int rarity, int[] kinds, float[] vals, string skill, string name,
+            int plus, bool unid, int enchSlot, int enchCount)
         {
             int count = kinds != null && vals != null ? Mathf.Min(kinds.Length, vals.Length) : 0;
-            float scale = 1f + BaseScalePerLv * Mathf.Max(0, ilvl - b.baseLv);
+            // Un objet fixe passé chez Bram (Arme de Veilleur…) n'est pas une base : il ne grandit pas avec le niveau.
+            float scale = 1f + (b.baseLv > 0 ? BaseScalePerLv * Mathf.Max(0, ilvl - b.baseLv) : 0f);
+            plus = Mathf.Clamp(plus, 0, MaxPlus);
+            string real = string.IsNullOrEmpty(name) ? b.name : name;
             var d = new ItemDef
             {
-                id = uid, name = string.IsNullOrEmpty(name) ? b.name : name, desc = b.desc, kind = b.kind,
-                rarity = Mathf.Clamp(rarity, RarCommon, RarRare), icon = b.icon, typeName = b.typeName,
-                noun = b.noun, fem = b.fem, plural = b.plural,
+                id = uid, desc = b.desc, kind = b.kind,
+                rarity = Mathf.Clamp(rarity, RarCommon, RarUnique), icon = b.icon, typeName = b.typeName,
+                noun = b.noun, fem = b.fem, plural = b.plural, forCls = b.forCls,
                 generated = true, baseId = b.id, ilvl = ilvl, skillId = skill ?? "",
-                propKinds = new int[count], propVals = new float[count]
+                propKinds = new int[count], propVals = new float[count],
+                plus = plus, unid = unid, trueName = real, enchCount = Mathf.Max(0, enchCount),
+                enchSlot = enchSlot >= 0 && enchSlot < count ? enchSlot : -1
             };
-            d.price = Mathf.RoundToInt((b.price > 0 ? b.price : DefaultBasePrice) * scale * (1f + PricePerProp * count));
+            d.name = unid ? UnidName(b) : (plus > 0 ? real + " +" + plus : real);
+            d.price = Mathf.RoundToInt((b.price > 0 ? b.price : DefaultBasePrice) * scale * (1f + PricePerProp * count) * (1f + PlusPrice * plus));
             // Bonus de la base (en clair sur la fiche). Les pourcentages ne grandissent pas avec le niveau.
+            bool first = true;
             for (int k = 0; k < ItemStats; k++)
             {
                 float v = ItemStat(b, k);
                 if (Mathf.Abs(v) < 0.0001f) continue;
-                if (!StatPercent[k]) v = Mathf.Max(1f, Mathf.Round(v * scale));
+                if (!StatPercent[k])
+                {
+                    v = Mathf.Max(1f, Mathf.Round(v * scale));
+                    // Amélioration : +12 % par cran ; le premier bonus (l'attaque d'une arme, la défense d'une armure)
+                    // gagne au moins 1 point par cran, pour qu'un cran se voie toujours.
+                    if (plus > 0)
+                    {
+                        float gain = Mathf.Round(v * UpgradePerPlus * plus);
+                        v += first ? Mathf.Max(plus, gain) : gain;
+                    }
+                    first = false;
+                }
                 AddStat(d, k, v);
                 string t = StatText(k, v);
                 d.stats += (d.statCount > 0 ? "\n" : "") + t;
@@ -357,12 +428,7 @@ namespace Brumeval
                 d.propKinds[n] = k;
                 d.propVals[n] = v;
                 AddStat(d, k, v);
-                string t = StatText(k, v);
-                if (k == StatSkill)
-                {
-                    string label = DamageSkillLabel(d.skillId);
-                    if (label.Length > 0) t = "+" + Mathf.RoundToInt(v * 100f) + " % dégâts : " + label;
-                }
+                string t = PropLabel(k, v, d.skillId);
                 d.propText += (d.propCount > 0 ? "\n" : "") + t;
                 d.statLine += (d.statLine.Length > 0 ? "  ·  " : "") + t;
                 d.propCount++;
@@ -371,13 +437,82 @@ namespace Brumeval
             return d;
         }
 
+        /// Refait l'objet généré « d » sous le même identifiant, avec d'autres propriétés ou un autre état.
+        static ItemDef Remake(ItemDef d, int[] kinds, float[] vals, string skill, int plus, bool unid, int enchSlot, int enchCount)
+        {
+            var b = Item(d.baseId);
+            if (b == null) return d;
+            return MakeItem(d.id, b, d.ilvl, d.rarity, kinds, vals, skill, d.trueName, plus, unid, enchSlot, enchCount);
+        }
+
+        /// Révèle un objet non identifié (joaillier, parchemin). Renvoie l'objet refait.
+        public static ItemDef Identify(ItemDef d)
+        {
+            if (d == null || !d.generated || !d.unid) return d;
+            return Remake(d, d.propKinds, d.propVals, d.skillId, d.plus, false, d.enchSlot, d.enchCount);
+        }
+
+        /// Amélioration de Bram : l'objet gagne un cran (« +1 » à « +5 »). Un objet fixe (récompense de quête,
+        /// unique) devient d'abord un exemplaire à lui, sous un nouvel identifiant : renvoie l'objet à porter.
+        public static ItemDef Upgraded(ItemDef d)
+        {
+            if (d == null || EquipSlot(d.kind) < 0 || d.plus >= MaxPlus) return d;
+            if (!d.generated)
+                return MakeItem(NewUid(), d, Mathf.Max(1, d.baseLv), d.rarity, new int[0], new float[0], "", d.name, 1, false, -1, 0);
+            return Remake(d, d.propKinds, d.propVals, d.skillId, d.plus + 1, d.unid, d.enchSlot, d.enchCount);
+        }
+
+        /// Ré-enchantement : tire une nouvelle propriété pour remplacer la numéro « idx » de « d » (jamais une que
+        /// l'objet porte déjà ailleurs). Renvoie faux si rien n'est possible.
+        public static bool RollEnchant(ItemDef d, int idx, List<Actor> party, out int kind, out float val, out string skill)
+        {
+            kind = 0; val = 0f; skill = "";
+            int slot = d != null ? EquipSlot(d.kind) : -1;
+            if (slot < 0 || !d.generated || d.propKinds == null || idx < 0 || idx >= d.propKinds.Length) return false;
+            tmpPool.Clear();
+            var pool = PropPools[slot];
+            for (int i = 0; i < pool.Length; i++)
+            {
+                bool taken = false;
+                for (int n = 0; n < d.propKinds.Length; n++)
+                    if (n != idx && d.propKinds[n] == pool[i]) taken = true;
+                if (!taken) tmpPool.Add(pool[i]);
+            }
+            if (tmpPool.Count == 0) return false;
+            kind = tmpPool[Random.Range(0, tmpPool.Count)];
+            val = PropValue(kind, d.ilvl);
+            if (kind == StatSkill) skill = PickDamageSkill(party);
+            return true;
+        }
+
+        /// Pose la propriété choisie à la place de la numéro « idx ». Cette propriété devient la seule que l'on
+        /// pourra encore changer sur cet objet (comme chez la Mystique des jeux du genre). Renvoie l'objet refait.
+        public static ItemDef Enchanted(ItemDef d, int idx, int kind, float val, string skill, bool replace)
+        {
+            if (d == null || !d.generated || d.propKinds == null || idx < 0 || idx >= d.propKinds.Length) return d;
+            var kinds = (int[])d.propKinds.Clone();
+            var vals = (float[])d.propVals.Clone();
+            string sk = d.skillId;
+            if (replace)
+            {
+                // La compétence visée suit la propriété « dégâts d'une compétence » (une seule par objet).
+                if (kinds[idx] == StatSkill) sk = "";
+                kinds[idx] = kind;
+                vals[idx] = val;
+                if (kind == StatSkill) sk = skill ?? "";
+            }
+            return Remake(d, kinds, vals, sk, d.plus, d.unid, idx, d.enchCount + 1);
+        }
+
         /// Ce qu'il faut écrire dans la sauvegarde pour refaire cet objet généré.
         public static GenItemSave ToSave(ItemDef d)
         {
             return new GenItemSave
             {
-                uid = d.id, baseId = d.baseId, name = d.name, ilvl = d.ilvl, rarity = d.rarity,
-                pk = d.propKinds ?? new int[0], pv = d.propVals ?? new float[0], skill = d.skillId ?? ""
+                // Le vrai nom : sans « +2 », et même si l'objet n'est pas encore identifié.
+                uid = d.id, baseId = d.baseId, name = d.trueName.Length > 0 ? d.trueName : d.name, ilvl = d.ilvl, rarity = d.rarity,
+                pk = d.propKinds ?? new int[0], pv = d.propVals ?? new float[0], skill = d.skillId ?? "",
+                plus = d.plus, unid = d.unid, ench = d.enchSlot + 1, enchN = d.enchCount
             };
         }
 
@@ -388,7 +523,7 @@ namespace Brumeval
             if (s == null || string.IsNullOrEmpty(s.uid) || Items.ContainsKey(s.uid)) return null;
             var b = Item(s.baseId);
             if (b == null || b.generated || EquipSlot(b.kind) < 0) return null;
-            return MakeItem(s.uid, b, Mathf.Clamp(s.ilvl, 1, MaxItemLv), s.rarity, s.pk, s.pv, s.skill, s.name);
+            return MakeItem(s.uid, b, Mathf.Clamp(s.ilvl, 1, MaxItemLv), s.rarity, s.pk, s.pv, s.skill, s.name, s.plus, s.unid, s.ench - 1, s.enchN);
         }
 
         /// Oublie tous les objets générés (nouvelle partie, chargement, retour au titre).
@@ -455,7 +590,8 @@ namespace Brumeval
         const float HopTime = 0.42f, HopHeight = 0.9f;      // premier bond
         const float Hop2Time = 0.18f, Hop2Height = 0.16f;   // petit rebond
         const float IconSize = 0.62f, GoldSize = 0.36f;     // hauteur de l'image, en cases
-        const float NameRange = 2.6f;                       // le nom apparaît à moins de 2,6 cases
+        const float NameRange = 2.6f;                       // le nom apparaît à moins de 2,6 cases…
+        const float NameSize = Feel.LabelSize, NameUp = 0.78f;      // …en petit, au-dessus de l'objet, et seulement pour un rare ou un unique
         const float BeamHeight = 3.4f, BeamWidth = 0.5f;
         const float GlowSize = 1.3f, GlowSizeRare = 1.8f;
         const float FadeIn = 0.25f;
@@ -538,9 +674,10 @@ namespace Brumeval
             }
             l.pic.sortingOrder = 5600;                      // en l'air : au-dessus de tout
 
-            if (d != null)
+            // Bêta 0.11 : écran allégé. La lueur dit déjà la rareté ; seul un objet rare ou unique affiche son nom.
+            if (d != null && l.rarity >= Database.RarRare)
             {
-                l.label = Art.WorldText(go.transform, d.name, l.tone, 0.24f, new Vector3(0f, 0.62f, 0f)).gameObject;
+                l.label = Art.WorldText(go.transform, d.name, l.tone, NameSize, new Vector3(0f, NameUp, 0f)).gameObject;
                 l.label.SetActive(false);
             }
             l.Place(0f);
@@ -638,7 +775,7 @@ namespace Brumeval
     public class StashChest : MonoBehaviour
     {
         const float Size = 0.85f;           // hauteur de l'image, en cases
-        const float ShowName = 3.5f;
+        const float ShowName = 2.5f;
         static readonly Color GlowColor = new Color(1f, 0.82f, 0.4f, 1f);
 
         SpriteRenderer glow;
@@ -673,7 +810,7 @@ namespace Brumeval
             }
             sr.sortingOrder = 2000 - Mathf.RoundToInt(pos.y * 10f);
 
-            c.label = Art.WorldText(go.transform, "Coffre", new Color(1f, 0.9f, 0.6f), 0.26f, new Vector3(0f, Size * 0.7f + 0.3f, 0f)).gameObject;
+            c.label = Art.WorldText(go.transform, "Coffre", new Color(1f, 0.9f, 0.6f, 0.9f), Feel.LabelSize, new Vector3(0f, Size * 0.7f + 0.3f, 0f)).gameObject;
             c.label.SetActive(false);
             return c;
         }

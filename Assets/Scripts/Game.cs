@@ -55,6 +55,8 @@ namespace Brumeval
         // Ajouté avec le Marais (absent avant : aucun drapeau) : balises allumées, coffres ouverts, pages lues,
         // cartes déjà visitées, répliques déjà dites.
         public List<string> flags = new List<string>();
+        // Ajouté en bêta 0.11 (absent avant : 0) : fragments de récupération rendus par Bram.
+        public int shards;
     }
 
     /// Réglages du joueur, enregistrés à part de la sauvegarde (ils survivent à une nouvelle partie).
@@ -115,7 +117,7 @@ namespace Brumeval
     /// Chef d'orchestre : se crée tout seul au lancement (aucune scène à préparer),
     /// gère le groupe, les combats, les quêtes, l'inventaire, la sauvegarde et la musique.
     [DefaultExecutionOrder(-100)]
-    public class Game : MonoBehaviour
+    public partial class Game : MonoBehaviour
     {
         public static Game I;
 
@@ -192,7 +194,7 @@ namespace Brumeval
         int upCount;
         float upFlushAt;
         const int SaveVersion = 2;
-        const int FileVersion = 4;          // version du fichier de sauvegarde (SaveData.fileVer) : 4 = bêta 0.9
+        const int FileVersion = 5;          // version du fichier de sauvegarde (SaveData.fileVer) : 5 = bêta 0.11
         const int ScrollFileVersion = 3;    // à partir de cette version, les parchemins de départ ont déjà été donnés
 
         // --- Portail de ville. Ouvert, il relie le village à l'endroit où le parchemin a été lu, dans les deux
@@ -203,7 +205,8 @@ namespace Brumeval
         public Vector2 portalGate;          // où le portail se dresse sur cette carte
         public TownPortal portal;           // portail de la carte en cours (ouvert, ou arche éteinte du village), null sinon
         bool portalCasting;
-        float portalCastT, portalCastStart;
+        bool portalStickFree;               // la manette est revenue au repos depuis le début de l'incantation
+        float portalCastT, portalCastStart, portalPushT, portalFxAt;
         Vector2 portalCastPos;
         Actor portalCaster;
         // Cases essayées autour du Maître des portails (ou autour du héros), de la préférée à la dernière.
@@ -371,6 +374,8 @@ namespace Brumeval
             ClearParty();
             Database.ClearGenerated();
             Database.GenNext = 1;
+            shards = 0;
+            ResetShops();
             stash.Clear();
             ground.Clear();
             chest = null;
@@ -455,6 +460,7 @@ namespace Brumeval
             World.Unload();
             ClearParty();
             Database.ClearGenerated();
+            ResetShops();
             stash.Clear();
             inCombat = false;
             hud.EnterTitle();
@@ -816,7 +822,7 @@ namespace Brumeval
                     if (helper.lastHurtAt > p.reviveMark)
                     {
                         // Un coup reçu interrompt : on repart de zéro.
-                        if (p.reviveT > 0.4f) Fx.Text(p.Pos + Vector2.up * 0.4f, "Interrompu", new Color(1f, 0.6f, 0.5f), 0.3f);
+                        if (p.reviveT > 0.4f) Fx.Text(p.Pos + Vector2.up * 0.4f, "Interrompu", new Color(1f, 0.6f, 0.5f), Feel.TextNote);
                         p.reviveT = 0f;
                         p.reviveMark = Time.time;
                     }
@@ -832,7 +838,7 @@ namespace Brumeval
         void Raise(Actor p)
         {
             p.Revive(Database.ReviveHp);
-            Fx.Text(p.Pos, "Relevé !", new Color(1f, 0.95f, 0.6f), 0.42f);
+            Fx.Text(p.Pos, "Relevé !", new Color(1f, 0.95f, 0.6f), Feel.TextBig);
             Fx.Ring(p.Pos, 1.3f, new Color(0.65f, 0.85f, 1f, 0.6f), 0.5f);
             Sfx(Database.SfxRevive, Database.SfxHeal);
             hud.Toast(p.displayName + " se relève");
@@ -846,6 +852,27 @@ namespace Brumeval
         /// Avancement de l'incantation, de 0 à 1.
         public float PortalCast01 { get { return portalCasting ? Mathf.Clamp01(portalCastT / Database.PortalCastTime) : 0f; } }
 
+        /// Vrai quand un boss se bat vraiment contre le groupe : il a une cible ET il est à moins de 9 cases du
+        /// héros contrôlé, ou il a été touché il y a moins de 8 s. Un boss réveillé puis semé, à l'autre bout de
+        /// la carte, n'empêche plus d'ouvrir un portail (bêta 0.11 : c'était la cause du « portail qui ne marche pas »).
+        public bool BossFight()
+        {
+            var b = bossActive;
+            var L = Leader;
+            if (b == null || b.dead || L == null) return false;
+            if ((b.Pos - L.Pos).sqrMagnitude <= Database.BossFightRange * Database.BossFightRange) return true;
+            return Time.time - b.lastHurtAt < Database.BossFightMemory;
+        }
+
+        /// Le portail ne s'ouvre pas : on le dit clairement, au-dessus du héros et dans les messages, avec un son.
+        void PortalDenied(string msg, string overHead)
+        {
+            var L = Leader;
+            Sfx(Feel.SfxUiNo, "ui");
+            hud.Toast(msg);
+            if (L != null && overHead.Length > 0) Fx.Text(L.Pos + Vector2.up * 0.5f, overHead, new Color(1f, 0.55f, 0.5f), Feel.TextNote);
+        }
+
         /// Bouton « Portail » (ou touche T, ou parchemin utilisé depuis le sac) : commence l'incantation.
         public void TryPortal()
         {
@@ -853,40 +880,71 @@ namespace Brumeval
             if (!started || busy || wiping || L == null || L.dead || portalCasting) return;
             if (mapId == Database.TownMap)
             {
-                hud.Toast(portalOpen ? "Le portail de retour t'attend près de l'arche" : "Tu es déjà au village");
+                hud.Toast(portalOpen ? "Le portail de retour t'attend près de l'arche de Sibre" : "Tu es déjà au village");
                 return;
             }
-            if (bossActive != null) { hud.Toast(Database.PortalRefused); return; }
-            if (Count(Database.PortalScroll) <= 0) { hud.Toast("Plus de parchemin de portail"); return; }
+            if (BossFight()) { PortalDenied(Database.PortalRefused, "Pas maintenant !"); return; }
+            if (Count(Database.PortalScroll) <= 0) { PortalDenied("Plus de parchemin de portail (Mahaut et Oriane en vendent)", "Plus de parchemin"); return; }
             portalCasting = true;
             portalCastT = 0f;
+            portalPushT = 0f;
+            portalFxAt = 0f;
+            // Le joueur courait peut-être encore, pouce sur la manette, en touchant le bouton : cette poussée-là
+            // ne compte pas. Seule une nouvelle poussée, après un retour au repos, annulera.
+            // (« joyAim » : le bouton est lu avant la manette, « joy » de cette image n'est pas encore calculé.)
+            portalStickFree = (hud.joyAim + InputBridge.KeyboardMove()).magnitude < Database.PortalCancelPush;
             portalCastStart = Time.time;
             portalCastPos = L.Pos;
             portalCaster = L;
-            Sfx("ui");
+            Sfx(Database.SfxPortalCast, "ui");
             Fx.Ring(L.Pos, 0.9f, new Color(0.6f, 0.5f, 1f, 0.6f), 0.4f);
         }
 
-        /// Incantation en cours (elle s'arrête si le héros bouge, change, tombe ou prend un coup), puis entrée
-        /// dans le portail quand le héros contrôlé marche dedans.
+        /// Incantation en cours, puis entrée dans le portail quand le héros contrôlé marche dedans.
+        /// Bêta 0.11 : pendant l'incantation le héros est retenu sur place (voir Actor.LeaderThink) ; la manette
+        /// qui dérive ne l'annule donc plus. Elle s'arrête si le héros prend un coup, tombe, est emporté loin
+        /// (esquive, bond), si on change de héros, ou si on pousse franchement la manette un court instant
+        /// (une poussée nouvelle : celle qui durait déjà quand on a touché le bouton ne compte pas).
         void TickPortal(Actor L)
         {
             if (portalCasting)
             {
+                bool pushing = (hud.joy + InputBridge.KeyboardMove()).magnitude >= Database.PortalCancelPush;
+                if (!pushing) portalStickFree = true;
+                portalPushT = pushing && portalStickFree ? portalPushT + Time.deltaTime : 0f;
                 bool moved = (L.Pos - portalCastPos).sqrMagnitude > Database.PortalCastMove * Database.PortalCastMove;
-                if (L != portalCaster || L.dead || moved || L.lastHurtAt > portalCastStart)
+                if (L != portalCaster || L.dead)
                 {
+                    // Changement de héros, ou héros tombé : l'incantation s'arrête, sans rien consommer.
                     portalCasting = false;
-                    hud.Toast("Incantation interrompue");
+                    hud.Toast("Incantation annulée");
                 }
-                else if (bossActive != null)
+                else if (L.lastHurtAt > portalCastStart)
                 {
                     portalCasting = false;
-                    hud.Toast(Database.PortalRefused);
+                    PortalDenied("Incantation interrompue par un coup : écarte-toi des monstres", "Interrompu !");
+                }
+                else if (moved || portalPushT >= Database.PortalCancelHold)
+                {
+                    portalCasting = false;
+                    hud.Toast("Incantation annulée");
+                    Sfx(Feel.SfxUiClose, "ui");
+                }
+                else if (BossFight())
+                {
+                    portalCasting = false;
+                    PortalDenied(Database.PortalRefused, "Pas maintenant !");
                 }
                 else
                 {
                     portalCastT += Time.deltaTime;
+                    // Ondes violettes qui grandissent sous le héros : on voit que ça avance, même sans regarder la barre.
+                    if (Time.time >= portalFxAt)
+                    {
+                        portalFxAt = Time.time + Database.PortalFxEvery;
+                        Fx.Ring(L.Pos, 0.6f + 0.9f * PortalCast01, new Color(0.6f, 0.5f, 1f, 0.55f), 0.35f);
+                        Fx.Dust(L.Pos + new Vector2(Random.Range(-0.4f, 0.4f), 0.1f), new Vector2(0f, Random.Range(0.9f, 1.5f)), new Color(0.72f, 0.62f, 1f, 0.7f));
+                    }
                     if (portalCastT >= Database.PortalCastTime) OpenPortal(L);
                 }
                 return;
@@ -902,7 +960,7 @@ namespace Brumeval
         void OpenPortal(Actor L)
         {
             portalCasting = false;
-            if (!RemoveItem(Database.PortalScroll, 1)) return;
+            if (!RemoveItem(Database.PortalScroll, 1)) { PortalDenied("Plus de parchemin de portail", "Plus de parchemin"); return; }
             if (portal != null) Destroy(portal.gameObject);     // un seul portail à la fois : l'ancien se referme
             portalOpen = true;
             portalMap = mapId;
@@ -912,7 +970,8 @@ namespace Brumeval
             if (portal != null && World.Root != null) portal.transform.SetParent(World.Root, true);
             Sfx(Database.SfxPortal, "quete");
             Fx.Ring(portalGate, 1.4f, new Color(0.6f, 0.5f, 1f, 0.7f), 0.5f);
-            hud.Toast("Le portail est ouvert : entre dedans pour rentrer à Brumeval");
+            Fx.Text(portalGate + Vector2.up * 1.2f, "Portail ouvert", new Color(0.8f, 0.75f, 1f), Feel.TextNote);
+            hud.ToastGold("Portail ouvert : marche dedans (ou touche-le) pour rentrer à Brumeval", 4f);
         }
 
         /// Première place libre autour de « center » parmi « spots » (décalages en cases) : praticable, reliée à
@@ -941,11 +1000,11 @@ namespace Brumeval
         void EnterPortal()
         {
             if (busy || wiping || portal == null || !portal.open) return;
-            if (bossActive != null)
+            if (BossFight())
             {
                 // Pas de fuite par un portail déjà ouvert pendant un combat de boss.
                 portal.armed = false;
-                hud.Toast(Database.PortalRefused);
+                PortalDenied(Database.PortalRefused, "Pas maintenant !");
                 return;
             }
             exitLock = Time.time + 1.5f;
@@ -1024,6 +1083,10 @@ namespace Brumeval
             portalCasting = false;
             inCombat = false;
             flags.Add("vu_" + mapId);       // carte visitée (étapes de quête : « Entrer dans la chapelle »)
+            // Marchands : le rachat ne vaut que sur place, et les vitrines se refont à chaque arrivée.
+            buybackId = "";
+            enchItem = "";
+            RollStocks();
             PurgeLoot();                    // le butin resté au sol sur la carte précédente est oublié
             if (mapId == Database.TownMap)
             {
@@ -1332,7 +1395,7 @@ namespace Brumeval
                 p.Recompute(false);
                 p.hp = p.maxHp;
                 p.mp = p.maxMp;
-                Fx.Text(p.Pos, "Niveau " + p.level + " !", new Color(1f, 0.9f, 0.4f), 0.45f);
+                Fx.Text(p.Pos, "Niveau " + p.level + " !", new Color(1f, 0.9f, 0.4f), Feel.TextBig);
             }
             if (p.level == before) return;
             Fx.Ring(p.Pos, 1.4f, new Color(1f, 0.9f, 0.4f, 0.5f), 0.5f);
@@ -1373,7 +1436,7 @@ namespace Brumeval
         {
             var s = a.cls.skills[i];
             int lv = a.skillLv[i];
-            Fx.Text(a.Pos + Vector2.up * 0.4f, s.name + " niv " + lv, new Color(1f, 0.9f, 0.5f), 0.3f);
+            Fx.Text(a.Pos + Vector2.up * 0.4f, s.name + " niv " + lv, new Color(1f, 0.9f, 0.5f), Feel.TextSmall);
             SfxVol(Database.SfxLevel, Database.SkillUpVolume);
             if (lv == Database.SkillStep1 || lv == Database.SkillStep2)
             {
@@ -1532,7 +1595,8 @@ namespace Brumeval
             float[] table = boss ? Database.RarityBoss : (elite ? Database.RarityElite : Database.RarityNormal);
             int zone = World.map != null ? World.map.level : 1;
             int ilvl = Mathf.Max(md.level, zone) + (boss ? Database.BossLvBonus : (elite ? Database.EliteLvBonus : 0));
-            for (int i = 0; i < count; i++) DropItem(at, Database.RollItem(ilvl, Database.RollRarity(table), party));
+            // Bêta 0.11 : un rare tombe non identifié (à révéler chez Aubin ou avec un parchemin).
+            for (int i = 0; i < count; i++) DropItem(at, Database.RollItem(ilvl, Database.RollRarity(table), party, -1, true));
         }
 
         void DropItem(Vector2 at, ItemDef it)
@@ -1549,7 +1613,7 @@ namespace Brumeval
         {
             if (l == null) return;
             gold += l.gold;
-            Fx.Text(who.Pos + Vector2.up * 0.3f, "+" + l.gold + " or", new Color(1f, 0.85f, 0.3f), 0.3f);
+            Fx.Text(who.Pos + Vector2.up * 0.3f, "+" + l.gold + " or", new Color(1f, 0.85f, 0.3f, 0.9f), Feel.TextSmall);
             SfxOnce(Database.SfxGold, "ui");
             ground.Remove(l);
             Destroy(l.gameObject);
@@ -1571,6 +1635,8 @@ namespace Brumeval
                 AddItem(d.id, 1);
                 if (d.rarity >= Database.RarRare) hud.ToastGold("Butin " + Database.RarityNames[Database.Rar(d)].ToLowerInvariant() + " : " + d.name + " !", Database.LootToast);
                 else hud.Toast("Ramassé : " + d.name);
+                // Premier objet non identifié de la partie : on dit quoi en faire.
+                if (d.unid && flags.Add("vu_non_identifie")) hud.Tip(Database.TipUnid);
                 Sfx(Feel.SfxPick, "ui");
             }
             ground.Remove(l);
@@ -1593,6 +1659,10 @@ namespace Brumeval
             }
             for (int i = 0; i < ground.Count; i++)
                 if (ground[i] != null && ground[i].itemId.Length > 0) keepIds.Add(ground[i].itemId);
+            // Marchands : les vitrines de la carte en cours et le dernier objet vendu (rachat) existent encore.
+            foreach (var kv in stock)
+                for (int i = 0; i < kv.Value.Count; i++) keepIds.Add(kv.Value[i]);
+            if (buybackId.Length > 0) keepIds.Add(buybackId);
             Database.PurgeGenerated(keepIds);
             keepIds.Clear();
         }
@@ -1744,17 +1814,38 @@ namespace Brumeval
             return true;
         }
 
+        /// Potions du sac, petites et grandes confondues (compteur du bouton). « mana » : les potions de mana.
+        public int PotionCount(bool mana)
+        {
+            return mana ? Count("potion_mana") + Count("potion_mana_grande") : Count("potion_soin") + Count("potion_soin_grande");
+        }
+
+        /// Potion à boire pour rendre « missing » points : la grande s'il en manque assez pour ne pas la gâcher
+        /// (ou s'il ne reste qu'elle), sinon la petite. "" : plus aucune.
+        string PickPotion(string small, string big, float missing)
+        {
+            var bd = Database.Item(big);
+            bool hasSmall = Count(small) > 0, hasBig = bd != null && Count(big) > 0;
+            if (!hasSmall && !hasBig) return "";
+            if (!hasBig) return small;
+            if (!hasSmall) return big;
+            float gives = Mathf.Max(bd.healHp, bd.healMp);
+            return missing >= gives * BigPotionAt ? big : small;
+        }
+
+        const float BigPotionAt = 0.75f;    // la grande potion part quand il manque au moins 75 % de ce qu'elle rend
+
         public void UsePotion()
         {
-            if (Count("potion_soin") <= 0) { hud.Toast("Plus de potions de soin"); return; }
+            if (PotionCount(false) <= 0) { hud.Toast("Plus de potions de soin"); return; }
             var t = MostWounded();
             if (t == null) return;
-            UseItemOn("potion_soin", t);
+            UseItemOn(PickPotion("potion_soin", "potion_soin_grande", t.maxHp - t.hp), t);
         }
 
         public void UseManaPotion()
         {
-            if (Count("potion_mana") <= 0) { hud.Toast("Plus de potions de mana"); return; }
+            if (PotionCount(true) <= 0) { hud.Toast("Plus de potions de mana"); return; }
             Actor best = null;
             float br = 1.01f;
             foreach (var p in party)
@@ -1763,7 +1854,7 @@ namespace Brumeval
                 float r = p.mp / p.maxMp;
                 if (r < br) { br = r; best = p; }
             }
-            if (best != null) UseItemOn("potion_mana", best);
+            if (best != null) UseItemOn(PickPotion("potion_mana", "potion_mana_grande", best.maxMp - best.mp), best);
         }
 
         public bool UseItemOn(string id, Actor hero)
@@ -1782,6 +1873,9 @@ namespace Brumeval
             int slot = Database.EquipSlot(d.kind);
             if (slot >= 0)
             {
+                // Bêta 0.11 : un objet non identifié ne se porte pas, une arme de classe ne va qu'à sa classe.
+                if (d.unid) { Sfx(Feel.SfxUiNo, null); hud.Toast("À identifier d'abord (Aubin, ou un parchemin d'identification)"); return false; }
+                if (!Database.CanWear(d, hero.cls)) { Sfx(Feel.SfxUiNo, null); hud.Toast(d.name + " : réservé à la classe " + Database.Class(d.forCls).name); return false; }
                 // L'objet prend sa place sur le héros ; celui qu'il remplace retourne dans le sac.
                 // Sac plein : l'échange n'est possible que si l'objet équipé libère sa case (dernier exemplaire).
                 string old = hero.gear[slot];
@@ -1837,7 +1931,9 @@ namespace Brumeval
 
         public static int SellPrice(ItemDef d)
         {
-            return d.price > 0 ? Mathf.Max(1, d.price / 2) : 20;
+            int p = d.price > 0 ? Mathf.Max(1, d.price / 2) : 20;
+            // On ne sait pas ce qu'on vend : un objet non identifié part à bas prix.
+            return d.unid ? Mathf.Max(1, Mathf.RoundToInt(p * Database.UnidSellShare)) : p;
         }
 
         public void Sell(string id)
@@ -1845,8 +1941,13 @@ namespace Brumeval
             var d = Database.Item(id);
             if (d == null || d.kind == ItemKind.Quest || d.kind == ItemKind.Key) return;
             if (!RemoveItem(id, 1)) return;
-            gold += SellPrice(d);
-            hud.Toast("Vendu : " + d.name);
+            int price = SellPrice(d);
+            gold += price;
+            // Vendu par erreur ? Le marchand le garde de côté : on peut le racheter au même prix.
+            buybackId = id;
+            buybackPrice = price;
+            Sfx(Feel.SfxUiBuy, null);
+            hud.Toast("Vendu : " + d.name + " (+" + price + " or)");
         }
 
         // ------------------------------------------------------------------ PNJ et quêtes
@@ -1938,12 +2039,43 @@ namespace Brumeval
                     return;
                 }
             }
+            // Bêta 0.11 : un marchand (ou l'aubergiste) qui a aussi une quête à donner ou en cours laisse le choix.
+            // Avant, sa quête passait toujours devant : impossible d'acheter chez Ysolde ou Oriane pendant leur quête.
+            bool business = n.def.role == "shop" || n.def.role == "inn";
+            if (business && HasQuestTalk(id))
+            {
+                hud.Choose(who, new[] { n.def.role == "shop" ? "Voir la boutique" : "L'auberge", "Parler" }, k =>
+                {
+                    if (k == 0) RoleAction(n);
+                    else if (!QuestTalk(n)) SmallTalk(n);
+                });
+                return;
+            }
+            if (!QuestTalk(n)) SmallTalk(n);
+        }
+
+        /// Vrai si ce PNJ a une quête en cours à commenter ou une quête à proposer.
+        bool HasQuestTalk(string id)
+        {
+            foreach (var q in Database.Quests)
+            {
+                if (St(q.id) == 1 && q.giver == id && q.progress != null) return true;
+                if (q.giver == id && Offerable(q)) return true;
+            }
+            return false;
+        }
+
+        /// Dialogue de quête du PNJ : rappel d'une quête en cours, sinon proposition d'une nouvelle. Renvoie faux
+        /// s'il n'a rien à dire là-dessus.
+        bool QuestTalk(Npc n)
+        {
+            string id = n.def.id, who = n.def.name;
             foreach (var q in Database.Quests)
             {
                 if (St(q.id) == 1 && q.giver == id && q.progress != null)
                 {
                     hud.Say(who, q.progress, null);
-                    return;
+                    return true;
                 }
             }
             foreach (var q in Database.Quests)
@@ -1967,9 +2099,16 @@ namespace Brumeval
                     RefreshMarkers();
                     UpdateObjective();
                 }));
-                return;
+                return true;
             }
+            return false;
+        }
 
+        /// Hors quête : une réplique dite une seule fois si sa condition est remplie, sinon la phrase suivante du
+        /// PNJ, puis ce qu'il fait (boutique, auberge).
+        void SmallTalk(Npc n)
+        {
+            string id = n.def.id, who = n.def.name;
             // Réplique dite une seule fois, quand sa condition est remplie (Bram devant la page d'Ancel…).
             var extras = n.def.extras;
             if (extras != null)
@@ -2257,7 +2396,7 @@ namespace Brumeval
                 gold = gold, playTime = playTime, kills = kills, fileVer = FileVersion,
                 portalOpen = portalOpen, portalMap = portalMap ?? "",
                 portalBackX = portalBack.x, portalBackY = portalBack.y, portalGateX = portalGate.x, portalGateY = portalGate.y,
-                genNext = Database.GenNext, mapId = mapId ?? ""
+                genNext = Database.GenNext, mapId = mapId ?? "", shards = shards
             };
             foreach (var p in party)
             {
@@ -2370,6 +2509,8 @@ namespace Brumeval
             ground.Clear();
             chest = null;
             inCombat = false;
+            ResetShops();
+            shards = Mathf.Max(0, s.shards);
             bool converted = false;
             strays.Clear();
             foreach (var h in s.heroes)

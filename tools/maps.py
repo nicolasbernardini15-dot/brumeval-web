@@ -33,18 +33,24 @@ BLOCK = set("#~")
 # deux clôtures, une case de large sur l'image), 27,8 (bout du bûcher) et 28,7 (petite pierre) au virage de la sortie
 # est, 21,6 (pied du puits) pour monter chez Lison et Ysolde.
 # Reste étroit : l'entrée de la place du portail (12-14, 15), seul passage peint entre la clôture et les buissons.
+# Bêta 0.11, quatre marchands de plus (lettres u, k, h, v), jamais sur la route pavée ni sur l'axe du grand chemin :
+# Solenn l'armurière (u) devant la maison de l'ouest (6,9), sur le bout du chemin qui ne mène nulle part, à 4 cases
+# de la forge de Bram ; Aubin le joaillier (k) sur l'herbe fleurie en face de la maison de l'est (24,10), sous le
+# grand chemin ; Mahaut l'apothicaire (h) au coin nord-est de la place, entre la lanterne et le puits (19,5) ; le
+# Colporteur (v) sous la lanterne du carrefour sud (18,10), au bord de la route pavée. Aucun n'est à moins de
+# 2 cases d'un autre PNJ ni du coffre de l'auberge (17,4) : le bouton « Parler » ne se trompe pas de cible.
 VILLAGE = [
     "################################",  # 0
     "################################",  # 1
     "################################",  # 2
     "###########.####################",  # 3
     "########..#.###.i.#####.m#######",  # 4
-    "#########.#.........##.....#####",  # 5
+    "#########.#........h##.....#####",  # 5
     "########.a.##.......#.e.###...##",  # 6
     "##########..........#..#####.o.1",  # 7
     "##########......@......####...>1",  # 8
-    "#............................###",  # 9
-    "####.####..........###......####",  # 10
+    "#.....u......................###",  # 9
+    "####.####.........v###..k...####",  # 10
     "####.#####b###.....#~~~#...#####",  # 11
     "##############....#~~~~~##.#####",  # 12
     "#########.#.p##...#~~~~~~~######",  # 13
