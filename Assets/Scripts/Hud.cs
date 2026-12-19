@@ -3522,24 +3522,30 @@ namespace Brumeval
                 Settings.numbers = (Settings.numbers + 1) % 3;
                 changed = true;
             }
+            // Squelettes (specs/squelettes.md) : coupé, les personnages reprennent leur image fixe.
+            if (Btn(new Rect(x2, y, half, rowH), Settings.rigs ? "Animations détaillées : oui" : "Animations détaillées : non", sTab))
+            {
+                Settings.rigs = !Settings.rigs;
+                changed = true;
+            }
             if (changed) Settings.Save();
 
+            y += rowH + gap;
             if (!inGame)
             {
-                y += rowH + gap;
                 GUI.Label(new Rect(a.x, y, a.width, 30), Settings.joyFixed
                     ? "Manette fixe : elle reste en bas à gauche."
                     : "Manette flottante : elle apparaît là où tu poses le pouce, dans la moitié gauche de l'écran.", sSmall);
                 return;
             }
-            if (Btn(new Rect(x2, y, half, rowH), "Sauvegarder", sTab))
+            if (Btn(new Rect(a.x, y, half, rowH), "Sauvegarder", sTab))
             {
                 g.Save();
                 Toast("Partie sauvegardée");
             }
+            if (Btn(new Rect(x2, y, half, rowH), "Écran titre (sauvegarde)", sTab)) g.ToTitle();
             y += rowH + gap;
-            if (Btn(new Rect(a.x, y, half, rowH), "Écran titre (sauvegarde)", sTab)) g.ToTitle();
-            GUI.Label(new Rect(x2, y, half, rowH), "Sauvegarde automatique : changement de carte, chaque minute hors combat, auberge.   " + Database.Version, sSmall);
+            GUI.Label(new Rect(a.x, y, a.width, 30), "Sauvegarde automatique : changement de carte, chaque minute hors combat, auberge.   " + Database.Version, sSmall);
         }
 
         /// Ligne de volume : gros boutons - et + (plus sûrs au pouce qu'une glissière), jauge et pourcentage.

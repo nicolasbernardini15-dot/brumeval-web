@@ -152,6 +152,8 @@ namespace Brumeval
         public int pack;                         // numéro de meute d'un monstre (0 = solitaire)
 
         SpriteRenderer sr, ring, flash;
+        Rig rig;                      // squelette de déformation (specs/squelettes.md)
+        bool rigCast;                 // ce monstre préparait son coup à l'image précédente
         Sprite[] dirSprites;          // bas, haut, gauche, droite
         Sprite[] walk1, walk2;        // images de marche (même ordre), null si les fichiers n'existent pas
         float stepT, lastMoveAt = -10f;
@@ -325,6 +327,8 @@ namespace Brumeval
                 a.flash.color = new Color(1f, 1f, 1f, 0.8f);
                 a.flash.enabled = false;
             }
+            // Squelette : une ligne pour héros et monstres, il suit ensuite tout seul les changements d'image.
+            a.rig = Rig.Attach(a.sr, RigProfils.NomPour(spriteId));
             return a;
         }
 
@@ -1382,17 +1386,25 @@ namespace Brumeval
                 // Flash du monstre touché : sa silhouette à la couleur du flash (blanc, rouge pâle sur le Cerf),
                 // pleine un instant puis en fondu. À la mort : un flash plein, très bref.
                 bool on = team == Team.Enemy && flashT < flashFull + flashFade && (!dead || dying);
-                if (flash.enabled != on) flash.enabled = on;
+                // Squelette actif : c'est lui qui dessine le flash, déformé comme le monstre ; sinon l'ancien flash.
+                bool byRig = rig != null && rig.Affiche;
+                if (flash.enabled != (on && !byRig)) flash.enabled = on && !byRig;
+                Color flashNow = Color.clear;
                 if (on)
                 {
                     if (!halted) flashT += Time.deltaTime;
                     float fa = flashT <= flashFull ? 1f : 1f - (flashT - flashFull) / Mathf.Max(0.01f, flashFade);
                     Color fc = mob.flash;
-                    flash.color = new Color(fc.r, fc.g, fc.b, flashA * Mathf.Clamp01(fa));
-                    flash.sprite = sr.sprite;
-                    flash.flipX = sr.flipX;
-                    flash.sortingOrder = sr.sortingOrder + 1;
+                    flashNow = new Color(fc.r, fc.g, fc.b, flashA * Mathf.Clamp01(fa));
+                    if (!byRig)
+                    {
+                        flash.color = flashNow;
+                        flash.sprite = sr.sprite;
+                        flash.flipX = sr.flipX;
+                        flash.sortingOrder = sr.sortingOrder + 1;
+                    }
                 }
+                if (rig != null) rig.Flash(byRig ? flashNow : Color.clear);
             }
 
             if (tomb != null)
@@ -1429,6 +1441,24 @@ namespace Brumeval
             bool isTarget = L != null && L.target == this;
             ring.enabled = !dead && !leaping && (isLeader || isTarget);
             ring.color = isLeader ? new Color(0.4f, 1f, 0.5f, 0.9f) : new Color(1f, 0.35f, 0.3f, 0.9f);
+
+            // Squelette (specs/squelettes.md) : on lui dit seulement où en est l'acteur ; il se débrouille pour
+            // la marche (il mesure la vitesse) et passe après ce script pour lire l'image et la couleur du jour.
+            if (rig != null)
+            {
+                rig.fige = halted;
+                rig.Direction(facing);
+                if (leaping) rig.Vitesse(Vector2.zero);     // en l'air, on ne marche pas
+                RigEtat e = RigEtat.Repos;
+                if (dead) e = RigEtat.Mort;
+                else if (pose == PoseStrike) e = RigEtat.Frappe;
+                else if (pose == PoseArmed) e = RigEtat.Arme;
+                else if (casting) e = mob != null ? RigEtat.Arme : RigEtat.Incantation;
+                // Monstre : la fin de sa préparation, s'il n'a pas été étourdi, c'est son coup qui part.
+                else if (mob != null && rigCast && Time.time >= stunUntil) e = RigEtat.Frappe;
+                rigCast = mob != null && casting && !dead;
+                rig.Etat(e, poseAmount);
+            }
         }
 
         /// Fait avancer le cycle de marche d'un héros. « moved » = distance parcourue pendant cette image.
@@ -3624,6 +3654,12 @@ namespace Brumeval
             hitDmg = dmg;
             lastHurtAt = Time.time;
             flashUntil = Time.time + Feel.HeroFlash;
+            if (rig != null && cls != null)
+            {
+                // Squelette : le héros accuse le coup (les monstres le font dans React).
+                rig.Etat(RigEtat.Touche);
+                rig.Impulsion(hitDir, 1f);
+            }
             ShowNumber(dmg, isCrit);
             if (team == Team.Enemy && src != null && !src.dead && src.team != team)
             {
@@ -3730,6 +3766,12 @@ namespace Brumeval
             float tilt = !lead ? 0f : (kind == Feel.KindUlt ? Feel.TiltUlt : (crit || heavy ? Feel.TiltHeavy : Feel.TiltLight));
             reactTilt = tilt * (dir.x >= 0f ? -1f : 1f);
             reactT = 0f;
+            if (rig != null)
+            {
+                // Squelette : écrasement bref et recul amorti du haut du corps, plus marqués sur un coup fort.
+                rig.Etat(RigEtat.Touche);
+                rig.Impulsion(dir, lead ? (crit || heavy ? 1.4f : 1f) : 0.5f);
+            }
             // Recul : divisé par le poids, plafonné. Il partira à la fin de l'arrêt sur image (voir Update).
             if (mob.weight > 0f && !Rooted)
             {

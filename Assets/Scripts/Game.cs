@@ -67,6 +67,7 @@ namespace Brumeval
         public static bool hitStop = true;                 // arrêt sur image à l'impact
         public static bool fxLow;                          // effets réduits (moitié moins de particules)
         public static int numbers;                         // chiffres de dégâts : 0 = tous, 1 = les miens, 2 = aucun
+        public static bool rigs = true;                    // animations détaillées (squelettes, specs/squelettes.md)
         public static readonly string[] ShakeNames = { "Secousses : non", "Secousses : douces", "Secousses : normales" };
         public static readonly string[] NumberNames = { "Chiffres de dégâts : tous", "Chiffres de dégâts : les miens", "Chiffres de dégâts : aucun" };
 
@@ -83,6 +84,9 @@ namespace Brumeval
             hitStop = PlayerPrefs.GetInt(Prefix + "arret_image", 1) == 1;
             fxLow = PlayerPrefs.GetInt(Prefix + "effets_reduits", 0) == 1;
             numbers = Mathf.Clamp(PlayerPrefs.GetInt(Prefix + "chiffres", 0), 0, 2);
+            // Nouvelle clé : absente d'anciens réglages, elle vaut « oui ».
+            rigs = PlayerPrefs.GetInt(Prefix + "animations_detaillees", 1) == 1;
+            Rig.Actif = rigs;
         }
 
         public static void Save()
@@ -95,6 +99,8 @@ namespace Brumeval
             PlayerPrefs.SetInt(Prefix + "arret_image", hitStop ? 1 : 0);
             PlayerPrefs.SetInt(Prefix + "effets_reduits", fxLow ? 1 : 0);
             PlayerPrefs.SetInt(Prefix + "chiffres", numbers);
+            PlayerPrefs.SetInt(Prefix + "animations_detaillees", rigs ? 1 : 0);
+            Rig.Actif = rigs;
             PlayerPrefs.Save();
         }
 

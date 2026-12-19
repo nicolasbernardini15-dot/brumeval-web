@@ -859,6 +859,7 @@ namespace Brumeval
             if (art != null) { sr.sprite = art; top = 0.95f; }
             else { sr.sprite = Art.Get("pnj_" + d.id, Shape.Disc, d.color); go.transform.localScale = Vector3.one * 0.9f; }
             sr.sortingOrder = 2000 - Mathf.RoundToInt(pos.y * 10f);
+            Rig.Attach(sr, RigProfils.NomPour("pnj_" + d.id));      // squelette : le PNJ respire (specs/squelettes.md)
             Art.WorldText(go.transform, d.name, new Color(0.85f, 0.88f, 1f), 0.26f, new Vector3(0, top + 0.2f, 0));
             n.marker = Art.WorldText(go.transform, "", Color.yellow, 0.6f, new Vector3(0, top + 0.7f, 0));
             return n;
