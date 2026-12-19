@@ -44,6 +44,7 @@ namespace Brumeval
         public float mistUntil;                 // Dernière brume : intouchable et à demi transparent
         float nextBasicBonus;                   // Vent de lande : bonus du prochain coup de base
         float mistReadyAt, barkReadyAt, trailReadyAt;
+        float lanternReadyAt;                   // chapitre 1 : Lanterne sourde, prochaine onde possible
         bool mistNow;                           // le coup en cours déclenche la Dernière brume
         int volleyLeft;                         // Repli de chasse : carreaux triples restants
         float volleyUntil;
@@ -477,6 +478,29 @@ namespace Brumeval
                 g.Damage(this, f, power);
             }
             Fx.Ring(c, Database.EncrierRadius, Faded(new Color(0.5f, 0.7f, 1f, 0.5f), AspFx), 0.25f);
+        }
+
+        /// Chapitre 1, Lanterne sourde : toutes les 6 s, le coup de base qui touche libère une onde de lumière au
+        /// point d'impact (la cible, sinon devant le héros) : « aspV » de l'attaque aux ennemis à 2 cases, ébranlés
+        /// 2 s (aussi les monstres ordinaires, sans étourdir). Un coup qui ne touche personne garde la charge
+        /// (BasicLanded n'est appelé que si le coup a touché).
+        void AspLanterne(Actor t)
+        {
+            if (aspect == null || !Asp("asp_lanterne_sourde") || Time.time < lanternReadyAt) return;
+            lanternReadyAt = Time.time + Database.LanterneEvery;
+            var g = Game.I;
+            Vector2 c = t != null ? t.Pos : Pos + atkDir * 0.8f;
+            var foes = g.Foes(this);
+            for (int k = 0; k < foes.Count; k++)
+            {
+                var f = foes[k];
+                if (f == null || f.dead || (f.Pos - c).sqrMagnitude > Database.LanterneRadius * Database.LanterneRadius) continue;
+                // Nature « explosion » : ne déclenche ni la Mèche ni une autre onde.
+                g.Damage(this, f, aspV, Database.SfxHit, false, Feel.KindBlast);
+                if (!f.dead) f.Unsettle(Database.LanterneShake);
+            }
+            Fx.Wave(c, Database.LanterneRadius, Faded(new Color(1f, 0.85f, 0.45f, 0.6f), AspFx), 0.4f);
+            g.CombatSfx(Database.SfxLanterne, "mort_eclatement", this);
         }
 
         // ------------------------------------------------------------------ compétences

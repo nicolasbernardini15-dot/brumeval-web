@@ -164,6 +164,9 @@ namespace Brumeval
         public static void Load(string id, char spawn)
         {
             var g = Game.I;
+            // Chapitre 1 : pendant la nuit bleue (ou un combat refait du Passeur), le village est sa carte de nuit.
+            g.ResolveMap(ref id, ref spawn);
+            g.HeldReset();
             if (root != null) Object.Destroy(root);
             g.mobs.Clear();
             g.npcs.Clear();
@@ -257,7 +260,8 @@ namespace Brumeval
                     PropDef pd;
                     if ((map.propCells.TryGetValue(MapDef.CellKey(x, row), out pid) || map.props.TryGetValue(c, out pid)) && Database.Props.TryGetValue(pid, out pd))
                     {
-                        var prop = Prop.Create(pd, p, g.flags.Contains(pd.flag));
+                        // Un brasier (Salle de l'Œil) est allumé à chaque chargement : son état n'est jamais sauvegardé.
+                        var prop = Prop.Create(pd, p, pd.kind == Database.PropBrazier || g.flags.Contains(pd.flag));
                         prop.transform.SetParent(root.transform, true);
                         g.props.Add(prop);
                     }
@@ -270,8 +274,11 @@ namespace Brumeval
                         g.npcs.Add(n);
                     }
                     else if (map.mobs.TryGetValue(c, out eid)
-                             && (map.packs == null || Database.Monsters[eid].boss))
+                             && (map.packs == null || Database.Monsters[eid].boss)
+                             && !(Database.Monsters[eid].boss && g.BossHeld(Database.Monsters[eid], p, spawn)))
                     {
+                        // Chapitre 1 : un boss peut attendre (le Passeur sort de l'étang quand les meutes tombent ;
+                        // l'Avaleuse ne revient que si l'on arrive par l'escalier de la chapelle) : voir Game.BossHeld.
                         // Carte à meutes : la grille ne place plus que les boss (voir plus bas).
                         // Bêta 0.14 : un boss déjà vaincu revient lui aussi à chaque retour sur sa carte, pour
                         // qu'on puisse le refaire. L'histoire ne regarde que la liste « bosses » (Game.Cond) :
@@ -291,6 +298,9 @@ namespace Brumeval
                     var pack = map.packs[k];
                     MonsterDef md;
                     if (pack == null || pack.cells == null || !Database.Monsters.TryGetValue(pack.mob, out md)) continue;
+                    // Chapitre 1 : pas de meute pendant un combat refait du Passeur, ni celles déjà vaincues avant une
+                    // défaite dans la Salle de l'Œil.
+                    if (g.PackSkipped(map, k)) continue;
                     // Bêta 0.9 : environ une meute sur trois a un chef d'élite (le premier membre placé), avec un
                     // trait tiré au hasard. Pas d'élite tant que le héros contrôlé est de niveau 1.
                     var lead = g.Leader;
@@ -319,6 +329,7 @@ namespace Brumeval
                 }
             }
 
+            g.PacksPlaced();
             // Repère visible sur chaque sortie : flèche lumineuse au sol, et nom de la destination quand on approche.
             foreach (var kv in exitAcc)
             {
@@ -346,37 +357,90 @@ namespace Brumeval
             BuildAreas();
             BuildMiniMap();
             g.mapId = id;
-            // Le phare rallumé (fin de la démo) : sa flamme bleue brille au-dessus d'Orso.
-            if (g.Cond("quest:" + Database.ChapterEndQuest))
-            {
-                for (int i = 0; i < g.npcs.Count; i++)
-                    if (g.npcs[i].def.id == Database.LighthouseNpc) BlueLight(g.npcs[i].Pos);
-            }
+            // Le phare rallumé : sa flamme bleue (flamme mère rapportée), puis dorée (fin du chapitre) brille au-dessus
+            // d'Orso ; à la fin du chapitre, une lumière bleue lui répond au nord.
+            lighthouse = null;
+            northLight = null;
+            if (g.Cond("quest:q_avaleuse")) Lighthouse(g.Cond("quest:" + Database.ChapterEndQuest));
+            if (g.Cond("quest:" + Database.ChapterEndQuest)) NorthLight();
             PlaceChest();
             g.PlaceParty(spawnPos);
             g.RefreshMarkers();
             g.OnMapReady();             // portail de ville : il se redresse là où il doit être sur cette carte
         }
 
-        /// Flamme bleue du phare rallumé, au-dessus du gardien : elle brûle, mais elle ne chauffe pas.
-        public static void BlueLight(Vector2 keeper)
+        // Flamme du phare au-dessus du gardien (chapitre 1 : bleue, puis dorée) et lumière qui répond au nord.
+        static SpriteRenderer lighthouse, lighthouseHalo, northLight;
+        static readonly Color BlueFlame = new Color(0.45f, 0.7f, 1f, 1f), BlueHalo = new Color(0.35f, 0.6f, 1f, 0.55f);
+        static readonly Color GoldFlame = new Color(1f, 0.82f, 0.45f, 1f), GoldHalo = new Color(1f, 0.75f, 0.35f, 0.6f);
+        const float NorthUp = 0.6f, NorthLeft = 5f;     // la lumière du nord : en haut de la carte, un peu à gauche du phare
+
+        /// Flamme du phare rallumé, au-dessus du gardien. Bleue : elle brûle, mais elle ne chauffe pas. Dorée : la
+        /// braise d'Ancel l'a remplacée. Sur une carte sans gardien, rien.
+        public static void Lighthouse(bool gold)
         {
             if (root == null) return;
-            var go = new GameObject("phare bleu");
+            var g = Game.I;
+            Npc keeper = null;
+            for (int i = 0; i < g.npcs.Count; i++)
+                if (g.npcs[i].def.id == Database.LighthouseNpc) { keeper = g.npcs[i]; break; }
+            if (keeper == null) return;
+            if (lighthouse == null)
+            {
+                var go = new GameObject("phare");
+                go.transform.SetParent(root.transform, true);
+                go.transform.position = new Vector3(keeper.Pos.x, keeper.Pos.y + 2.1f, 0f);
+                var halo = new GameObject("lueur");
+                halo.transform.SetParent(go.transform, false);
+                halo.transform.localScale = new Vector3(5f, 5f, 1f);
+                lighthouseHalo = halo.AddComponent<SpriteRenderer>();
+                lighthouseHalo.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
+                lighthouseHalo.sortingOrder = 5400;
+                lighthouse = go.AddComponent<SpriteRenderer>();
+                var art = Art.Single("flamme_balise", 1.3f);
+                lighthouse.sprite = art != null ? art : Art.Get("fx_flamme", Shape.Diamond, Color.white, false);
+                lighthouse.sortingOrder = 5401;
+            }
+            lighthouse.color = gold ? GoldFlame : BlueFlame;
+            lighthouseHalo.color = gold ? GoldHalo : BlueHalo;
+            Fx.Ring(lighthouse.transform.position, 6f, gold ? new Color(1f, 0.8f, 0.4f, 0.6f) : new Color(0.4f, 0.65f, 1f, 0.6f), 1.5f);
+        }
+
+        /// Très loin au nord, au-dessus de la brume, une lumière bleue répond au phare (fin du chapitre 1).
+        public static void NorthLight()
+        {
+            if (root == null || northLight != null || lighthouse == null) return;
+            Vector3 at = lighthouse.transform.position;
+            var go = new GameObject("lumiere du nord");
             go.transform.SetParent(root.transform, true);
-            go.transform.position = new Vector3(keeper.x, keeper.y + 2.1f, 0f);
-            var halo = new GameObject("lueur");
-            halo.transform.SetParent(go.transform, false);
-            halo.transform.localScale = new Vector3(5f, 5f, 1f);
-            var hr = halo.AddComponent<SpriteRenderer>();
-            hr.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
-            hr.color = new Color(0.35f, 0.6f, 1f, 0.55f);
-            hr.sortingOrder = 5400;
+            go.transform.position = new Vector3(Mathf.Max(1f, at.x - NorthLeft), H - 1 + NorthUp, 0f);
+            go.transform.localScale = new Vector3(1.6f, 1.6f, 1f);
+            northLight = go.AddComponent<SpriteRenderer>();
+            northLight.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
+            northLight.color = new Color(0.4f, 0.65f, 1f, 0.85f);
+            northLight.sortingOrder = 5402;
+            Fx.Ring(go.transform.position, 2.5f, new Color(0.5f, 0.75f, 1f, 0.7f), 1.2f);
+        }
+
+        /// Image facultative posée sur la carte à une case (l'œil du mur qui s'ouvre, phase 2 du Veilleur). Sans
+        /// l'image : un halo violet.
+        public static void PlaceFx(string sprite, int x, int row, float size)
+        {
+            if (root == null) return;
+            var go = new GameObject("decor " + sprite);
+            go.transform.SetParent(root.transform, true);
+            go.transform.position = CellPos(x, row) + new Vector2(0f, 0.5f);
             var sr = go.AddComponent<SpriteRenderer>();
-            var art = Art.Single("flamme_balise", 1.3f);
-            sr.sprite = art != null ? art : Art.Get("fx_flamme", Shape.Diamond, Color.white, false);
-            sr.color = new Color(0.45f, 0.7f, 1f, 1f);
-            sr.sortingOrder = 5401;
+            var art = Art.Single(sprite, size);
+            if (art != null) sr.sprite = art;
+            else
+            {
+                sr.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
+                sr.color = new Color(0.7f, 0.4f, 1f, 0.75f);
+                go.transform.localScale = new Vector3(size * 1.4f, size * 1.8f, 1f);
+            }
+            sr.sortingOrder = Fx.GroundOrder + 2;
+            Fx.Ring(go.transform.position, size, new Color(0.75f, 0.45f, 1f, 0.6f), 0.8f);
         }
 
         /// Coffre de l'auberge : posé sur la première case libre près de l'aubergiste (Database.ChestSpots), sans
@@ -722,7 +786,7 @@ namespace Brumeval
 
         public Vector2 Pos { get { return transform.position; } }
 
-        bool IsFlame { get { return def.kind == Database.PropBeacon || def.kind == Database.PropFire; } }
+        bool IsFlame { get { return def.kind == Database.PropBeacon || def.kind == Database.PropFire || def.kind == Database.PropBrazier; } }
 
         public static Prop Create(PropDef d, Vector2 pos, bool isLit)
         {
@@ -835,6 +899,8 @@ namespace Brumeval
                 if (lit) body.transform.localScale = new Vector3(1f + 0.05f * beat, 1f + 0.1f * (1f - beat), 1f);
             }
             else if (def.kind == Database.PropChest) glow.color = new Color(tone.r, tone.g, tone.b, lit ? 0.12f : 0.3f + 0.25f * beat);
+            // Pierre d'Écho : lueur bleue avant la lecture, ambrée après (les mots ont été reliés).
+            else if (def.kind == Database.PropEcho) glow.color = lit ? new Color(Warm.r, Warm.g, Warm.b, 0.22f + 0.1f * beat) : new Color(Cold.r, Cold.g, Cold.b, 0.35f + 0.3f * beat);
             else glow.color = new Color(Hint.r, Hint.g, Hint.b, lit ? 0.15f : 0.25f + 0.25f * beat);
 
             var L = g.Leader;

@@ -229,6 +229,11 @@ namespace Brumeval
         float crustUntil;
         string customName = "";
         Vector2[] rainSpots;
+        // --- Chapitre 1 : éveil d'un boss (messages, cri), résistance et noir complet (le Veilleur sans visage),
+        // cris d'alerte des Échos (la 1re fois, puis une fois sur trois).
+        bool bossWoke, resisting, darkSaid;
+        float engagedAt;
+        int resistCount, alertCount;
         static readonly Color SummonTint = new Color(0.78f, 0.6f, 1f);
         static readonly Color FuseTint = new Color(1f, 0.45f, 0.35f);
         static readonly Color SpitTint = new Color(1f, 0.7f, 0.35f);
@@ -274,6 +279,12 @@ namespace Brumeval
 
         /// Vrai quand l'image d'un monstre mort a fini de s'effacer (il peut être réutilisé pour une invocation).
         public bool Gone { get { return dead && !dying; } }
+
+        /// Hauteur de la tête au-dessus des pieds, en cases (bulles des Échos).
+        public float HeadHeight { get { return halfH; } }
+
+        /// Chapitre 1 : le Veilleur sans visage résiste (une attaque spéciale sur trois annulée, brasiers rallumés).
+        public bool Resisting { get { return resisting; } }
 
         /// Élite « Enracinée » (Grand Tourbier) : ni recul, ni étourdissement.
         public bool Rooted { get { return elite && eliteTrait == Database.TraitRooted; } }
@@ -898,6 +909,8 @@ namespace Brumeval
             // Bêta 0.14 : un monstre vaincu ne revient plus tout seul. La carte se repeuple (boss compris) quand
             // le groupe la quitte et y revient : World.Load la reconstruit entièrement.
             if (dead) return;
+            // Chapitre 1 : un monstre immobile (Œil de brume) n'est jamais déplacé par un coup, un bond ou un grappin.
+            if (mob != null && mob.speed <= 0f) knock = Vector2.zero;
 
             if (team == Team.Party) mp = Mathf.Min(maxMp, mp + maxMp * 0.012f * Time.deltaTime);
             if (Time.time < g.freezeUntil) return;          // arrêt sur image à l'impact
@@ -1902,7 +1915,10 @@ namespace Brumeval
                     eliteSeen = true;
                     g.Sfx(Feel.SfxEliteShow, null);
                 }
+                // Chapitre 1 : le premier Écho de la meute qui repère crie (une fois par visite).
+                if (target != null && !mob.boss) g.EchoPackCry(this);
             }
+            if (target != null && mob.boss && !bossWoke) BossWoke();
 
             if (target == null)
             {
@@ -1956,6 +1972,8 @@ namespace Brumeval
             if (mob.boss)
             {
                 if (!phase2 && hp < maxHp * mob.phase2At) EnterPhase2();
+                // Chapitre 1 : résistance du Veilleur, sous 25 % de ses PV ou au bout de 100 s de combat.
+                if (mob.resistAt > 0f && !resisting && (hp < maxHp * mob.resistAt || (mob.resistTime > 0f && Time.time - engagedAt >= mob.resistTime))) StartResist();
                 // Le Cerf garde son combat d'origine (piétinement, charge) ; les boss du Marais ont leurs « skills ».
                 if (mob.skills == null && Time.time > nextSpecial && BossSpecial(d)) return;
             }
@@ -2205,6 +2223,7 @@ namespace Brumeval
             castTilt = 0f;
             nextAttack = Time.time + MobInterval() + mob.windup;
             if ((t.Pos - Pos).sqrMagnitude > 0.01f) facing = (t.Pos - Pos).normalized;
+            if (mob.alertBasic) TryAlert();         // chapitre 1 : le Cirier crie « Pas là ! » avant son jet
             yield return WindUp(mob.windup);
             if (!winding) { casting = false; yield break; }
             winding = false;
@@ -2271,8 +2290,26 @@ namespace Brumeval
                     skillAt[i] = Time.time + 2f;
                     continue;
                 }
+                // Chapitre 1 : le mouchage vise le brasier allumé le plus proche ; plus de brasier, ou la résistance
+                // (les brasiers se sont rallumés seuls) : il fait autre chose.
+                Prop brazier = null;
+                if (s.kind == Database.SkSnuff)
+                {
+                    brazier = resisting ? null : Game.I.NearestLitBrazier(Pos);
+                    if (brazier == null) { skillAt[i] = Time.time + 2f; continue; }
+                }
+                // Noir complet : ses attaques spéciales reviennent 25 % plus vite.
+                if (Dark) every /= Database.DarkHaste;
                 skillAt[i] = Time.time + every;
+                // Résistance : une attaque spéciale sur trois est annulée, il hésite 2 s.
+                if (resisting && ++resistCount % Database.ResistEvery == 0)
+                {
+                    nextSpecial = Time.time + Database.ResistHesitate + Database.SkillGap;
+                    StartCoroutine(Hesitate());
+                    return true;
+                }
                 nextSpecial = Time.time + s.delay + Database.SkillGap;
+                if (s.alert) TryAlert();
                 switch (s.kind)
                 {
                     case Database.SkCone: StartCoroutine(MobCone(s)); break;
@@ -2280,6 +2317,7 @@ namespace Brumeval
                     case Database.SkSummon: StartCoroutine(MobSummon(s)); break;
                     case Database.SkRush: StartCoroutine(MobRush(s)); break;
                     case Database.SkDive: StartCoroutine(MobDive(s)); break;
+                    case Database.SkSnuff: StartCoroutine(MobSnuff(s, brazier)); break;
                     default: StartCoroutine(MobRain(s)); break;
                 }
                 return true;
@@ -2603,6 +2641,8 @@ namespace Brumeval
             pack = 0;
             target = caller != null ? caller.target : null;
             Fx.Ring(pos, 0.9f, new Color(mob.color.r, mob.color.g, mob.color.b, 0.6f), 0.35f);
+            // Chapitre 1 : les armures appelées par le Veilleur crient elles aussi (les follets et les Éteignoirs, non).
+            if (mob.echoCry.Length > 0) Game.I.EchoSay(this, mob.echoCry, false);
         }
 
         /// Aggro de meute : les membres de la même meute encore sans cible, à moins de 5 cases, attaquent « who ».
@@ -2704,6 +2744,93 @@ namespace Brumeval
             Fx.Ring(Pos, 3f, new Color(1f, 0.3f, 0.2f, 0.5f), 0.5f);
             g.Shake(0.2f);
             g.Sfx(mob.sfxPhase2.Length > 0 ? mob.sfxPhase2 : "boss_phase", "boss_phase");
+            // Chapitre 1 : sa voix (Écho), et l'œil du mur qui s'ouvre (Salle de l'Œil).
+            if (mob.echoPhase2.Length > 0) g.EchoSay(this, mob.echoPhase2, true);
+            if (mob.phase2Fx.Length > 0 && mob.phase2FxCell != null && mob.phase2FxCell.Length >= 2) World.PlaceFx(mob.phase2Fx, mob.phase2FxCell[0], mob.phase2FxCell[1], 3f);
+        }
+
+        // ------------------------------------------------------------------ chapitre 1 : éveil, résistance, mouchage
+
+        /// Noir complet : tous les brasiers sont éteints et le Veilleur ne résiste pas encore.
+        bool Dark { get { return mob != null && mob.resistAt > 0f && bossWoke && !resisting && Game.I.LitBraziers() == 0; } }
+
+        /// Un boss engage le combat : son message (ou celui d'un combat refait), son cri d'Écho, l'astuce des brasiers.
+        void BossWoke()
+        {
+            bossWoke = true;
+            engagedAt = Time.time;
+            var g = Game.I;
+            if (g.bosses.Contains(mob.id) && mob.refightMsg.Length > 0) g.hud.ToastGold(mob.refightMsg, 3.5f);
+            else if (!mob.wakeOnClear && mob.wakeMsg.Length > 0) g.hud.ToastGold(mob.wakeMsg, 4f);
+            if (mob.echoCry.Length > 0) g.EchoSay(this, mob.echoCry, true);
+            if (mob.resistAt > 0f) g.TipOnce(Database.TipBrazier);
+        }
+
+        /// Cri d'alerte d'un Écho, juste avant son attaque annoncée : la première fois, puis une fois sur trois.
+        /// Une fois traduit, c'est un conseil de combat (le Sonneur : « Rentrez ! » = l'abri est sous la cloche).
+        void TryAlert()
+        {
+            if (mob == null || mob.echoAlert.Length == 0) return;
+            alertCount++;
+            if (alertCount == 1 || alertCount % Mathf.RoundToInt(Database.EchoAlertEvery) == 0) Game.I.EchoSay(this, mob.echoAlert, mob.boss);
+        }
+
+        /// La résistance : sous 25 % de ses PV ou au bout de 100 s, les brasiers se rallument seuls et il hésite
+        /// une attaque spéciale sur trois. Elle ne se déclenche qu'une fois.
+        void StartResist()
+        {
+            resisting = true;
+            var g = Game.I;
+            g.hud.ToastGold(Database.ResistMsg, 3.5f);
+            g.hud.ToastGold(Database.RelightMsg, 3.5f);
+            Fx.Text(Pos + Vector2.up * 0.7f, Database.ResistMsg, new Color(0.75f, 0.88f, 1f), Feel.TextBig);
+            Fx.Ring(Pos, 3.5f, new Color(1f, 0.85f, 0.5f, 0.55f), 0.7f);
+            g.RelightBraziers();
+            g.Sfx(Database.SfxResist, "boss_phase");
+            if (mob.echoPhase3.Length > 0) g.EchoSay(this, mob.echoPhase3, true);
+        }
+
+        /// Une attaque annulée par la résistance : il s'arrête 2 s, ébranlé (+10 % de dégâts subis).
+        IEnumerator Hesitate()
+        {
+            casting = true;
+            castTint = Color.white;
+            castSx = 0.96f;
+            castSy = 0.96f;
+            castTilt = -6f;
+            Fx.Text(Pos + Vector2.up * 0.6f, "Il hésite…", new Color(0.8f, 0.9f, 1f), Feel.TextBig);
+            Unsettle(Database.ResistHesitate);
+            yield return Wait(Database.ResistHesitate);
+            castTilt = 0f;
+            casting = false;
+        }
+
+        /// Mouchage : il se tourne vers le brasier, une ligne bleue relie sa lanterne au brasier pendant l'annonce
+        /// (il ne bouge pas : fenêtre pour frapper), puis le brasier s'éteint.
+        IEnumerator MobSnuff(MobSkill s, Prop b)
+        {
+            var g = Game.I;
+            casting = true;
+            castTint = SummonTint;
+            castSx = 1f;
+            castSy = 1.06f;
+            castTilt = 0f;
+            Vector2 to = b.Pos - Pos;
+            if (to.sqrMagnitude > 0.01f) facing = to.normalized;
+            g.CombatSfx(s.sfx, null, null);
+            Fx.Beam(Pos + Vector2.up * 0.4f, b.Pos + Vector2.up * 0.5f, 0.12f, new Color(0.45f, 0.65f, 1f, 0.85f), s.delay);
+            g.hud.Toast("Il souffle un brasier !");
+            if (mob.echoSnuff.Length > 0) g.EchoSay(this, mob.echoSnuff, true);
+            yield return Wait(s.delay);
+            if (!resisting) g.SnuffBrazier(b);
+            if (!resisting && !darkSaid && g.LitBraziers() == 0)
+            {
+                // Noir complet, une fois par combat.
+                darkSaid = true;
+                g.hud.ToastGold("Dans le noir, il s'emballe !", 3.5f);
+                Fx.Text(Pos + Vector2.up * 0.7f, "Dans le noir, il s'emballe !", new Color(0.6f, 0.75f, 1f), Feel.TextBig);
+            }
+            casting = false;
         }
 
         /// Choisit et lance une attaque spéciale. Renvoie faux si la cible est trop loin pour l'une comme pour l'autre.
@@ -2884,6 +3011,7 @@ namespace Brumeval
         float MobInterval()
         {
             if (elite && eliteTrait == Database.TraitEnrage && hp < maxHp * Database.EliteEnrageAt) return interval * Database.EliteEnrageInterval;
+            if (Dark) return interval / Database.DarkHaste;     // chapitre 1 : dans le noir complet, il s'emballe
             return interval;
         }
 
@@ -3061,6 +3189,7 @@ namespace Brumeval
                 GainSkillXp(bi, whole);
             }
             AspBasicLanded(bi, t, hitPower);        // Encrier sans fond
+            AspLanterne(t);                         // chapitre 1 : Lanterne sourde
             if (dealt <= 0f) return;
             if (Step(bi, "trait_lumineux", Database.SkillStep1))
             {
@@ -3717,7 +3846,10 @@ namespace Brumeval
                     if (target == null || want == Game.I.Leader || (target.cls != null && target.cls.support)) target = want;
                 }
                 AlertPack(target != null ? target : src);   // un membre est frappé : toute la meute attaque
+                if (!mob.boss) Game.I.EchoPackCry(this);    // chapitre 1 : un Écho frappé le premier crie aussi
             }
+            // Chapitre 1 : Dernier passage (aspect) : un héros qui tomberait près du porteur se relève aussitôt.
+            if (hp <= 0f && cls != null && Game.I.AspPassage(this)) return true;
             if (hp <= 0f) { Die(); return true; }
             if (Rooted)
             {
@@ -3728,7 +3860,7 @@ namespace Brumeval
                     crustStep = quarter;
                     crustUntil = Time.time + Database.CrustTime;
                     Guard(Database.CrustTime, Database.CrustGuard);
-                    Fx.Text(Pos + Vector2.up * 0.5f, "Carapace de vase", new Color(0.85f, 0.7f, 0.5f), Feel.TextNote);
+                    Fx.Text(Pos + Vector2.up * 0.5f, mob.crustText, new Color(0.85f, 0.7f, 0.5f), Feel.TextNote);
                     Fx.Ring(Pos, 1.4f, new Color(CrustTint.r, CrustTint.g, CrustTint.b, 0.6f), 0.3f);
                 }
             }
@@ -3890,6 +4022,8 @@ namespace Brumeval
                 flashA = 1f;
                 DeathFx();
                 if (label != null) label.SetActive(false);
+                // Chapitre 1 : le dernier mot d'un Écho (« Je rentre. »), à l'endroit où il se défait.
+                if (!summoned && !noReward && mob.echoDeath.Length > 0) Game.I.EchoSay(this, mob.echoDeath, mob.boss);
                 Game.I.OnKill(this);
                 // Ses invoqués s'éteignent avec lui : c'est lui qu'il fallait viser.
                 var all = Game.I.mobs;
@@ -3994,6 +4128,8 @@ namespace Brumeval
             casting = false;
             skillAt = null;
             addsDone = 0;
+            bossWoke = resisting = darkSaid = false;
+            resistCount = alertCount = 0;
             crustStep = 0;
             crustUntil = 0f;
             reactT = 10f;
