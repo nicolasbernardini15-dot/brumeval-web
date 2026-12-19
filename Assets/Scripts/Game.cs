@@ -24,6 +24,9 @@ namespace Brumeval
         public List<string> skSeen = new List<string>();        // compétences débloquées déjà regardées dans le menu
         // Ajouté en bêta 0.8 : les 6 emplacements d'équipement (ordre de Database.Eq…). Absent d'une ancienne
         // sauvegarde : on relit alors « weapon » et « armor », qui restent écrits pour les versions précédentes.
+        // Bêta 0.14 : 8 emplacements (les 6 d'avant dans le même ordre, puis Anneau 1 et Anneau 2). Une
+        // sauvegarde à 6 emplacements se lit telle quelle : son ancien bijou va à l'Amulette ou à l'Anneau 1
+        // selon son type (voir Game.ReadGear).
         public string[] gear;
     }
 
@@ -62,16 +65,15 @@ namespace Brumeval
         public List<string> codexIds = new List<string>();
         public List<int> codexQ = new List<int>();
         public int legPity;
-        // Encyclopédie : monstres rencontrés (et élites nommées « id:nom ») avec leurs victoires (0 = rencontré
-        // seulement), bases et objets fixes obtenus avec leurs raretés (1 commun, 2 magique, 4 rare,
-        // 8 légendaire), aspects vus, PNJ rencontrés, entrées pas encore regardées (« m:loup », « i:hache_fer »…).
+        // Encyclopédie : victoires par monstre (et par élite nommée « id:nom »), bases et objets fixes déjà
+        // obtenus avec leurs raretés (1 commun, 2 magique, 4 rare, 8 légendaire). Simple information sur les
+        // fiches : depuis la bêta 0.14, l'encyclopédie montre tout dès le début. Les champs « encAspSeen »,
+        // « encNpcs » et « encNew » de la 0.13 (découverte progressive, points dorés) ne sont plus ni écrits ni
+        // lus : JsonUtility ignore un champ inconnu, une sauvegarde 0.13 se charge donc sans rien perdre.
         public List<string> encMobIds = new List<string>();
         public List<int> encMobKills = new List<int>();
         public List<string> encItemIds = new List<string>();
         public List<int> encItemMask = new List<int>();
-        public List<string> encAspSeen = new List<string>();
-        public List<string> encNpcs = new List<string>();
-        public List<string> encNew = new List<string>();
     }
 
     /// Réglages du joueur, enregistrés à part de la sauvegarde (ils survivent à une nouvelle partie).
@@ -181,8 +183,11 @@ namespace Brumeval
         public float playTime;
         public int kills;
 
-        // Boss en plein combat (null sinon) : barre de boss, musique, pas de retour des monstres ordinaires.
+        // Boss en plein combat (null sinon) : barre de boss, musique.
         public Actor bossActive;
+        // Objet au sol que le bouton « Ramasser » prendrait (null sinon) : réglé par l'interface à chaque image.
+        public GroundLoot pickAim;
+        public bool pickKeyHeld;            // la touche d'attaque vient de ramasser et n'a pas encore été relâchée
 
         // Prochain objectif de la quête principale (flèche au bord de l'écran, point sur la mini-carte).
         public bool objValid;
@@ -209,7 +214,7 @@ namespace Brumeval
         int upCount;
         float upFlushAt;
         const int SaveVersion = 2;
-        const int FileVersion = 6;          // version du fichier de sauvegarde (SaveData.fileVer) : 5 = bêta 0.11, 6 = bêta 0.13
+        const int FileVersion = 7;          // version du fichier de sauvegarde (SaveData.fileVer) : 5 = bêta 0.11, 6 = bêta 0.13, 7 = bêta 0.14 (8 emplacements)
         const int LegendFileVersion = 6;    // avant cette version : conversion des légendaires et de l'encyclopédie, une fois
         const int ScrollFileVersion = 3;    // à partir de cette version, les parchemins de départ ont déjà été donnés
 
@@ -510,7 +515,6 @@ namespace Brumeval
                 if (!modal) CheckTips();
                 FlushSkillUps();
                 UpdateCombatState();
-                if (!modal) EncTick();      // encyclopédie : monstres qui engagent ou passent près du héros
                 // Sauvegarde automatique : toutes les 60 s, jamais en plein combat ni pendant un fondu.
                 if (!busy && !wiping && !inCombat && Time.unscaledTime >= nextAutoSave) Save();
             }
@@ -535,8 +539,11 @@ namespace Brumeval
             if (InputBridge.Down(GKey.Skill3)) L.UseSlot(Database.SlotUlt, aim);
             if (InputBridge.Down(GKey.Potion)) UsePotion();
             if (InputBridge.Down(GKey.Dodge)) DoMobility();
-            // Près d'un PNJ ou du coffre, la touche d'attaque sert aussi à parler ou à ouvrir (comme le gros
-            // bouton) ; E parle ou ouvre toujours.
+            // Près d'un PNJ, du coffre ou d'un objet au sol, la touche d'attaque sert aussi à parler, à ouvrir ou
+            // à ramasser (comme le gros bouton) ; E parle, ouvre ou ramasse toujours.
+            // Espace vient de ramasser : tant que la touche reste enfoncée, elle ne donne pas un coup dans le vide.
+            if (!InputBridge.Held(GKey.Attack)) pickKeyHeld = false;
+            else if (hud.ActionMode == Hud.ActPick && InputBridge.Down(GKey.Attack)) pickKeyHeld = true;
             if (InputBridge.Down(GKey.Interact) || (hud.ActionMode != Hud.ActAttack && InputBridge.Down(GKey.Attack))) DoAction();
             // Bêta 0.12 : Échap ouvre les Réglages, I et C le Sac (inventaire et équipement réunis), K les Compétences.
             if (InputBridge.Down(GKey.Menu)) hud.OpenMenu(Hud.TabOptions);
@@ -570,22 +577,60 @@ namespace Brumeval
             yield return hud.Fade(0f);
         }
 
-        /// Action du gros bouton quand il ne frappe pas, et de la touche E : parler au PNJ ou ouvrir le coffre,
-        /// selon ce que l'interface affiche ; à défaut (touche E avec un ennemi tout près), ce qui est à portée.
+        /// Action du gros bouton quand il ne frappe pas, et de la touche E : ramasser l'objet au sol, parler au
+        /// PNJ ou ouvrir le coffre, selon ce que l'interface affiche ; à défaut (touche E avec un ennemi tout
+        /// près), ce qui est à portée.
         public void DoAction()
         {
             switch (hud.ActionMode)
             {
+                case Hud.ActPick: TryPick(); break;
                 case Hud.ActTalk: TryTalk(); break;
                 case Hud.ActChest: hud.OpenStash(); break;
                 case Hud.ActProp: UseProp(PropTarget()); break;
                 case Hud.ActRevive: break;          // rien à faire : il suffit de rester à côté
                 default:
-                    if (TalkTarget() != null) TryTalk();
+                    if (PickTarget() != null) TryPick();
+                    else if (TalkTarget() != null) TryTalk();
                     else if (ChestNear()) hud.OpenStash();
                     else UseProp(PropTarget());
                     break;
             }
+        }
+
+        /// Bêta 0.14 : objet au sol que le héros contrôlé peut ramasser (le plus proche à moins de
+        /// Database.ItemPickRange), ou null. L'or n'en fait pas partie : il se ramasse tout seul.
+        public GroundLoot PickTarget()
+        {
+            var L = Leader;
+            if (L == null || L.dead || L.Leaping) return null;
+            GroundLoot best = null;
+            float bd = Database.ItemPickRange * Database.ItemPickRange;
+            Vector2 at = L.Pos;
+            for (int i = 0; i < ground.Count; i++)
+            {
+                var l = ground[i];
+                if (l == null || !l.CanPick) continue;
+                float d = (l.Pos - at).sqrMagnitude;
+                if (d <= bd) { bd = d; best = l; }
+            }
+            return best;
+        }
+
+        /// Vrai quand le bouton peut proposer « Ramasser » : aucun ennemi debout à moins de
+        /// Database.PickFoeRange cases du héros contrôlé, et pas de combat de boss. Sinon il reste « Attaque ».
+        public bool PickAllowed()
+        {
+            return !BossFight() && !FoeNear(Database.PickFoeRange);
+        }
+
+        /// Ramasse l'objet au sol à portée du héros contrôlé. Sac plein : il reste au sol, mis de côté (le bouton
+        /// redevient « Attaque » tant que le héros ne s'est pas écarté).
+        public void TryPick()
+        {
+            var l = PickTarget();
+            if (l == null) return;
+            if (!PickItem(l)) l.SetAside();
         }
 
         /// Distance du héros contrôlé au coffre de la carte (très grande s'il n'y en a pas).
@@ -627,19 +672,6 @@ namespace Brumeval
                 if (d <= bd) { bd = d; best = p; }
             }
             return best;
-        }
-
-        /// Vrai si une balise (ou un feu de veille) allumée se trouve à moins de « dist » cases de « at » : les
-        /// monstres ne reviennent pas à côté d'elle.
-        public bool BeaconNear(Vector2 at, float dist)
-        {
-            for (int i = 0; i < props.Count; i++)
-            {
-                var p = props[i];
-                if (p == null || !p.lit || p.def.kind > Database.PropFire) continue;
-                if ((p.Pos - at).sqrMagnitude <= dist * dist) return true;
-            }
-            return false;
         }
 
         /// Le héros touche un objet de la carte : il rallume la balise, ouvre le coffre, lit la page.
@@ -1058,7 +1090,11 @@ namespace Brumeval
                     // On charge la carte par son entrée habituelle, puis on pose le groupe là où le portail
                     // avait été ouvert (si la carte a changé depuis et que l'endroit est bouché, on reste à l'entrée).
                     World.Load(map, EntrySpawn(map));
-                    if (World.Walkable(back, 0.28f)) PlaceParty(back);
+                    if (World.Walkable(back, 0.28f))
+                    {
+                        PlaceParty(back);
+                        ClearMobsAround(back, Database.PortalSafeRange);
+                    }
                 }
                 else World.Load(Database.TownMap, '@');      // carte inconnue (sauvegarde abîmée) : on reste au village
                 hud.Toast(World.map.name);
@@ -1067,6 +1103,19 @@ namespace Brumeval
             Save();                         // sauvegarde automatique à chaque changement de carte
             busy = false;
             yield return hud.Fade(0f);
+        }
+
+        /// Retire les monstres placés à moins de « range » cases de « at » (retour par le portail : la carte vient
+        /// d'être repeuplée, mais le groupe ne doit pas reparaître au milieu d'une meute ou devant le boss).
+        void ClearMobsAround(Vector2 at, float range)
+        {
+            for (int i = mobs.Count - 1; i >= 0; i--)
+            {
+                var m = mobs[i];
+                if (m == null || (m.home - at).sqrMagnitude > range * range) continue;
+                mobs.RemoveAt(i);
+                Destroy(m.gameObject);
+            }
         }
 
         /// Repère d'arrivée sur la carte « map » quand on y vient du village à pied.
@@ -1102,9 +1151,9 @@ namespace Brumeval
             portal = null;                  // l'ancien a disparu avec la carte précédente
             portalCasting = false;
             inCombat = false;
-            // Carte visitée (étapes de quête : « Entrer dans la chapelle ») ; la première fois, sa fiche apparaît
-            // dans l'encyclopédie.
-            if (flags.Add("vu_" + mapId)) EncMark("z:" + mapId);
+            pickAim = null;
+            // Carte visitée (étapes de quête : « Entrer dans la chapelle »).
+            flags.Add("vu_" + mapId);
             // Marchands : le rachat ne vaut que sur place, et les vitrines se refont à chaque arrivée.
             buybackId = "";
             enchItem = "";
@@ -1538,8 +1587,9 @@ namespace Brumeval
                 var drop = Database.Item(q.target);
                 hud.Toast((drop != null ? drop.name : q.target) + " : " + Count(q.target) + "/" + q.count);
             }
-            // Objet clé d'un boss (la Flamme mère) : droit dans le sac, lui aussi.
-            if (md.keyItem.Length > 0 && Count(md.keyItem) <= 0)
+            // Objet clé d'un boss (la Flamme mère) : droit dans le sac, lui aussi. Bêta 0.14 : le boss revient à
+            // chaque retour sur sa carte, mais l'objet clé n'est plus redonné une fois sa quête rendue.
+            if (md.keyItem.Length > 0 && Count(md.keyItem) <= 0 && !KeySpent(md.keyItem))
             {
                 AddItem(md.keyItem, 1);
                 if (md.keyMsg.Length > 0) hud.ToastGold(md.keyMsg, 4.5f);
@@ -1559,6 +1609,14 @@ namespace Brumeval
             }
             RefreshMarkers();
             UpdateObjective();
+        }
+
+        /// Vrai si l'objet clé « id » a déjà servi : une quête terminée l'a repris (la Flamme mère rendue à Orso).
+        bool KeySpent(string id)
+        {
+            foreach (var q in Database.Quests)
+                if (q.takeItem == id && St(q.id) == 2) return true;
+            return false;
         }
 
         // ------------------------------------------------------------------ butin au sol
@@ -1627,7 +1685,21 @@ namespace Brumeval
             int ilvl = Mathf.Max(md.level, zone) + (boss ? Database.BossLvBonus : (elite ? Database.EliteLvBonus : 0));
             // Bêta 0.11 : un rare tombe non identifié (à révéler chez Aubin ou avec un parchemin).
             // Bêta 0.13 : légendaires, garde-chance et premier objet garanti d'un boss (voir RollDrop, Aspects.cs).
-            for (int i = 0; i < count; i++) DropItem(at, RollDrop(ilvl, table, boss || elite, boss, boss && firstKill && i == 0));
+            // Bêta 0.14 : légendaire propre au boss. Il peut être le légendaire garanti de la 1re victoire (voir
+            // RollDrop) ; sinon il a sa chance à part, à chaque victoire, en plus des objets du boss.
+            var sig = boss ? Database.SignatureOf(md) : null;
+            bool sigDropped = false;
+            for (int i = 0; i < count; i++)
+            {
+                var it = RollDrop(ilvl, table, boss || elite, boss, boss && firstKill && i == 0, sig);
+                if (sig != null && ReferenceEquals(it, sig)) sigDropped = true;
+                DropItem(at, it);
+            }
+            if (sig != null && !sigDropped && Random.value < Database.BossSignatureChance)
+            {
+                legPity = 0;                // un légendaire vient de tomber : la garde-chance repart de zéro
+                DropItem(at, sig);
+            }
         }
 
         void DropItem(Vector2 at, ItemDef it)
@@ -1651,8 +1723,8 @@ namespace Brumeval
             Destroy(l.gameObject);
         }
 
-        /// Le héros contrôlé marche sur un objet : il va dans le sac. Renvoie faux si le sac est plein
-        /// (l'objet reste alors au sol).
+        /// Le héros contrôlé ramasse un objet (bouton « Ramasser », voir TryPick) : il va dans le sac. Renvoie
+        /// faux si le sac est plein (l'objet reste alors au sol).
         public bool PickItem(GroundLoot l)
         {
             if (l == null) return true;
@@ -1891,7 +1963,21 @@ namespace Brumeval
             if (best != null) UseItemOn(PickPotion("potion_mana", "potion_mana_grande", best.maxMp - best.mp), best);
         }
 
-        public bool UseItemOn(string id, Actor hero)
+        /// Emplacement porté où irait l'objet « d » sur « h » (-1 si ce n'est pas un équipement). Un anneau va
+        /// dans l'emplacement d'anneau libre ; si les deux sont pris, dans « prefer » (celui que le joueur a
+        /// touché) ou, à défaut, dans le premier.
+        public static int EquipTarget(Actor h, ItemDef d, int prefer = -1)
+        {
+            int type = d != null ? Database.EquipSlot(d.kind) : -1;
+            if (type != Database.EqAnneau || h == null) return type;
+            if (string.IsNullOrEmpty(h.gear[Database.EqAnneau])) return Database.EqAnneau;
+            if (string.IsNullOrEmpty(h.gear[Database.EqAnneau2])) return Database.EqAnneau2;
+            return prefer == Database.EqAnneau2 ? Database.EqAnneau2 : Database.EqAnneau;
+        }
+
+        /// Utilise l'objet « id » du sac sur « hero » : boire une potion, ou équiper. « wantSlot » : emplacement
+        /// d'anneau à remplacer quand les deux sont pris (-1 = le premier).
+        public bool UseItemOn(string id, Actor hero, int wantSlot = -1)
         {
             var d = Database.Item(id);
             if (d == null || hero == null || Count(id) <= 0) return false;
@@ -1909,7 +1995,7 @@ namespace Brumeval
                 Sfx("soin");
                 return true;
             }
-            int slot = Database.EquipSlot(d.kind);
+            int slot = EquipTarget(hero, d, wantSlot);
             if (slot >= 0)
             {
                 // Bêta 0.11 : un objet non identifié ne se porte pas, une arme de classe ne va qu'à sa classe.
@@ -2002,7 +2088,7 @@ namespace Brumeval
             switch (q.type)
             {
                 case QuestType.Talk: return true;
-                // Un boss déjà vaincu avant de prendre la quête compte quand même (il ne réapparaît pas).
+                // Un boss déjà vaincu avant de prendre la quête compte quand même (pas besoin de le refaire).
                 case QuestType.Kill: return Prog(q.id) >= q.count || (q.count == 1 && bosses.Contains(q.target));
                 case QuestType.Do: return Prog(q.id) >= q.count;
                 default: return Count(q.target) >= q.count;
@@ -2057,7 +2143,6 @@ namespace Brumeval
         public void Talk(Npc n)
         {
             string id = n.def.id, who = n.def.name;
-            EncNpc(id);                     // encyclopédie : ce PNJ est rencontré
 
             foreach (var q in Database.Quests)
             {
@@ -2337,20 +2422,32 @@ namespace Brumeval
 
         void PointMob(string id)
         {
-            // Le plus proche encore debout ; à défaut, l'endroit où le prochain va réapparaître.
+            // Le plus proche encore debout. Bêta 0.14 : un monstre vaincu ne revient plus tout seul ; s'il n'en
+            // reste aucun sur cette carte, pas de flèche (ils reviendront quand le groupe y reviendra).
             Vector2 from = Leader.Pos;
             Actor best = null;
             float bd = float.MaxValue;
+            bool here = false;
             for (int i = 0; i < mobs.Count; i++)
             {
                 var m = mobs[i];
-                if (m.mob.id != id) continue;
-                float d = ((m.dead ? m.home : m.Pos) - from).sqrMagnitude + (m.dead ? 100000f : 0f);
+                if (m == null || m.mob == null || m.mob.id != id || m.summoned) continue;
+                here = true;
+                if (m.dead) continue;
+                float d = (m.Pos - from).sqrMagnitude;
                 if (d < bd) { bd = d; best = m; }
             }
-            if (best != null) { objPos = best.dead ? best.home : best.Pos; objValid = true; return; }
+            if (best != null) { objPos = best.Pos; objValid = true; return; }
+            if (here) return;
             foreach (var kv in Database.Maps)
+            {
                 if (kv.Value.mobs.ContainsValue(id)) { PointExit(kv.Key); return; }
+                // Monstre de meute (loups, slimes) : la carte où une meute de cette espèce est placée.
+                var packs = kv.Value.packs;
+                if (packs == null) continue;
+                for (int k = 0; k < packs.Length; k++)
+                    if (packs[k] != null && packs[k].mob == id) { PointExit(kv.Key); return; }
+            }
         }
 
         void PointExit(string toMap)
@@ -2531,7 +2628,6 @@ namespace Brumeval
             if (s == null) return false;
 
             session++;
-            encMute = true;                 // pas de point doré pour ce qui est simplement relu
             ClearParty();
             // Les objets générés d'abord : l'équipement et le sac les retrouvent par leur identifiant.
             Database.ClearGenerated();
@@ -2607,7 +2703,7 @@ namespace Brumeval
             bool oldFile = s.fileVer < ScrollFileVersion;
             if (oldFile) AddItem(Database.PortalScroll, Database.StartScrolls);
             // Bêta 0.13 : recueil et encyclopédie ; une sauvegarde plus ancienne est convertie une fois (un seul
-            // légendaire par héros, cadeau si le Cerf est déjà vaincu, encyclopédie remplie de ce qu'on peut déduire).
+            // légendaire par héros, cadeau si le Cerf est déjà vaincu, boss vaincus comptés dans le bestiaire).
             LoadLegends(s);
             EncLoad(s);
             if (s.fileVer < LegendFileVersion)
@@ -2615,7 +2711,8 @@ namespace Brumeval
                 ConvertLegends();
                 EncConvert();
             }
-            encMute = false;
+            // Bêta 0.14 : 8 emplacements. L'ancien bijou a été rangé par ReadGear ; on le dit une fois.
+            bool newSlots = s.fileVer < FileVersion;
 
             started = true;
             nextAutoSave = Time.unscaledTime + Database.AutoSaveEvery;
@@ -2627,31 +2724,39 @@ namespace Brumeval
             if (fromBackup) hud.Toast("Sauvegarde abîmée : la copie de secours a été chargée");
             if (converted) hud.Toast("Nouveau : tes compétences montent à l'usage. Regarde l'icône Compétences");
             if (oldFile) hud.Toast("Nouveau : " + Database.StartScrolls + " parchemins de portail dans ton sac");
+            if (newSlots) hud.Toast("Nouveau : 2 anneaux et 1 amulette par héros. Les objets au sol se ramassent avec le bouton.");
             return true;
         }
 
-        /// Équipement d'une sauvegarde. Bêta 0.8 : 6 emplacements. Avant : une arme et une armure, qui vont
-        /// dans les emplacements Arme et Torse. Un objet inconnu, ou rangé dans le mauvais emplacement, est
-        /// rendu au sac plutôt que perdu (le sac est relu juste après, d'où la liste « strays »).
+        /// Équipement d'une sauvegarde. Bêta 0.14 : 8 emplacements. Bêta 0.8 à 0.13 : 6 emplacements, dans le
+        /// même ordre pour les 6 premiers ; l'ancien bijou (numéro 4) reste à l'Amulette si c'en est une, et
+        /// passe à l'Anneau 1 si c'est un anneau (PutGear le range selon son type). Avant la 0.8 : une arme et
+        /// une armure. Un objet inconnu, ou qui n'a sa place nulle part, est rendu au sac plutôt que perdu (le
+        /// sac est relu juste après, d'où la liste « strays »).
         void ReadGear(Actor a, HeroSave h)
         {
             for (int slot = 0; slot < a.gear.Length; slot++) a.gear[slot] = "";
-            if (h.gear != null && h.gear.Length == Database.EquipSlots)
+            if (h.gear != null && h.gear.Length >= OldEquipSlots)
             {
-                for (int slot = 0; slot < a.gear.Length; slot++) PutGear(a, slot, h.gear[slot]);
+                int n = Mathf.Min(a.gear.Length, h.gear.Length);
+                for (int slot = 0; slot < n; slot++) PutGear(a, slot, h.gear[slot]);
                 return;
             }
             PutGear(a, Database.EqArme, h.weapon);
             PutGear(a, Database.EqTorse, h.armor);
         }
 
+        const int OldEquipSlots = 6;        // emplacements d'une sauvegarde des bêtas 0.8 à 0.13
+
         void PutGear(Actor a, int slot, string id)
         {
             var d = Database.Item(id);
             if (d == null) return;                  // vide, ou objet retiré du jeu depuis
             int fits = Database.EquipSlot(d.kind);
-            if (fits == slot) a.gear[slot] = id;
-            else if (fits >= 0 && string.IsNullOrEmpty(a.gear[fits])) a.gear[fits] = id;    // rangé au bon endroit
+            if (fits < 0) { strays.Add(id); return; }
+            if (Database.SlotTakes(slot, d.kind) && string.IsNullOrEmpty(a.gear[slot])) a.gear[slot] = id;
+            else if (string.IsNullOrEmpty(a.gear[fits])) a.gear[fits] = id;                 // rangé au bon endroit
+            else if (fits == Database.EqAnneau && string.IsNullOrEmpty(a.gear[Database.EqAnneau2])) a.gear[Database.EqAnneau2] = id;
             else strays.Add(id);                    // rendu au sac après la lecture de l'inventaire
         }
 

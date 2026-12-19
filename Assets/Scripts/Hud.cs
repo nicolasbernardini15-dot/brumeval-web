@@ -50,8 +50,9 @@ namespace Brumeval
         Mode mode = Mode.Title;
 
         // Rôle du gros bouton rond : attaquer, parler à un PNJ, ouvrir le coffre, ou relever un allié (il suffit
-        // alors de rester à côté : le bouton montre seulement l'avancement).
-        public const int ActAttack = 0, ActTalk = 1, ActChest = 2, ActRevive = 3, ActProp = 4;
+        // alors de rester à côté : le bouton montre seulement l'avancement). Bêta 0.14 : « Ramasser » un objet
+        // au sol, hors combat (ActPick).
+        public const int ActAttack = 0, ActTalk = 1, ActChest = 2, ActRevive = 3, ActProp = 4, ActPick = 5;
 
         // ------------------------------------------------------------------ réglages d'interface
 
@@ -155,10 +156,21 @@ namespace Brumeval
         const int BagCols = 8, BagRows = 4;
         const float BagGap = 6f;
         const float BagHeadH = 36f;            // ligne « Sac 12/32, or, Trier » au-dessus de la grille
-        // --- Écran Sac (bêta 0.12) : à gauche le héros et ses 6 emplacements, à droite la grille.
+        // --- Écran Sac (bêta 0.12) : à gauche le héros et ses emplacements, à droite la grille.
+        // Bêta 0.14 : 8 emplacements, 4 de chaque côté du héros (à gauche : tête, torse, mains, pieds ; à
+        // droite : arme, amulette, anneau 1, anneau 2).
         const float DollShare = 0.4f, DollMinW = 280f, DollMaxW = 440f, DollGap = 16f;   // largeur de la partie héros
-        const float DollCellShare = 0.22f;     // côté d'une case d'équipement, en part de cette largeur (92 au plus)
-        const float DollRowGap = 8f;           // écart entre deux cases d'équipement
+        const float DollCellShare = 0.2f;      // côté d'une case d'équipement, en part de cette largeur (88 au plus)
+        const float DollRowGap = 6f;           // écart entre deux cases d'équipement
+        const int DollRows = 4;                // cases par colonne
+        const float DollCellMin = 40f, DollCellMax = 88f;
+        static readonly int[] DollSlots =
+        {
+            Database.EqTete, Database.EqTorse, Database.EqMains, Database.EqPieds,
+            Database.EqArme, Database.EqAmulette, Database.EqAnneau, Database.EqAnneau2
+        };
+        const float RingHintH = 40f;           // « Touche l'autre anneau… » dans la bulle, quand les deux sont pris
+        static readonly Color PickColor = new Color(0.4f, 0.85f, 0.5f);     // bouton « Ramasser » : vert
         const float DollHeroZoom = 1.2f;       // le héros déborde un peu derrière les cases (ses marges sont vides)
         const float DollStatRow = 22f, DollStatLabelW = 68f;   // caractéristiques sous le héros : 3 lignes de 2
         const float DollStatsH = 3f * DollStatRow + 2f;
@@ -383,7 +395,7 @@ namespace Brumeval
         /// Vrai quand le gros bouton Attaque sert à parler : un PNJ est à portée de voix et aucun ennemi n'est proche.
         public bool TalkMode { get { return actionMode == ActTalk; } }
 
-        /// Rôle du gros bouton en ce moment (ActAttack, ActTalk, ActChest ou ActRevive).
+        /// Rôle du gros bouton en ce moment (ActAttack, ActTalk, ActChest, ActRevive, ActProp ou ActPick).
         public int ActionMode { get { return actionMode; } }
 
         /// Vrai quand le jeu doit attendre l'interface (menu, dialogue, écran de fin, téléphone à la verticale).
@@ -772,7 +784,12 @@ namespace Brumeval
             uiScroll = Art.UiImage("parchemin_portail");
             for (int i = 0; i < IconCount; i++) uiIcon[i] = Art.UiImage(IconImages[i]);
             EncPrepareUi();                 // bêta 0.13 : étoile des légendaires, plaques de l'encyclopédie
-            for (int i = 0; i < uiSil.Length; i++) uiSil[i] = Art.UiImage(Database.EquipSil[i]);
+            for (int i = 0; i < uiSil.Length; i++)
+            {
+                // Amulette et anneaux : leur silhouette, sinon l'ancienne silhouette de bijou.
+                uiSil[i] = Art.UiImage(Database.EquipSil[i]);
+                if (uiSil[i] == null && (i == Database.EqAmulette || i >= Database.EqAnneau)) uiSil[i] = Art.UiImage(Database.EquipSilAlt);
+            }
             // Cadre de portrait : son rond intérieur est plein ; on le troue pour voir le visage à travers.
             uiMedal = Art.Masked(Art.UiImage("cadre_portrait"), "ui_portrait_troue", MedalCx, MedalCy, MedalHole, MedalFeather, false);
             if (uiFrame != null)
@@ -833,7 +850,11 @@ namespace Brumeval
             {
                 joyId = NoPointer;
                 // L'encyclopédie a deux listes qui défilent côte à côte (la grille et la fiche) : elle suit le doigt elle-même.
-                if (mode == Mode.Menu && menuTab == TabEnc) EncTickScroll();
+                if (mode == Mode.Menu && menuTab == TabEnc)
+                {
+                    EncTickScroll();
+                    Art.ThumbStep();            // vignettes de l'encyclopédie : une par image, hors du dessin
+                }
                 else TickScroll();
                 if (mode == Mode.Menu) MenuKeys();
                 if (InputBridge.Down(GKey.Menu))
@@ -885,6 +906,10 @@ namespace Brumeval
                 else if (npc != null) actionMode = ActTalk;
                 else if (g.ReviveTarget() != null) actionMode = ActRevive;
             }
+            // Bêta 0.14 : un objet au sol à portée, hors combat (aucun ennemi à moins de 4 cases, pas de combat
+            // de boss) : le bouton devient « Ramasser ». Il passe avant « Parler » : un toucher, et c'est pris.
+            g.pickAim = g.ground.Count > 0 && g.PickAllowed() ? g.PickTarget() : null;
+            if (g.pickAim != null) actionMode = ActPick;
             if (Time.unscaledTime >= nextQuestRefresh)
             {
                 nextQuestRefresh = Time.unscaledTime + 0.3f;
@@ -918,6 +943,7 @@ namespace Brumeval
                 }
                 if (p.began)
                 {
+                    if (p.id == pickId) pickId = NoPointer;
                     if (bandKey.Length > 0 && rBand.Contains(q))
                     {
                         bandPressId = p.id;
@@ -949,6 +975,8 @@ namespace Brumeval
                     // Le gros bouton parle ou ouvre le coffre quand il y en a un à portée (voir actionMode) ; sinon
                     // il attaque (plus bas). « Relever » : rien à déclencher, il suffit de rester à côté.
                     if (actionMode == ActRevive && InDisc(rAttack, q)) { pAttack = true; continue; }
+                    // « Ramasser » : l'objet part dans le sac, la manette n'est pas lâchée (on continue de marcher).
+                    if (actionMode == ActPick && InDisc(rAttack, q)) { g.TryPick(); pickId = p.id; pAttack = true; continue; }
                     if (actionMode != ActAttack && InDisc(rAttack, q)) { g.Sfx("ui"); g.DoAction(); joyId = NoPointer; return; }
                     // Tap très bref (posé et levé dans la même image, fréquent sur iPhone) : le coup part quand même.
                     if (InDisc(rAttack, q)) { attackHeld = true; pAttack = true; if (p.ended) continue; }
@@ -971,9 +999,14 @@ namespace Brumeval
                         continue;
                     }
                 }
-                if (p.ended) continue;
-                // Doigt posé : on allume le bouton qu'il couvre ; l'attaque reste active tant qu'on la maintient.
-                if (InDisc(rAttack, q)) { attackHeld = actionMode == ActAttack; pAttack = true; }
+                if (p.ended)
+                {
+                    if (p.id == pickId) pickId = NoPointer;
+                    continue;
+                }
+                // Doigt posé : on allume le bouton qu'il couvre ; l'attaque reste active tant qu'on la maintient
+                // (sauf le doigt qui vient de ramasser le dernier objet : il ne donne pas un coup dans le vide).
+                if (InDisc(rAttack, q)) { attackHeld = actionMode == ActAttack && p.id != pickId; pAttack = true; }
                 else if (InDisc(rDodge, q)) pDodge = true;
                 else if (InDisc(rPotion, q)) pPotion = true;
                 else if (InDisc(rMana, q)) pMana = true;
@@ -1849,13 +1882,24 @@ namespace Brumeval
                 for (int i = 0; i < 3; i++) DrawBarButton(L, Database.SlotSkill1 + i, rSkill[i], pSkill[i], i);
                 DrawBarButton(L, Database.SlotMove, rDodge, pDodge, 3);
             }
-            // Gros bouton : « Attaque », ou (doré) « Parler » près d'un PNJ et « Coffre » près du coffre, ou (bleu
-            // pâle) « Relever » à côté d'un allié K.O. — toujours quand aucun ennemi n'est proche.
+            // Gros bouton : « Attaque », ou (doré) « Parler » près d'un PNJ et « Coffre » près du coffre, ou (vert)
+            // « Ramasser » près d'un objet au sol, ou (bleu pâle) « Relever » à côté d'un allié K.O. — toujours
+            // quand aucun ennemi n'est proche.
             if (actionMode == ActTalk || actionMode == ActChest || actionMode == ActProp)
             {
                 Disc(rAttack, Gold, pAttack, false, 0f);
                 Tint(texRing, Scaled(rAttack, 1.06f + 0.03f * Mathf.Sin(Time.unscaledTime * 5f)), Gold);
                 Shadow(rAttack, actionMode == ActTalk ? "Parler" : (actionMode == ActChest ? "Coffre" : actionVerb), sDiscBig);
+            }
+            else if (actionMode == ActPick)
+            {
+                // Vert : un objet au sol est à portée, hors combat. Son image, discrète, derrière le mot.
+                Disc(rAttack, PickColor, pAttack, false, 0f);
+                Tint(texRing, Scaled(rAttack, 1.06f + 0.03f * Mathf.Sin(Time.unscaledTime * 5f)), PickColor);
+                var loot = g.pickAim != null ? Database.Item(g.pickAim.itemId) : null;
+                var lootPic = loot != null ? Art.Icon(loot.icon) : null;
+                if (lootPic != null) Tint(lootPic, Scaled(rAttack, 0.6f), new Color(1f, 1f, 1f, 0.35f));
+                Shadow(rAttack, "Ramasser", sDiscBig);
             }
             else if (actionMode == ActRevive)
             {
@@ -2764,14 +2808,11 @@ namespace Brumeval
             float tw = Mathf.Min(178f, (right - a.x) / Tabs.Length - 4f);
             sWTab.fontSize = tw < 132f ? 14 : 17;
             var tabNames = tw < TabShortBelow ? TabsShort : Tabs;
-            // Point doré sur l'onglet Encyclopédie : une entrée est apparue et n'a pas encore été regardée.
-            bool encDot = blink && g.EncAnyNew("mianz");
             for (int i = 0; i < Tabs.Length; i++)
             {
                 var tr = new Rect(a.x + i * (tw + 4f), a.y + 2f, tw, TopRowH - 6f);
                 if (TabBtn(tr, tabNames[i], i == menuTab) && i != menuTab) SwitchTab(i);
                 if (i == TabSkills && blink && AnyUnseen()) Tint(texDisc, new Rect(tr.xMax - 16f, tr.y + 2f, 12f, 12f), Gold);
-                if (i == TabEnc && encDot) Tint(texDisc, new Rect(tr.xMax - 16f, tr.y + 2f, 12f, 12f), Gold);
             }
             Rule(new Rect(a.x, a.y + TopRowH, a.width, 10f), false);
 
@@ -2861,7 +2902,8 @@ namespace Brumeval
         /// Refait les textes de la fiche d'objet quand l'objet montré, ou l'objet porté en face, change.
         void BuildItemCard(ItemDef d, Actor h)
         {
-            int slot = Database.EquipSlot(d.kind);
+            // Emplacement comparé : celui où l'objet irait (un anneau : l'emplacement libre, ou celui choisi).
+            int slot = CmpSlot(d, h);
             var worn = slot >= 0 && h != null ? Database.Item(h.gear[slot]) : null;
             if (ReferenceEquals(d, itDef) && ReferenceEquals(worn, itWorn)) return;
             itDef = d;
@@ -3032,8 +3074,18 @@ namespace Brumeval
             return new Rect(gx + (i % BagCols) * (cell + BagGap), gy + (i / BagCols) * (cell + BagGap), cell, cell);
         }
 
+        /// Emplacement porté où « d » irait sur « h » (-1 si ce n'est pas un équipement) : pour un anneau,
+        /// l'emplacement libre, sinon celui que le joueur a touché dans l'écran Sac, sinon le premier.
+        int CmpSlot(ItemDef d, Actor h)
+        {
+            return Game.EquipTarget(h, d, mode == Mode.Menu ? bagRing : -1);
+        }
+
+        int bagRing = -1;                       // écran Sac : anneau porté que l'anneau choisi remplacera (-1 = le premier)
+        int pickId = NoPointer;                 // doigt qui vient de ramasser : tant qu'il reste posé, il n'attaque pas
+
         /// Écran Sac (bêta 0.12), comme dans les jeux du genre : à gauche le héros choisi en pied, entouré de ses
-        /// 6 emplacements d'équipement, ses caractéristiques dessous ; à droite la grille du sac (8 x 4 cases).
+        /// 8 emplacements d'équipement, ses caractéristiques dessous ; à droite la grille du sac (8 x 4 cases).
         /// On voit donc en même temps ce qu'on porte et ce qu'on possède. Toucher un objet du sac ouvre sa bulle
         /// à côté de lui (fiche, comparaison avec l'objet porté, Équiper ou Utiliser, Jeter) et allume
         /// l'emplacement où il irait ; toucher un emplacement porté ouvre la sienne (Retirer). Toucher de nouveau
@@ -3131,7 +3183,11 @@ namespace Brumeval
             tapOff = pinned && bubble.Contains(uiStart);
 
             // --- Le héros et ses emplacements. L'emplacement allumé : celui de la bulle, ou celui où irait l'objet.
-            int lit = isWorn ? bagWorn : (show != null ? Database.EquipSlot(show.kind) : -1);
+            int lit = isWorn ? bagWorn : (show != null ? CmpSlot(show, h) : -1);
+            // Un anneau du sac alors que les deux emplacements d'anneau sont pris : on choisit lequel remplacer
+            // en touchant l'anneau porté (l'emplacement allumé suit).
+            bool ringBoth = pinned && !isWorn && show.kind == ItemKind.Anneau && !show.unid
+                && !string.IsNullOrEmpty(h.gear[Database.EqAnneau]) && !string.IsNullOrEmpty(h.gear[Database.EqAnneau2]);
             // Un seul légendaire par héros : l'emplacement de celui que l'objet choisi remplacerait clignote en orange.
             bagLegSlot = show != null && !isWorn && Database.IsLegend(show) && Database.CanWear(show, h.cls) ? Game.OtherLegendSlot(h, lit) : -1;
             int slotTap = DrawBagDoll(h, doll, lit);
@@ -3177,11 +3233,20 @@ namespace Brumeval
                 GUI.color = old;
                 return;
             }
+            if (slotTap >= 0 && ringBoth && Database.SlotType(slotTap) == Database.EqAnneau)
+            {
+                // Bulle d'un anneau du sac ouverte : toucher un anneau porté choisit celui qui sera remplacé.
+                bagRing = slotTap;
+                legArmedUntil = 0f;
+                GUI.color = old;
+                return;
+            }
             if (slotTap >= 0)
             {
                 // Emplacement porté : sa bulle s'ouvre ; le toucher de nouveau (ou un emplacement vide) la referme.
                 bagWorn = slotTap != bagWorn && !string.IsNullOrEmpty(h.gear[slotTap]) ? slotTap : -1;
                 bagSel = "";
+                bagRing = -1;
                 dropArmed = false;
                 GUI.color = old;
                 return;
@@ -3190,6 +3255,7 @@ namespace Brumeval
             {
                 bagSel = tapped == bagSel ? "" : tapped;
                 bagWorn = -1;
+                bagRing = -1;
                 dropArmed = false;
                 legArmedUntil = 0f;
                 GUI.color = old;
@@ -3204,7 +3270,14 @@ namespace Brumeval
             // --- La bulle, par-dessus le reste : fiche de l'objet, comparaison avec l'objet porté, boutons.
             Panel(Grow(bubble, 5f), new Color(0f, 0f, 0f, 0.45f));
             var inner = InfoBox(bubble);
-            ItemCard(new Rect(inner.x, inner.y, inner.width, inner.height - (pinned ? BubbleBtnH + 8f : 0f)), show, h, !isWorn, pinned ? FicheBtnW + 6f : 0f);
+            float foot = (pinned ? BubbleBtnH + 8f : 0f) + (ringBoth ? RingHintH : 0f);
+            ItemCard(new Rect(inner.x, inner.y, inner.width, inner.height - foot), show, h, !isWorn, pinned ? FicheBtnW + 6f : 0f);
+            if (ringBoth)
+            {
+                GUI.color = kDim;
+                GUI.Label(new Rect(inner.x, inner.yMax - BubbleBtnH - 6f - RingHintH, inner.width, RingHintH),
+                    "Il remplacera l'" + Database.EquipNames[lit] + ". Touche l'autre anneau porté pour changer.", sWSmall);
+            }
             GUI.color = old;
             // Simple survol à la souris : la fiche seule, les boutons viennent quand on choisit l'objet.
             if (!pinned) return;
@@ -3234,7 +3307,7 @@ namespace Brumeval
                 {
                     if (bagLegSlot < 0)
                     {
-                        if (WBtn(b1, "Équiper")) g.UseItemOn(bagSel, h);
+                        if (WBtn(b1, ringBoth ? "Remplacer" : "Équiper")) g.UseItemOn(bagSel, h, bagRing);
                     }
                     else
                     {
@@ -3245,7 +3318,7 @@ namespace Brumeval
                             if (armed)
                             {
                                 legArmedUntil = 0f;
-                                g.UseItemOn(bagSel, h);
+                                g.UseItemOn(bagSel, h, bagRing);
                             }
                             else legArmedUntil = Time.unscaledTime + Database.LegendSwapConfirm;
                         }
@@ -3291,8 +3364,8 @@ namespace Brumeval
         }
 
         /// Partie gauche de l'écran Sac : nom et classe du héros, le héros en pied (son image de face) sur un socle,
-        /// ses 6 cases d'équipement autour de lui (tête, torse et mains à gauche ; arme, bijou et pieds à droite ;
-        /// silhouette grise si la case est vide), puis ses caractéristiques en petit, avec en vert ce qu'apporte
+        /// ses 8 cases d'équipement autour de lui (tête, torse, mains et pieds à gauche ; arme, amulette et les
+        /// deux anneaux à droite ; silhouette grise si la case est vide), puis ses caractéristiques en petit, avec en vert ce qu'apporte
         /// l'équipement, et son niveau sur la jauge d'expérience. « lit » : emplacement allumé en doré (-1 = aucun).
         /// Renvoie l'emplacement touché, ou -1.
         int DrawBagDoll(Actor h, Rect doll, int lit)
@@ -3307,8 +3380,8 @@ namespace Brumeval
             // Bêta 0.13 : une ligne pour l'aspect du légendaire porté, juste au-dessus des caractéristiques.
             float aspH = h.aspSlot >= 0 ? DollAspectH : 0f;
             float top = doll.y + 32f, areaH = Mathf.Max(60f, statsY - 12f - aspH - top);
-            float cell = Mathf.Floor(Mathf.Clamp(Mathf.Min((areaH - 2f * DollRowGap) / 3f, doll.width * DollCellShare), 44f, 92f));
-            float colH = 3f * cell + 2f * DollRowGap;
+            float cell = Mathf.Floor(Mathf.Clamp(Mathf.Min((areaH - (DollRows - 1) * DollRowGap) / DollRows, doll.width * DollCellShare), DollCellMin, DollCellMax));
+            float colH = DollRows * cell + (DollRows - 1) * DollRowGap;
             float y0 = top + Mathf.Max(0f, (areaH - colH) * 0.5f);
 
             // --- Le héros en pied, de face, sur un socle sombre. Dessiné avant les cases : elles passent devant.
@@ -3330,10 +3403,11 @@ namespace Brumeval
             }
             else Tint(texDisc, Scaled(hr, 0.5f), cc);
 
-            // --- Les 6 cases d'équipement
-            for (int slot = 0; slot < Database.EquipSlots; slot++)
+            // --- Les 8 cases d'équipement : 4 à gauche du héros, 4 à droite (ordre de DollSlots)
+            for (int n = 0; n < DollSlots.Length; n++)
             {
-                var er = new Rect(slot < 3 ? doll.x + 4f : doll.xMax - 4f - cell, y0 + (slot % 3) * (cell + DollRowGap), cell, cell);
+                int slot = DollSlots[n];
+                var er = new Rect(n < DollRows ? doll.x + 4f : doll.xMax - 4f - cell, y0 + (n % DollRows) * (cell + DollRowGap), cell, cell);
                 EquipCell(er, h, slot, slot == lit);
                 if (slot == bagLegSlot && Mathf.Repeat(Time.unscaledTime, 0.6f) < 0.4f) FrameLines(Grow(er, 2f), Database.RarityFrame[Database.RarLegend], 4f);
                 if (Tap(er)) tapped = slot;

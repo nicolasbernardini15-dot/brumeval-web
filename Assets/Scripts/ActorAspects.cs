@@ -27,7 +27,7 @@ namespace Brumeval
         static readonly Color BarkFx = new Color(0.6f, 0.42f, 0.25f, 0.6f);
         static readonly Color SmallBlue = new Color(0.55f, 0.75f, 1f);
 
-        // --- Aspect actif (posé par Recompute) : celui du premier objet légendaire dans l'ordre Arme, Bijou,
+        // --- Aspect actif (posé par Recompute) : celui du premier objet légendaire dans l'ordre Arme, Amulette, Anneaux,
         // Torse, Tête, Mains, Pieds. Nul si le héros n'en porte pas, ou si l'aspect est celui d'une autre classe.
         public AspectDef aspect;
         public float aspV;                      // sa valeur (part, secondes, cases ou PM)
@@ -42,7 +42,6 @@ namespace Brumeval
         public int vulnJumps;                   // sauts déjà faits par cette Faiblesse
         public float hasteUntil, hasteK;        // Vent de lande : vitesse de marche en plus
         public float mistUntil;                 // Dernière brume : intouchable et à demi transparent
-        public bool encMet;                     // déjà signalé à l'encyclopédie (voir Game.EncTick)
         float nextBasicBonus;                   // Vent de lande : bonus du prochain coup de base
         float mistReadyAt, barkReadyAt, trailReadyAt;
         bool mistNow;                           // le coup en cours déclenche la Dernière brume

@@ -269,10 +269,13 @@ namespace Brumeval
                         n.transform.SetParent(root.transform, true);
                         g.npcs.Add(n);
                     }
-                    else if (map.mobs.TryGetValue(c, out eid) && !g.bosses.Contains(eid)
+                    else if (map.mobs.TryGetValue(c, out eid)
                              && (map.packs == null || Database.Monsters[eid].boss))
                     {
                         // Carte à meutes : la grille ne place plus que les boss (voir plus bas).
+                        // Bêta 0.14 : un boss déjà vaincu revient lui aussi à chaque retour sur sa carte, pour
+                        // qu'on puisse le refaire. L'histoire ne regarde que la liste « bosses » (Game.Cond) :
+                        // sorties ouvertes, coffres et quêtes ne bougent pas quand il est de nouveau debout.
                         var m = Actor.CreateMob(Database.Monsters[eid], p);
                         m.transform.SetParent(root.transform, true);
                         g.mobs.Add(m);

@@ -114,7 +114,8 @@ namespace Brumeval
         /// 0 = pareil, rien à comparer, ou objet que ce héros ne peut pas porter.
         static int CompareMark(ItemDef d, Actor h)
         {
-            int slot = d != null ? Database.EquipSlot(d.kind) : -1;
+            // Un anneau se compare à celui de l'emplacement où il irait (le libre, sinon le premier).
+            int slot = d != null ? Game.EquipTarget(h, d) : -1;
             if (slot < 0 || h == null || d.unid || !Database.CanWear(d, h.cls)) return 0;
             var worn = Database.Item(h.gear[slot]);
             if (ReferenceEquals(worn, d)) return 0;
@@ -494,7 +495,7 @@ namespace Brumeval
             }
         }
 
-        /// Rangée des 6 emplacements portés par « h ». Renvoie l'emplacement touché (s'il porte quelque chose), ou -1.
+        /// Rangée des emplacements portés par « h » (8 depuis la bêta 0.14). Renvoie l'emplacement touché (s'il porte quelque chose), ou -1.
         int WornRow(Rect row, Actor h, int selected, out float cell)
         {
             cell = Mathf.Clamp((row.width - BagGap * (Database.EquipSlots - 1)) / Database.EquipSlots, 40f, 88f);
@@ -893,11 +894,11 @@ namespace Brumeval
             var old = GUI.color;
             var lead = g.Leader;
             int lv = lead != null ? lead.level : 1;
-            const int cols = 3;
+            const int cols = 4;                 // 7 types de sac (bêta 0.14 : amulette et anneau) : 4 + 3
             const float nameH = 20f;
             float cell = Mathf.Clamp(Mathf.Min((left.width - BagGap * 2f * (cols - 1)) / cols, (left.height - 2f * (nameH + ShopPriceH + 14f)) / 2f), 52f, 124f);
             float pitchX = cell + BagGap * 2f, pitchY = cell + nameH + ShopPriceH + 14f;
-            for (int slot = 0; slot < Database.EquipSlots; slot++)
+            for (int slot = 0; slot < Database.EquipTypes; slot++)
             {
                 var cr = new Rect(left.x + (slot % cols) * pitchX, left.y + (slot / cols) * pitchY, cell, cell);
                 int price = Database.GamblePrice(slot, lv);
@@ -906,7 +907,7 @@ namespace Brumeval
                 // Le point d'interrogation dit l'essentiel : on ne sait pas ce qu'il y a dedans.
                 Shadow(new Rect(cr.xMax - 30f, cr.y + 2f, 28f, 28f), "?", sDiscBig);
                 GUI.color = slot == shopSlot ? Gold : Cream;
-                GUI.Label(new Rect(cr.x - 8f, cr.yMax + 2f, cr.width + 16f, nameH), Database.EquipNames[slot], sWSmallC);
+                GUI.Label(new Rect(cr.x - 8f, cr.yMax + 2f, cr.width + 16f, nameH), Database.EquipTypeNames[slot], sWSmallC);
                 GUI.color = g.gold >= price ? Gold : Bad;
                 GUI.Label(new Rect(cr.x - 8f, cr.yMax + 2f + nameH, cr.width + 16f, ShopPriceH), PriceText(price), sWSmallC);
                 GUI.color = old;
@@ -917,8 +918,9 @@ namespace Brumeval
                 }
             }
 
-            if (shopSlot < 0 || shopSlot >= Database.EquipSlots)
+            if (shopSlot < 0 || shopSlot >= Database.EquipTypes)
             {
+                shopSlot = -1;
                 ShopHint(card, "Choisis un sac. Le Colporteur ne sait pas ce qu'il contient : " + GambleOdds + ".");
                 return;
             }
@@ -931,7 +933,7 @@ namespace Brumeval
             {
                 var inner = InfoBox(card);
                 GUI.color = kTitle;
-                GUI.Label(new Rect(inner.x, inner.y, inner.width, 26f), "Sac fermé : " + Database.EquipNames[shopSlot], sWName);
+                GUI.Label(new Rect(inner.x, inner.y, inner.width, 26f), "Sac fermé : " + Database.EquipTypeNames[shopSlot], sWName);
                 GUI.color = kText;
                 GUI.Label(new Rect(inner.x, inner.y + 34f, inner.width, 90f), "« Je ne l'ai pas ouvert. Toi non plus, tant que tu n'as pas payé. »", sWSmall);
                 GUI.color = g.gold >= cost ? kTitle : kBad;

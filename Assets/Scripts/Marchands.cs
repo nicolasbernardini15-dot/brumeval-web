@@ -44,9 +44,10 @@ namespace Brumeval
         public const int EnchantBase = 50, EnchantPerLv = 15;
         public const float EnchantGrow = 0.4f, EnchantMaxGrow = 4f;    // +40 % par ré-enchantement déjà fait sur l'objet, au plus x 4
 
-        // --- Sacs fermés du Colporteur : un objet inconnu de l'emplacement choisi (ordre de Database.Eq…)
+        // --- Sacs fermés du Colporteur : un objet inconnu du type choisi (ordre de Database.Eq… : tête, torse,
+        // mains, arme, amulette, pieds, anneau)
         public const int GambleBase = 120, GamblePerLv = 12, GambleLvBonus = 1;
-        public static readonly float[] GambleSlotMult = { 1f, 1.1f, 1f, 1.3f, 1.2f, 1f };
+        public static readonly float[] GambleSlotMult = { 1f, 1.1f, 1f, 1.3f, 1.2f, 1f, 1.2f };
 
         // Poids de chaque bonus pour comparer deux objets d'un coup d'œil (flèche verte ou rouge), dans l'ordre
         // de ItemStatNames. Les parts (critique, vitesse…) valent 0,01 par point de pourcentage.
@@ -96,7 +97,7 @@ namespace Brumeval
 
         public static int GamblePrice(int slot, int heroLevel)
         {
-            slot = Mathf.Clamp(slot, 0, EquipSlots - 1);
+            slot = Mathf.Clamp(slot, 0, EquipTypes - 1);
             return Mathf.RoundToInt((GambleBase + GamblePerLv * Mathf.Max(1, heroLevel)) * GambleSlotMult[slot]);
         }
 
@@ -382,12 +383,13 @@ namespace Brumeval
 
         // ------------------------------------------------------------------ le Colporteur : sacs fermés
 
-        /// Achète un sac fermé : un objet inconnu de l'emplacement « slot », magique le plus souvent, rare une
+        /// Achète un sac fermé : un objet inconnu du type « slot » (Database.Eq…), magique le plus souvent, rare une
         /// fois sur trois, parfois légendaire (60 %, 33 %, 7 %). Renvoie l'objet obtenu, ou null si l'achat n'a pas eu lieu.
         public ItemDef Gamble(int slot)
         {
             var L = Leader;
             int lv = L != null ? L.level : 1;
+            if (slot < 0 || slot >= Database.EquipTypes) return null;
             int price = Database.GamblePrice(slot, lv);
             if (gold < price) { Refuse("Pas assez d'or"); return null; }
             if (inv.Count >= Database.BagSize) { Refuse("Le sac est plein"); return null; }

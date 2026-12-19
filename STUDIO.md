@@ -20,6 +20,51 @@
   - Attend Nicolas : 3 questions (§ 5 de la spec : la fin avec Ancel, la taille, les pouvoirs des 2 légendaires de boss) et le chiffrage des ressources (§ 4 : rattrapage du Marais d'abord, puis le nouveau).
   - Lots : conception (narrative, level, game/combat) en parallèle dès l'accord ; code après la 0.14 ; ux-mobile ; testeur-qa sur la version en ligne ; publication.
 
+## Fait — bêta 0.14 « Retours de jeu » (19 déc. 2026) — code écrit sans compilateur, à compiler et tester sur le Mac
+Retours de Nicolas après avoir joué la 0.13. Uniquement du code ; aucune image ni aucun son nouveau n'est nécessaire (replis en place). Rien n'est publié : commit local.
+
+**1. Monstres : plus de réapparition par minuterie** (`Actor.cs`, `World.cs`)
+- Un monstre vaincu ne revient plus au bout de 25 s. Une carte se repeuple quand on la quitte et qu'on y revient (elle est reconstruite au chargement), **boss compris** : on peut refaire le Cerf, le Sonneur et l'Avaleuse.
+- Ce qui ne se rejoue pas : le légendaire garanti (1re victoire seulement), les quêtes, les sorties ouvertes, les coffres, les dialogues. L'histoire ne lit que la liste des boss vaincus (`Game.bosses`), jamais « le boss est-il debout ». La Flamme mère n'est plus redonnée une fois rendue à Orso.
+- Musique de boss, barre de boss, « Victoire », XP et or : à chaque combat.
+- Retour par le portail de ville : la carte est repeuplée, mais les monstres placés à moins de 7 cases du point d'arrivée ne reviennent pas pour cette visite (`PortalSafeRange`), pour ne pas reparaître au milieu d'une meute ou devant le boss.
+- La règle « pas de retour de monstre près d'une balise allumée » n'a plus d'objet (retirée).
+
+**2. Un légendaire propre à chaque boss** (`Aspects.cs`, `Database.cs`)
+- Grand Cerf blanc : **Amulette de brume** (existante). Sonneur noyé : **Chaînon du Sonneur** (anneau, Coup de grâce). Avaleuse de lueurs : **Lueur avalée** (amulette, Braises de sentier). On ne les trouve que sur leur boss.
+- 12 % à chaque victoire (`BossSignatureChance`), en plus des 3 objets ; et le légendaire garanti de la 1re victoire est celui-là 1 fois sur 4 (`SignatureInGuarantee`) si le héros visé peut le porter.
+- Affiché dans l'encyclopédie, sur la fiche du boss et sur celle de l'objet, avec sa chance.
+
+**3. Ramasser avec le bouton** (`Loot.cs`, `Game.cs`, `Hud.cs`)
+- Les objets ne se ramassent plus en marchant dessus. À moins de 1,2 case d'un objet posé, **hors combat**, le gros bouton devient « Ramasser » (vert, image de l'objet en fond). Clavier : E, ou Espace quand le bouton le propose.
+- « Hors combat » = aucun ennemi debout à moins de 4 cases du héros contrôlé, et pas de combat de boss (`PickFoeRange`, `Game.BossFight`). Sinon le bouton reste « Attaque » (E ramasse quand même).
+- L'or se ramasse toujours tout seul (tout héros à moins de 2 cases). Les compagnons ne ramassent pas d'objets. Sac plein : message, l'objet reste au sol et le bouton redevient « Attaque » jusqu'à ce qu'on s'écarte.
+- Objets de quête et objets clés : inchangés, ils vont droit dans le sac à la mort du monstre (jamais au sol).
+- L'objet visé brille plus fort. Le doigt (ou la touche) qui vient de ramasser ne donne pas un coup dans le vide tant qu'il reste posé.
+
+**4. Deux anneaux et une amulette** (`Database.cs`, `Loot.cs`, `Aspects.cs`, `Marchands.cs`, `Game.cs`, `Hud.cs`, `HudShop.cs`)
+- 8 emplacements : Tête, Torse, Mains, Pieds à gauche du héros ; Arme, Amulette, Anneau 1, Anneau 2 à droite (4 cases de chaque côté dans l'écran Sac).
+- Équiper un anneau : il va dans l'emplacement libre ; si les deux sont pris, il remplace le premier, ou celui qu'on touche sur le héros pendant que la bulle est ouverte (l'emplacement allumé suit, le bouton dit « Remplacer »).
+- Aspects (proche de Diablo 4) : l'Amulette prend tout ; l'Anneau, l'offensif et la ressource. Tableau dans `specs/legendaires-0.13.md` § 3.1. « Un seul légendaire par héros » inchangé.
+- Butin, vitrine d'Aubin (amulettes et anneaux), sacs du Colporteur (7 types, grille 4 + 3), amélioration chez Bram (rangée de 8), encyclopédie : tout suit. Images facultatives `UI/sil_amulette` et `UI/sil_anneau` (repli : `sil_bijou`).
+- Sauvegarde : `fileVer` 7. Une sauvegarde à 6 emplacements se lit telle quelle : l'ancien bijou va à l'Amulette ou à l'Anneau 1 selon son type. Rien n'est perdu.
+
+**5. Encyclopédie complète dès le début** (`Encyclopedie.cs`, `HudEncyclopedie.cs`)
+- Plus de découverte progressive : plus de « ??? », plus de compteurs, plus de paliers rencontré / vaincu / étudié, plus de points dorés. Tout se consulte : monstres, élites nommées, boss, toutes les bases (4 raretés), légendaires nommés, 32 aspects, compétences, lieux, PNJ.
+- Fiche d'objet : « Où l'obtenir » avec la chance par victoire sur chaque monstre (et sa version élite), les boss, les marchands et leurs prix, les vitrines, les sacs du Colporteur, les coffres, les quêtes. Pour une base : bouton « Rareté » (toutes, commun, magique, rare, légendaire).
+- Fiche d'aspect : chance par victoire sur un monstre ordinaire, une élite, une élite nommée, un boss (chance de légendaire x tirage d'aspect), légendaire garanti, sacs fermés, légendaires nommés qui le portent, puis le recueil.
+- Fiche de monstre : tout ce qu'il peut lâcher avec les %, base par base, les légendaires nommés un par un, les aspects par famille.
+- Tous les chiffres sont calculés depuis les tables du jeu ; le tirage des aspects affiché passe par la même liste que le vrai tirage (`AspectPool`). Non comptés, et dit sur les fiches : la garde-chance et le légendaire garanti.
+- Restent comme simple information : « Vaincus : n », « Déjà obtenu », « Au recueil ».
+- Sauvegarde : les champs `encAspSeen`, `encNpcs`, `encNew` ne sont plus écrits ni lus (ignorés au chargement).
+
+**Écarts avec la demande**
+- L'Amulette de brume passe de 40 % (ancienne ligne de butin du Cerf) à 12 % par victoire, comme les deux autres ; en échange le Cerf se refait.
+- Potions et parchemins tombés au sol se ramassent eux aussi avec le bouton (seul l'or est automatique).
+- Images de l'encyclopédie : comme tout est visible dès le début (11 monstres, 13 PNJ, 5 cartes peintes), elle n'affiche plus les grandes images mais des vignettes de 192 points fabriquées à la demande (`Art.Thumb` / `Art.ThumbStep`), la grande image étant aussitôt rendue si le jeu ne s'en sert pas. Sans cela, feuilleter le Bestiaire et les Lieux chargeait plus de 100 Mo d'images (Safari sur iPhone recharge la page quand la mémoire grimpe). Un disque de couleur s'affiche une fraction de seconde en attendant la vignette.
+- Le filtre « Pour mon groupe » de l'onglet Objets est éteint au départ (tout se consulte).
+- Une seule base d'anneau pour l'instant (Anneau de cuivre) : tous les anneaux générés en partent.
+
 ## Fait — bêta 0.13 « Légendaires et encyclopédie » (19 déc. 2026) — code écrit sans compilateur, à compiler et tester sur le Mac
 Specs : `specs/legendaires-0.13.md`, `specs/encyclopedie-0.13.md`, textes : `specs/encyclopedie-textes-0.13.md`. Uniquement du code ; toutes les images et tous les sons attendus sont facultatifs (repli en place).
 

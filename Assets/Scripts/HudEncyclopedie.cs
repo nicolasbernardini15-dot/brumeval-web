@@ -5,24 +5,28 @@ namespace Brumeval
 {
     /// Bêta 0.13 : l'onglet Encyclopédie de la fenêtre (suite de Hud.cs), et les dessins communs des légendaires
     /// (liseré de rareté, étoile, lignes d'aspect d'une fiche d'objet). Même cadre, mêmes plaques, même parchemin
-    /// que les fenêtres de la 0.12. Cinq sous-onglets : Bestiaire, Objets, Aspects (= le recueil), Compétences,
-    /// Lieux. À gauche des pastilles de filtre et une grille de cases ; à droite la fiche, qui défile, avec des
-    /// liens vers les autres fiches et « Retour ». Ce que le joueur a découvert est dans Encyclopedie.cs (Game) ;
-    /// les fiches ne sont refaites que lorsqu'elles changent (fiche ouverte, héros comparé, niveau d'objet, découverte).
+    /// que les fenêtres de la 0.12. Cinq sous-onglets : Bestiaire, Objets, Aspects, Compétences, Lieux. À gauche
+    /// des pastilles de filtre et une grille de cases ; à droite la fiche, qui défile, avec des liens vers les
+    /// autres fiches et « Retour ».
+    /// Bêta 0.14 : encyclopédie complète dès le début, comme celle des vieux jeux de rôle en ligne. Plus de
+    /// « ??? », plus de compteurs ni de points dorés : tout ce qui existe se consulte, et chaque fiche d'objet,
+    /// de légendaire ou d'aspect dit où l'obtenir et avec quelle chance (calculs : Encyclopedie.cs, Database).
+    /// Les fiches ne sont refaites que lorsqu'elles changent (fiche ouverte, héros comparé, niveau d'objet,
+    /// rareté choisie, groupe).
     public partial class Hud
     {
         const int EncBest = 0, EncObj = 1, EncAsp = 2, EncSkill = 3, EncPlace = 4, EncTabCount = 5;
         static readonly string[] EncTabNames = { "Bestiaire", "Objets", "Aspects", "Compétences", "Lieux" };
         static readonly string[] EncTabShort = { "Bestiaire", "Objets", "Aspects", "Compét.", "Lieux" };
         static readonly string[] EncPlateImages = { "plaque_bestiaire", "plaque_objets", "", "", "plaque_lieux" };
-        static readonly string[] EncKinds = { "m", "i", "a", "s", "zn" };   // genres des fiches de chaque sous-onglet
+        const string EncHeadLine = "Tout ce qui existe à Brumeval : ce que c'est, où l'obtenir, avec quelle chance.";
         const float EncPlateH = 40f, EncHeadH = 24f, EncChipH = 34f, EncGap = 8f;
         const float EncCellMax = 96f, EncCellMin = 56f, EncNameH = 36f, EncCellGap = 8f;
         const float EncCardShare = 0.4f, EncCardMin = 300f;
         const float EncPicSize = 84f;
         // Pastilles de filtre : un code par pastille.
-        const int ChipAround = 1, ChipPlain = 2, ChipElite = 3, ChipBoss = 4, ChipUnbeaten = 5, ChipConso = 10, ChipQuest = 11;
-        const int ChipRar0 = 20, ChipGroup = 30, ChipCodex = 40, ChipSeen = 41, ChipUnknown = 42, ChipHero = 43;
+        const int ChipAround = 1, ChipPlain = 2, ChipElite = 3, ChipBoss = 4, ChipConso = 10, ChipQuest = 11;
+        const int ChipRar0 = 20, ChipGroup = 30, ChipCodex = 40, ChipHero = 43;
         const int ChipZones = 50, ChipNpcs = 51, ChipShops = 52, ChipZone0 = 100, ChipSlot0 = 200, ChipCat0 = 300, ChipCls0 = 400, ChipSkillCat0 = 500;
         // Lignes d'une fiche.
         const int RowTitle = 0, RowSub = 1, RowText = 2, RowQuote = 3, RowHead = 4, RowLink = 5, RowGap = 6, RowButton = 7, RowDots = 8;
@@ -40,8 +44,9 @@ namespace Brumeval
         string encSel = "";                             // fiche ouverte (« m:loup », « i:hache_fer »…), "" = aucune
         readonly List<string> encBack = new List<string>();     // fiches précédentes (bouton « Retour »)
         readonly int[] encFilter = { -1, -1, -1, -1, -1 };      // pastille choisie par sous-onglet (-1 = aucune)
-        bool encGroupOnly = true;                       // Objets : « Pour mon groupe » (écarte les armes des classes absentes)
+        bool encGroupOnly;                              // Objets : « Pour mon groupe » (écarte les armes des classes absentes ; éteint au départ : tout se consulte)
         int encIlvl;                                    // Objets : niveau d'objet des chiffres (0 = celui du héros contrôlé)
+        int encRar = -1;                                // fiche d'une base : rareté dont on montre les chances (-1 = toutes)
         int encSkillCls = -1;                           // Compétences : classe montrée (-1 = celle du héros choisi)
         bool encElite;                                  // Bestiaire : chiffres de la version élite
         readonly List<string> encAround = new List<string>();   // monstres présents à l'ouverture, en plein combat
@@ -52,20 +57,21 @@ namespace Brumeval
         Rect encGridRect, encCardRect, encChipRect;
         int encDrag;                                    // zone que le doigt fait défiler : 1 grille, 2 fiche, 3 pastilles
         float encScrollTo = -1f;                        // « Que peut-il lâcher ? » : la fiche saute à cette hauteur
-        // Liste de la grille, refaite quand le sous-onglet, le filtre, le héros ou les découvertes changent.
+        // Liste de la grille, refaite quand le sous-onglet, le filtre, le héros ou le recueil changent.
         readonly List<string> encKeys = new List<string>();
         readonly List<object> encObjs = new List<object>();
         readonly List<string> encNames = new List<string>();
         int lTab = -1, lFilter, lHero, lCls, lStamp = -1, lAround;
         bool lGroup;
-        // Lignes de la fiche, refaites à son ouverture ou quand le héros comparé, le niveau d'objet ou une découverte change.
+        // Lignes de la fiche, refaites à son ouverture ou quand le héros comparé, le niveau d'objet, la rareté choisie ou le groupe change.
         readonly List<EncRow> encRows = new List<EncRow>();
-        int encRowCount, rStamp = -1, rIlvl, rLevel;
+        int encRowCount, rStamp = -1, rIlvl, rLevel, rRar;
         string rFor = "";
         Actor rHero;
         bool rElite;
         float rWidth;
         Texture encHeadPic;
+        string encHeadThumb = "";                       // en-tête d'un monstre, d'un PNJ, d'un lieu : sa vignette (Art.Thumb), lue à chaque image
         Rect encHeadUv = new Rect(0f, 0f, 1f, 1f);
         string encHeadTitle = "", encHeadSub = "", encHeadSub2 = "", encHeadRight = "";
         Color encHeadTint = Color.white, encHeadDisc = Color.gray;
@@ -75,10 +81,6 @@ namespace Brumeval
         // Pastilles de chaque sous-onglet (préparées une fois).
         List<string>[] encChipText;
         List<int>[] encChipCode;
-        // Compteurs des plaques, refaits quand une découverte arrive.
-        readonly string[] encPlateText = new string[EncTabCount];
-        string encPercentText = "";
-        int cStamp = -1;
         // Images et styles propres à l'encyclopédie et aux légendaires.
         Texture2D uiStar, texStar;
         readonly Texture2D[] uiEncPlate = new Texture2D[EncTabCount];
@@ -160,7 +162,8 @@ namespace Brumeval
         }
 
         /// Icône d'un aspect : l'image de sa catégorie (Icons/aspect_…), sinon un disque à la couleur de la
-        /// catégorie avec l'étoile. « state » : 0 inconnu (sombre), 1 vu, 2 au recueil (plein, liseré orange).
+        /// catégorie avec l'étoile. « state » : 1 pas encore au recueil (atténué), 2 au recueil (plein, liseré
+        /// orange) ; 0 (sombre) ne sert plus depuis la bêta 0.14.
         void AspectIcon(Rect r, AspectDef a, int state)
         {
             var c = Database.AspectCatColors[(int)a.cat];
@@ -221,7 +224,7 @@ namespace Brumeval
         /// et, si « h » porte déjà un légendaire ailleurs, celui que cet objet remplacerait (un seul par héros).
         float LegendCompare(float x, float y, float w, float yMax, ItemDef d, Actor h)
         {
-            int slot = Database.EquipSlot(d.kind);
+            int slot = CmpSlot(d, h);          // un anneau : l'emplacement où il irait
             if (h == null || slot < 0 || d.aspectId.Length == 0) return y;
             var worn = Database.Item(h.gear[slot]);
             int other = Database.IsLegend(d) && Database.CanWear(d, h.cls) && !ReferenceEquals(worn, d) ? Game.OtherLegendSlot(h, slot) : -1;
@@ -353,14 +356,9 @@ namespace Brumeval
             if (m.EliteName.Length > 0)
             {
                 string key = Database.EncMobKey(m.mob.id, m.EliteName);
-                if (Database.EncMobOf(key) != null && !encAround.Contains(key))
-                {
-                    g.EncMeet(key);
-                    encAround.Add(key);
-                }
+                if (Database.EncMobOf(key) != null && !encAround.Contains(key)) encAround.Add(key);
             }
             if (encAround.Contains(m.mob.id)) return;
-            g.EncMeet(m.mob.id);
             encAround.Add(m.mob.id);
         }
 
@@ -403,7 +401,6 @@ namespace Brumeval
             encCardScroll = 0f;
             encScrollTo = -1f;
             rFor = "";
-            g.EncLooked(key);
             if (key[0] == 's')
             {
                 // Une compétence : on montre la classe qui la possède (l'Esquive : celle du héros choisi).
@@ -514,16 +511,15 @@ namespace Brumeval
 
         // ------------------------------------------------------------------ l'onglet
 
-        /// L'onglet Encyclopédie : plaques des sous-onglets (avec leurs compteurs), « Ton encyclopédie : 42 % »,
-        /// puis à gauche les pastilles et la grille, à droite la fiche. Sur un écran étroit (4:3), la grille passe
-        /// à 3 colonnes et la fiche s'ouvre par-dessus, avec « Liste » pour revenir.
+        /// L'onglet Encyclopédie : plaques des sous-onglets, une ligne d'en-tête, puis à gauche les pastilles et
+        /// la grille, à droite la fiche. Bêta 0.14 : tout est visible dès le début (plus de compteurs, plus de
+        /// points dorés). Sur un écran étroit (4:3), la grille passe à 3 colonnes et la fiche s'ouvre par-dessus,
+        /// avec « Liste » pour revenir.
         void DrawEncTab(Actor h, Rect a)
         {
             EncStyles();
             if (encChipText == null) EncBuildChips();
-            EncCounters();
             var old = GUI.color;
-            bool blink = Mathf.Repeat(Time.unscaledTime, 1f) < 0.65f;
             bool narrow = a.width < Database.EncNarrow;
 
             // --- Plaques des sous-onglets.
@@ -549,17 +545,15 @@ namespace Brumeval
                 }
                 sEncPlate.fontSize = pw < 150f ? 14 : 16;
                 GUI.color = on ? Gold : (held ? Color.white : Cream);
-                Shadow(new Rect(tx, pr.y, pr.xMax - tx, pr.height), encPlateText[i], sEncPlate);
+                Shadow(new Rect(tx, pr.y, pr.xMax - tx, pr.height), pw < 150f ? EncTabShort[i] : EncTabNames[i], sEncPlate);
                 GUI.color = old;
-                // Point doré : une entrée de ce sous-onglet n'a pas encore été regardée.
-                if (blink && g.EncAnyNew(EncKinds[i])) Tint(texDisc, new Rect(pr.xMax - 14f, pr.y + 2f, 12f, 12f), Gold);
                 if (Tap(pr)) tabTap = i;
             }
 
-            // --- Ligne d'en-tête : la complétion, et à droite le niveau d'objet des chiffres (onglet Objets).
+            // --- Ligne d'en-tête : ce qu'on trouve ici, et à droite le niveau d'objet des chiffres (onglet Objets).
             float hy = a.y + EncPlateH + 4f;
             GUI.color = Dim;
-            GUI.Label(new Rect(a.x + 2f, hy, a.width * 0.5f, EncHeadH), encPercentText, sWLine);
+            GUI.Label(new Rect(a.x + 2f, hy, encTab == EncObj ? a.width - 240f : a.width - 4f, EncHeadH), EncHeadLine, sWLine);
             GUI.color = old;
             if (encTab == EncObj) EncLevelStepper(new Rect(a.xMax - 230f, hy - 2f, 230f, EncHeadH + 4f));
 
@@ -586,14 +580,14 @@ namespace Brumeval
             if (!narrow || !showCard)
             {
                 EncDrawChips(new Rect(left.x, left.y, left.width, EncChipH), h);
-                tapped = EncDrawGrid(new Rect(left.x, left.y + EncChipH + 6f, left.width, left.height - EncChipH - 6f), h, narrow ? Database.EncColumnsNarrow : Database.EncColumns, blink);
+                tapped = EncDrawGrid(new Rect(left.x, left.y + EncChipH + 6f, left.width, left.height - EncChipH - 6f), h, narrow ? Database.EncColumnsNarrow : Database.EncColumns);
             }
             string link = null;
             if (showCard) link = EncDrawCard(card, h, narrow);
             else if (!narrow)
             {
                 GUI.color = Dim;
-                GUI.Label(new Rect(card.x + 8f, card.y + 8f, card.width - 16f, 120f), "Touche une case pour ouvrir sa fiche. Les liens soulignés mènent aux autres fiches.", sWSmall);
+                GUI.Label(new Rect(card.x + 8f, card.y + 8f, card.width - 16f, 120f), "Touche une case pour ouvrir sa fiche : ce que c'est, où l'obtenir et avec quelle chance. Les liens soulignés mènent aux autres fiches.", sWSmall);
                 GUI.color = old;
             }
             GUI.color = old;
@@ -610,21 +604,6 @@ namespace Brumeval
             }
             else if (link != null) EncLink(link);
             else if (tapped != null) EncGo(tapped, false);
-        }
-
-        /// Compteurs des plaques et pourcentage total, refaits seulement quand une découverte arrive.
-        void EncCounters()
-        {
-            if (cStamp == g.encStamp + g.codex.Count * 100000) return;
-            cStamp = g.encStamp + g.codex.Count * 100000;
-            for (int i = 0; i < EncTabCount; i++)
-            {
-                int have, total;
-                g.EncCount(i, out have, out total);
-                encPlateText[i] = total > 0 ? EncTabShort[i] + " " + have + "/" + total : EncTabNames[i];
-            }
-            int seen = g.EncAspectsSeenOnly();
-            encPercentText = "Ton encyclopédie : " + g.EncPercent() + " %" + (seen > 0 ? "  ·  aspects vus : " + seen : "");
         }
 
         /// « Niveau d'objet  [<] 6 [>] » : le niveau auquel les chiffres des fiches d'objets sont calculés.
@@ -675,10 +654,9 @@ namespace Brumeval
             EncChip(EncBest, "Ordinaires", ChipPlain);
             EncChip(EncBest, "Élites", ChipElite);
             EncChip(EncBest, "Boss", ChipBoss);
-            EncChip(EncBest, "Pas encore vaincus", ChipUnbeaten);
-            // Objets.
+            // Objets : par type (un seul « Anneau » pour les deux emplacements), puis par rareté.
             EncChip(EncObj, "Pour mon groupe", ChipGroup);
-            for (int s2 = 0; s2 < Database.EquipSlots; s2++) EncChip(EncObj, Database.EquipNames[s2], ChipSlot0 + s2);
+            for (int s2 = 0; s2 < Database.EquipTypes; s2++) EncChip(EncObj, Database.EquipTypeNames[s2], ChipSlot0 + s2);
             EncChip(EncObj, "Consommables", ChipConso);
             EncChip(EncObj, "Quête", ChipQuest);
             for (int r = 0; r < Database.RarityNames.Length; r++) EncChip(EncObj, Database.RarityNames[r], ChipRar0 + r);
@@ -688,8 +666,6 @@ namespace Brumeval
             for (int c = 0; c < Database.Classes.Count; c++) EncChip(EncAsp, Database.Classes[c].name, ChipCls0 + c);
             EncChip(EncAsp, "Commun", ChipCls0 + Database.Classes.Count);
             EncChip(EncAsp, "Au recueil", ChipCodex);
-            EncChip(EncAsp, "Vus", ChipSeen);
-            EncChip(EncAsp, "Inconnus", ChipUnknown);
             // Compétences : la classe, puis la catégorie.
             for (int c = 0; c < Database.Classes.Count; c++) EncChip(EncSkill, Database.Classes[c].name, ChipCls0 + c);
             for (int c = 0; c < Database.CatNames.Length; c++) EncChip(EncSkill, Database.CatNames[c], ChipSkillCat0 + c);
@@ -762,14 +738,16 @@ namespace Brumeval
             return false;
         }
 
-        /// Refait la liste des cases si le sous-onglet, le filtre, le héros choisi ou les découvertes ont changé.
+        /// Refait la liste des cases si le sous-onglet, le filtre, le héros choisi ou le recueil ont changé.
+        /// Bêta 0.14 : tout ce qui existe est listé, sous son vrai nom.
         void EncBuildList(Actor h)
         {
             int f = encFilter[encTab];
             int cls = Database.Classes.IndexOf(EncSkillClass(h));
-            if (lTab == encTab && lFilter == f && lHero == menuHero && lCls == cls && lStamp == g.encStamp + g.codex.Count * 100000
+            int stamp = g.codex.Count * 100 + g.party.Count;
+            if (lTab == encTab && lFilter == f && lHero == menuHero && lCls == cls && lStamp == stamp
                 && lGroup == encGroupOnly && lAround == encAround.Count) return;
-            lTab = encTab; lFilter = f; lHero = menuHero; lCls = cls; lStamp = g.encStamp + g.codex.Count * 100000;
+            lTab = encTab; lFilter = f; lHero = menuHero; lCls = cls; lStamp = stamp;
             lGroup = encGroupOnly; lAround = encAround.Count;
             encKeys.Clear();
             encObjs.Clear();
@@ -783,53 +761,47 @@ namespace Brumeval
                         for (int i = 0; i < encAround.Count; i++)
                         {
                             var e = Database.EncMobOf(encAround[i]);
-                            if (e != null) EncAdd(e.link, e, g.EncKills(e.key) >= 0 ? e.name : "???");
+                            if (e != null) EncAdd(e.link, e, e.name);
                         }
                         break;
                     }
                     for (int i = 0; i < Database.EncMobs.Count; i++)
                     {
                         var e = Database.EncMobs[i];
-                        int kills = g.EncKills(e.key);
                         bool ok = true;
                         if (f >= ChipZone0 && f < ChipSlot0) ok = e.zones.Contains(Database.EncMaps[Mathf.Clamp(f - ChipZone0, 0, Database.EncMaps.Count - 1)].id);
                         else if (f == ChipPlain) ok = !e.def.boss && !e.Named;
                         else if (f == ChipElite) ok = e.Named;
                         else if (f == ChipBoss) ok = e.def.boss;
-                        else if (f == ChipUnbeaten) ok = kills < 1;
-                        if (ok) EncAdd(e.link, e, kills >= 0 ? e.name : "???");
+                        if (ok) EncAdd(e.link, e, e.name);
                     }
                     break;
                 case EncObj:
                     for (int i = 0; i < Database.EncItems.Count; i++)
                     {
                         var d = Database.EncItems[i];
-                        int mask = g.EncItemMask(d.id);
                         int slot = Database.EquipSlot(d.kind);
                         if (encGroupOnly && d.forCls.Length > 0 && !PartyHasClass(d.forCls)) continue;
                         bool ok = true;
                         if (f >= ChipSlot0 && f < ChipCat0) ok = slot == f - ChipSlot0;
                         else if (f == ChipConso) ok = d.kind == ItemKind.Potion || d.kind == ItemKind.Parchemin;
                         else if (f == ChipQuest) ok = d.kind == ItemKind.Quest || d.kind == ItemKind.Key;
-                        else if (f >= ChipRar0 && f < ChipRar0 + 4)
-                            ok = Database.EncIsBase(d) ? (mask & (1 << (f - ChipRar0))) != 0 : (mask != 0 && Database.Rar(d) == f - ChipRar0);
-                        if (ok) EncAdd("i:" + d.id, d, mask != 0 ? d.name : "??? · " + d.typeName);
+                        // Une base existe dans les 4 raretés ; un objet fixe n'a que la sienne.
+                        else if (f >= ChipRar0 && f < ChipRar0 + 4) ok = slot >= 0 && (Database.EncIsBase(d) || Database.Rar(d) == f - ChipRar0);
+                        if (ok) EncAdd("i:" + d.id, d, d.name);
                     }
                     break;
                 case EncAsp:
                     for (int i = 0; i < Database.Aspects.Count; i++)
                     {
                         var a = Database.Aspects[i];
-                        int state = g.EncAspectState(a.id);
                         bool ok = true;
                         if (f >= ChipCat0 && f < ChipCls0) ok = (int)a.cat == f - ChipCat0;
                         else if (f >= ChipCls0 && f < ChipSkillCat0)
                             ok = f - ChipCls0 >= Database.Classes.Count ? a.cls.Length == 0 : a.cls == Database.Classes[f - ChipCls0].id;
-                        else if (f == ChipCodex) ok = state == 2;
-                        else if (f == ChipSeen) ok = state == 1;
-                        else if (f == ChipUnknown) ok = state == 0;
+                        else if (f == ChipCodex) ok = g.CodexQ(a.id) >= 0;
                         else if (f == ChipHero) ok = Database.AspectServes(a, h.cls);
-                        if (ok) EncAdd("a:" + a.id, a, state > 0 ? a.name : "??? · " + Database.AspectCatNames[(int)a.cat]);
+                        if (ok) EncAdd("a:" + a.id, a, a.name);
                     }
                     break;
                 case EncSkill:
@@ -847,14 +819,14 @@ namespace Brumeval
                         for (int i = 0; i < Database.EncMaps.Count; i++)
                         {
                             var map = Database.EncMaps[i];
-                            EncAdd("z:" + map.id, map, g.EncZoneSeen(map.id) ? map.name : "Lieu inconnu");
+                            EncAdd("z:" + map.id, map, map.name);
                         }
                     if (f != ChipZones)
                         for (int i = 0; i < Database.EncNpcs.Count; i++)
                         {
                             var n = Database.EncNpcs[i];
                             if (f == ChipShops && n.role != "shop") continue;
-                            EncAdd("n:" + n.id, n, g.EncNpcMet(n.id) ? n.name : "???");
+                            EncAdd("n:" + n.id, n, n.name);
                         }
                     break;
             }
@@ -869,7 +841,7 @@ namespace Brumeval
 
         /// La grille : une case par entrée (image dans la case, nom en petit dessous), en « cols » colonnes.
         /// Seules les rangées visibles sont dessinées. Renvoie la clé de la case touchée, ou null.
-        string EncDrawGrid(Rect r, Actor h, int cols, bool blink)
+        string EncDrawGrid(Rect r, Actor h, int cols)
         {
             EncBuildList(h);
             encGridRect = r;
@@ -890,18 +862,17 @@ namespace Brumeval
                     if (i >= encKeys.Count) break;
                     var cr = new Rect(col * pitchX + (pitchX - cell) * 0.5f, row * pitchY + 2f, cell, cell);
                     bool sel = encKeys[i] == encSel;
-                    bool known = EncDrawCell(cr, encObjs[i], sel);
-                    GUI.color = sel ? Gold : (known ? Cream : Dim);
+                    EncDrawCell(cr, encObjs[i], sel);
+                    GUI.color = sel ? Gold : Cream;
                     GUI.Label(new Rect(col * pitchX + 1f, cr.yMax + 1f, pitchX - 2f, EncNameH), encNames[i], sCellName);
                     GUI.color = old;
-                    if (blink && g.EncIsNew(encKeys[i])) Tint(texDisc, new Rect(cr.xMax - 13f, cr.y - 1f, 14f, 14f), Gold);
                     if (Tap(new Rect(col * pitchX, row * pitchY, pitchX, pitchY - 2f))) tapped = encKeys[i];
                 }
             }
             if (encKeys.Count == 0)
             {
                 GUI.color = Dim;
-                GUI.Label(new Rect(4f, 4f, lw - 8f, 60f), "Rien ne correspond à ce filtre pour l'instant.", sWSmall);
+                GUI.Label(new Rect(4f, 4f, lw - 8f, 60f), "Rien ne correspond à ce filtre.", sWSmall);
                 GUI.color = old;
             }
             encGridH = Mathf.Max(70f, rows * pitchY + 4f);
@@ -916,75 +887,51 @@ namespace Brumeval
             else Tint(texDisc, Scaled(r, 0.7f), disc);
         }
 
-        /// Silhouette d'une entrée pas encore découverte : un disque sombre et un point d'interrogation.
-        void EncUnknown(Rect r)
-        {
-            Tint(texDisc, Scaled(r, 0.7f), new Color(0.03f, 0.03f, 0.05f, 0.9f));
-            var old = GUI.color;
-            GUI.color = new Color(1f, 1f, 1f, 0.45f);
-            GUI.Label(r, "?", sDiscBig);
-            GUI.color = old;
-        }
-
-        /// Dessine la case d'une entrée. Renvoie vrai si elle est découverte. Les images ne sont chargées que
-        /// pour les entrées découvertes (mémoire de l'iPhone) : une entrée inconnue montre une silhouette neutre.
-        bool EncDrawCell(Rect cr, object obj, bool sel)
+        /// Dessine la case d'une entrée. Monstres, PNJ et cartes peintes sont montrés par une vignette légère
+        /// (Art.Thumb, fabriquée une fois, à la demande, quand la case passe à l'écran) : l'encyclopédie montre
+        /// tout dès le début sans garder les grandes images en mémoire (iPhone). En attendant la vignette, ou si
+        /// l'image manque : un disque à la couleur de l'entrée.
+        void EncDrawCell(Rect cr, object obj, bool sel)
         {
             Cell(cr, sel ? 1 : 0);
             var inner = Scaled(cr, 0.8f);
             var mob = obj as EncMob;
             if (mob != null)
             {
-                int kills = g.EncKills(mob.key);
-                if (kills < 0) { EncUnknown(cr); return false; }
-                EncPic(inner, Art.Texture(mob.pic), new Rect(0f, 0f, 1f, 1f), mob.def.color);
-                // Élite nommée : liseré à la couleur de son trait. Monstre étudié : ruban doré.
+                EncPic(inner, Art.Thumb(mob.pic), new Rect(0f, 0f, 1f, 1f), mob.def.color);
+                // Élite nommée : liseré à la couleur de son trait. Boss : liseré doré.
                 if (mob.Named) FrameLines(new Rect(cr.x + 3f, cr.y + 3f, cr.width - 6f, cr.height - 6f), Database.TraitColors[Mathf.Clamp(mob.trait, 0, Database.TraitMax)], 2f);
-                if (g.EncStudied(mob))
-                {
-                    Panel(new Rect(cr.x + 4f, cr.yMax - 20f, cr.width - 8f, 16f), new Color(0.2f, 0.14f, 0.03f, 0.9f));
-                    var old = GUI.color;
-                    GUI.color = Gold;
-                    GUI.Label(new Rect(cr.x + 4f, cr.yMax - 21f, cr.width - 8f, 18f), "Étudié", sWSmallC);
-                    GUI.color = old;
-                }
-                return true;
+                else if (mob.def.boss) FrameLines(new Rect(cr.x + 3f, cr.y + 3f, cr.width - 6f, cr.height - 6f), Gold, 2f);
+                return;
             }
             var item = obj as ItemDef;
             if (item != null)
             {
-                int mask = g.EncItemMask(item.id);
-                if (mask == 0) { EncUnknown(cr); return false; }
                 bool isBase = Database.EncIsBase(item);
                 if (!isBase) RarityGlow(cr, item);
                 ItemIcon(cr, item, 1f);
                 if (isBase)
                 {
-                    // Une base existe dans les 4 raretés : une pastille par rareté déjà obtenue.
+                    // Une base existe dans les 4 raretés : une pastille par rareté, pleine si elle a déjà été obtenue.
+                    int mask = g.EncItemMask(item.id);
                     float dot = Mathf.Min(12f, (cr.width - 16f) / 4f - 2f), dx = cr.center.x - (dot * 4f + 6f) * 0.5f;
                     for (int b = 0; b < 4; b++)
                     {
                         var dr = new Rect(dx + b * (dot + 2f), cr.yMax - dot - 5f, dot, dot);
                         Tint(texDisc, dr, new Color(0f, 0f, 0f, 0.7f));
-                        if ((mask & (1 << b)) != 0) Tint(texDisc, Scaled(dr, 0.78f), Database.RarityFrame[b]);
+                        var rc = Database.RarityFrame[b];
+                        Tint(texDisc, Scaled(dr, 0.78f), (mask & (1 << b)) != 0 ? rc : new Color(rc.r, rc.g, rc.b, 0.3f));
                     }
                 }
-                return true;
+                return;
             }
             var asp = obj as AspectDef;
             if (asp != null)
             {
-                int state = g.EncAspectState(asp.id);
-                AspectIcon(Scaled(cr, 0.72f), asp, state);
-                if (state >= 2) FrameLines(new Rect(cr.x + 3f, cr.y + 3f, cr.width - 6f, cr.height - 6f), Database.RarityFrame[Database.RarLegend], 2f);
-                if (state <= 0)
-                {
-                    var old = GUI.color;
-                    GUI.color = new Color(1f, 1f, 1f, 0.45f);
-                    GUI.Label(cr, "?", sDiscBig);
-                    GUI.color = old;
-                }
-                return state > 0;
+                bool inCodex = g.CodexQ(asp.id) >= 0;
+                AspectIcon(Scaled(cr, 0.72f), asp, inCodex ? 2 : 1);
+                if (inCodex) FrameLines(new Rect(cr.x + 3f, cr.y + 3f, cr.width - 6f, cr.height - 6f), Database.RarityFrame[Database.RarLegend], 2f);
+                return;
             }
             var sk = obj as SkillDef;
             if (sk != null)
@@ -996,26 +943,19 @@ namespace Brumeval
                     Tint(texDisc, inner, new Color(0.1f, 0.12f, 0.18f, 0.95f));
                     Tint(texRing, inner, CatColors[(int)sk.cat]);
                 }
-                return true;
+                return;
             }
             var map = obj as MapDef;
             if (map != null)
             {
-                if (!g.EncZoneSeen(map.id)) { EncUnknown(cr); return false; }
-                var tex = Art.Texture(map.encPic);
+                var tex = Art.Thumb(map.encPic);
                 // Vignette de la carte peinte : un carré pris au milieu de l'image (elle est en 16:9).
                 if (tex != null) GUI.DrawTextureWithTexCoords(inner, tex, new Rect(0.22f, 0f, 0.5625f, 1f));
                 else Tint(texDiamond, Scaled(cr, 0.5f), Gold);
-                return true;
+                return;
             }
             var npc = obj as NpcDef;
-            if (npc != null)
-            {
-                if (!g.EncNpcMet(npc.id)) { EncUnknown(cr); return false; }
-                EncPic(inner, Art.Texture(npc.encPic), new Rect(0f, 0f, 1f, 1f), npc.color);
-                return true;
-            }
-            return false;
+            if (npc != null) EncPic(inner, Art.Thumb(npc.encPic), new Rect(0f, 0f, 1f, 1f), npc.color);
         }
 
         // ------------------------------------------------------------------ la fiche : lignes
@@ -1065,16 +1005,18 @@ namespace Brumeval
             encHeadRight = right ?? "";
             encHeadFrame = -1;
             encHeadAspect = null;
+            encHeadThumb = "";
         }
 
-        /// Refait les lignes de la fiche ouverte si elle, le héros comparé, le niveau d'objet, la version élite
-        /// ou les découvertes ont changé.
+        /// Refait les lignes de la fiche ouverte si elle, le héros comparé, le niveau d'objet, la version élite,
+        /// la rareté choisie, le groupe (les chances de butin en dépendent) ou un compteur ont changé.
         void EncBuildRows(Actor h)
         {
             int lv = EncItemLevel();
-            int stamp = g.encStamp + g.codex.Count * 100000 + g.kills * 7;
-            if (rFor == encSel && ReferenceEquals(rHero, h) && rStamp == stamp && rIlvl == lv && rElite == encElite && rLevel == h.level * 1000 + Mathf.RoundToInt(h.atk + h.def)) return;
-            rFor = encSel; rHero = h; rStamp = stamp; rIlvl = lv; rElite = encElite; rLevel = h.level * 1000 + Mathf.RoundToInt(h.atk + h.def);
+            int stamp = g.encStamp + g.codex.Count * 100000 + g.kills * 7 + g.party.Count * 1000003 + LeaderLevel() * 7919;
+            if (rFor == encSel && ReferenceEquals(rHero, h) && rStamp == stamp && rIlvl == lv && rElite == encElite && rRar == encRar
+                && rLevel == h.level * 1000 + Mathf.RoundToInt(h.atk + h.def)) return;
+            rFor = encSel; rHero = h; rStamp = stamp; rIlvl = lv; rElite = encElite; rRar = encRar; rLevel = h.level * 1000 + Mathf.RoundToInt(h.atk + h.def);
             rWidth = -1f;
             encRowCount = 0;
             var obj = EncResolve(encSel);
@@ -1093,16 +1035,16 @@ namespace Brumeval
             else EncHeader(null, Color.gray, "Fiche introuvable", ToneDim, "", "", "");
         }
 
-        static string ZoneNames(List<string> zones, Game game, bool seenOnly)
+        static string ZoneNames(List<string> zones)
         {
             string s = "";
             for (int i = 0; i < zones.Count; i++)
             {
                 MapDef m;
-                if (!Database.Maps.TryGetValue(zones[i], out m) || (seenOnly && !game.EncZoneSeen(m.id))) continue;
+                if (!Database.Maps.TryGetValue(zones[i], out m)) continue;
                 s += (s.Length > 0 ? ", " : "") + m.name;
             }
-            return s;
+            return s.Length > 0 ? s : "Seulement invoqué";
         }
 
         static string Secs(float v)
@@ -1137,35 +1079,25 @@ namespace Brumeval
             Row(RowText, name + " : " + Mathf.RoundToInt(dmg) + " PV (" + Mathf.Max(1, Mathf.RoundToInt(dmg / Mathf.Max(1f, h.maxHp) * 100f)) + " % de tes PV)", ToneText, "", 12f);
         }
 
+        /// Fiche d'un monstre (bêta 0.14 : tout est montré dès le début) : description, attaques, chiffres,
+        /// « Pour toi », puis tout ce qu'il peut lâcher avec la chance par victoire, lue dans les vraies tables.
         void EncRowsMob(EncMob e, Actor h)
         {
             var m = e.def;
             int kills = g.EncKills(e.key);
-            if (kills < 0)
-            {
-                // Pas encore rencontré : la zone seulement, si elle a déjà été visitée.
-                string where = ZoneNames(e.zones, g, true);
-                EncHeader(null, new Color(0.03f, 0.03f, 0.05f), "???", ToneDim, where.Length > 0 ? where : "Zone inconnue", "", "");
-                Row(RowText, "Pas encore rencontré.", ToneDim);
-                return;
-            }
-            bool elite = e.Named || (encElite && !m.boss);
+            int rank = Database.EncRank(e, encElite);
+            bool elite = rank == Database.RankElite || rank == Database.RankNamed;
             float hp = m.hp * (elite ? Database.EliteHp : 1f), atk = m.atk * (elite ? Database.EliteAtk : 1f);
-            string rank = m.boss ? "Boss" : (e.Named ? "Élite nommée" : "Ordinaire");
-            EncHeader(Art.Texture(e.pic), m.color, e.name, ToneTitle, rank + " · niveau " + m.level, ZoneNames(e.zones, g, false), kills > 0 ? "Vaincus : " + kills : "Rencontré");
+            string rankName = m.boss ? "Boss" : (e.Named ? "Élite nommée" : "Ordinaire");
+            EncHeader(null, m.color, e.name, ToneTitle, rankName + " · niveau " + m.level, ZoneNames(e.zones), kills > 0 ? "Vaincus : " + kills : "Pas encore vaincu");
+            encHeadThumb = e.pic;
             if (e.desc.Length > 0) Row(RowQuote, e.desc);
-            if (kills == 0 && e.hint.Length > 0) Row(RowQuote, e.hint + (e.hintBy.Length > 0 ? "  (" + e.hintBy + ")" : ""), ToneDim);
+            if (e.hint.Length > 0) Row(RowQuote, e.hint + (e.hintBy.Length > 0 ? "  (" + e.hintBy + ")" : ""), ToneDim);
             Row(RowText, "Attaques : " + AttackNames(m), ToneDim);
             if (e.Named)
             {
                 Row(RowText, "Trait : " + Database.TraitNames[Mathf.Clamp(e.trait, 0, Database.TraitMax)] + ". " + TraitText(e.trait), ToneText);
                 Row(RowLink, "Voir : " + m.name, ToneTitle, "m:" + m.id);
-            }
-            if (kills < 1)
-            {
-                Gap(6f);
-                Row(RowText, "Vaincs-le une fois pour connaître ses chiffres et son butin.", ToneDim);
-                return;
             }
 
             // --- Chiffres, lus dans les données du monstre.
@@ -1214,23 +1146,13 @@ namespace Brumeval
                     }
             }
 
-            // --- Butin : chances lues dans les vraies tables.
+            // --- Butin : tout ce qu'il peut lâcher, avec la chance par victoire.
             Row(RowButton, "Que peut-il lâcher ?", ToneText, "!butin");
             Head("Butin");
-            int zone = 1;
-            MapDef zm;
-            if (e.zones.Count > 0 && Database.Maps.TryGetValue(e.zones[0], out zm)) zone = zm.level;
-            int ilvl = Mathf.Max(m.level, zone) + (m.boss ? Database.BossLvBonus : (elite ? Database.EliteLvBonus : 0));
-            if (m.boss || elite) Row(RowText, "Or : toujours (" + m.goldMin + " à " + m.goldMax + (elite ? ", x " + Database.EliteGoldMult : "") + ")", ToneText, "", 12f);
-            else Row(RowText, "Or : " + Mathf.RoundToInt(Database.DropGoldChance * 10f) + " fois sur 10", ToneText, "", 12f);
-            float[] table = m.boss ? Database.RarityBoss : (elite ? (e.Named ? Database.RarityNamedElite : Database.RarityElite) : Database.RarityNormal);
-            if (m.boss) Row(RowText, "Équipement : " + Database.BossItems + " objets", ToneText, "", 12f);
-            else if (elite) Row(RowText, "Équipement : 1 objet, un 2e à " + Database.EncPct(Database.EliteSecondItem), ToneText, "", 12f);
-            else Row(RowText, "Équipement : " + Database.EncPct(Database.DropItemChance), ToneText, "", 12f);
-            Row(RowText, Database.EncRarityLine(table), ToneDim, "", 24f);
-            Row(RowText, "Niveau d'objet " + ilvl + " ; pour ton groupe : " + Database.EncGroupBases(ilvl, g.party), ToneDim, "", 24f);
-            if (m.boss && Database.BossFirstLegend)
-                Row(RowText, "Première victoire : un légendaire garanti" + (g.bosses.Contains(m.id) ? " (déjà obtenu)" : ""), ToneLegend, "", 12f);
+            int ilvl = Database.EncMobItemLevel(e, rank);
+            float[] table = Database.EncRarityTable(rank);
+            if (m.boss || elite) Row(RowText, "Or : à coup sûr (" + m.goldMin + " à " + m.goldMax + (elite ? ", x " + Database.EliteGoldMult : "") + ")", ToneText, "", 12f);
+            else Row(RowText, "Or : " + Database.EncPct(Database.DropGoldChance) + " par victoire", ToneText, "", 12f);
             var loot = Database.Loot;
             for (int i = 0; i < loot.Length; i++)
             {
@@ -1238,23 +1160,78 @@ namespace Brumeval
                 var ld = Database.Item(loot[i].item);
                 if (match && ld != null) Row(RowLink, ld.name + " : " + Database.EncPct(loot[i].chance), ToneTitle, "i:" + ld.id, 12f);
             }
-            if (elite && !m.boss) Row(RowText, "Potion de soin : " + Database.EncPct(Database.ElitePotion) + " en plus", ToneText, "", 12f);
+            if (elite && !m.boss) Row(RowLink, "Potion de soin : " + Database.EncPct(Database.ElitePotion) + " en plus", ToneTitle, "i:potion_soin", 12f);
             if (m.keyItem.Length > 0)
             {
                 var kd = Database.Item(m.keyItem);
-                if (kd != null) Row(RowLink, kd.name + " : toujours", ToneTitle, "i:" + kd.id, 12f);
+                if (kd != null) Row(RowLink, kd.name + " : à coup sûr, à la 1re victoire", ToneTitle, "i:" + kd.id, 12f);
             }
             // Butin de quête : seulement pendant la quête.
             for (int i = 0; i < Database.Quests.Count; i++)
             {
                 var q = Database.Quests[i];
                 var qd = Database.Item(q.target);
-                if (q.type != QuestType.Collect || q.dropMob != m.id || g.St(q.id) != 1 || qd == null) continue;
-                Row(RowLink, qd.name + " : " + Database.EncPct(q.dropChance) + " (quête en cours)", ToneTitle, "i:" + qd.id, 12f);
+                if (q.type != QuestType.Collect || q.dropMob != m.id || qd == null) continue;
+                Row(RowLink, qd.name + " : " + Database.EncPct(q.dropChance) + " (pendant la quête « " + q.title + " »)", ToneTitle, "i:" + qd.id, 12f);
             }
-            if (!m.boss && !elite)
-                Row(RowText, "En élite : 1 équipement (un 2e à " + Database.EncPct(Database.EliteSecondItem) + "), légendaire " + Database.EncPct(Database.RarityElite[Database.RarLegend])
-                    + ", potion " + Database.EncPct(Database.ElitePotion) + " en plus", ToneDim, "", 12f);
+            // Légendaire propre au boss, et légendaire garanti de la 1re victoire.
+            var sig = m.boss ? Database.SignatureOf(m) : null;
+            if (sig != null) Row(RowLink, sig.name + " : " + Database.EncPct(Database.BossSignatureChance) + " par victoire (on ne le trouve que sur lui)", ToneLegend, "i:" + sig.id, 12f);
+            if (m.boss && Database.BossFirstLegend)
+                Row(RowText, "Première victoire : un légendaire garanti" + (sig != null ? " (" + Database.EncPct(Database.SignatureInGuarantee) + " que ce soit " + sig.name + ")" : "")
+                    + (g.bosses.Contains(m.id) ? " — déjà obtenu" : ""), ToneLegend, "", 12f);
+            if (m.boss) Row(RowText, "Il revient à chaque retour sur sa carte : on peut le refaire.", ToneDim, "", 12f);
+
+            // --- Équipement généré : nombre d'objets, raretés, puis chaque base avec sa chance.
+            Head("Équipement (niveau d'objet " + ilvl + ")");
+            if (m.boss) Row(RowText, Database.BossItems + " objets à chaque victoire", ToneText, "", 12f);
+            else if (elite) Row(RowText, "1 objet à chaque victoire, un 2e à " + Database.EncPct(Database.EliteSecondItem), ToneText, "", 12f);
+            else Row(RowText, "1 objet, " + Database.EncPct(Database.DropItemChance) + " par victoire", ToneText, "", 12f);
+            Row(RowText, "Rareté de chaque objet : " + Database.EncRarityLine(table), ToneDim, "", 12f);
+            string perKill = "";
+            for (int r = 0; r < table.Length && r < Database.RarityNames.Length; r++)
+            {
+                if (table[r] <= 0f) continue;
+                perKill += (perKill.Length > 0 ? " · " : "") + Database.RarityNames[r].ToLowerInvariant() + " " + Database.EncPct(Database.EncPerKill(rank, table[r]));
+            }
+            Row(RowText, "Au moins un par victoire : " + perKill, ToneText, "", 12f);
+            int shown = 0;
+            for (int i = 0; i < Database.EncItems.Count; i++)
+            {
+                var b = Database.EncItems[i];
+                if (!Database.EncIsBase(b)) continue;
+                float p = Database.EncPerKill(rank, Database.EncBaseChance(b, table, -1, ilvl, g.party, -1));
+                if (p <= 0f) continue;
+                Row(RowLink, b.name + " : " + Database.EncPct(p), ToneTitle, "i:" + b.id, 24f);
+                shown++;
+            }
+            if (shown > 0) Row(RowText, "Par victoire, toutes raretés confondues. Une arme de classe ne tombe que si un héros du groupe peut la porter.", ToneDim, "", 12f);
+
+            // --- Légendaires : les objets nommés un par un, les aspects par famille.
+            float pLeg = table[Database.RarLegend];
+            Head("Légendaires");
+            Row(RowText, "Au moins un par victoire : " + Database.EncPct(Database.EncPerKill(rank, pLeg)), ToneLegend, "", 12f);
+            var named = Database.EncNamedPool;
+            for (int i = 0; i < named.Count; i++)
+                Row(RowLink, named[i].name + " : " + Database.EncPct(Database.EncPerKill(rank, pLeg * Database.EncNamedShare(named[i], -1))), ToneLegend, "i:" + named[i].id, 24f);
+            // Aspects : tous ceux d'une même famille (classe du groupe, ou commun) ont la même chance.
+            float gen = 1f - Database.EncNamedPart(-1), clsShare = 0f, comShare = 0f;
+            int nCls = 0, nCom = 0;
+            for (int i = 0; i < Database.Aspects.Count; i++)
+            {
+                var a = Database.Aspects[i];
+                float s = Database.EncAspectShare(a, g.party, -1, ilvl);
+                if (s <= 0f) continue;
+                if (a.cls.Length > 0) { nCls++; clsShare = s; }
+                else { nCom++; comShare = s; }
+            }
+            if (nCls > 0) Row(RowText, "Aspect d'une classe du groupe (" + nCls + ") : " + Database.EncPct(Database.EncPerKill(rank, pLeg * gen * clsShare)) + " chacun", ToneText, "", 24f);
+            if (nCom > 0) Row(RowText, "Aspect commun (" + nCom + ") : " + Database.EncPct(Database.EncPerKill(rank, pLeg * gen * comShare)) + " chacun", ToneText, "", 24f);
+            Row(RowLink, "Voir les aspects", ToneTitle, "a:", 24f);
+            if (rank != Database.RankPlain)
+                Row(RowText, "Garde-chance (non comptée ici) : après " + Database.LegendPity + " objets d'élite ou de boss sans légendaire, le suivant l'est.", ToneDim, "", 12f);
+            else
+                Row(RowText, "Environ une meute sur trois a un chef d'élite, au butin bien meilleur : touche « Version élite ».", ToneDim, "", 12f);
 
             // --- Ceux qu'il appelle, et ses élites nommées.
             if (m.skills != null)
@@ -1262,26 +1239,25 @@ namespace Brumeval
                 {
                     MonsterDef sm;
                     if (m.skills[i].kind == Database.SkSummon && Database.Monsters.TryGetValue(m.skills[i].summon, out sm))
-                        Row(RowLink, "Il appelle : " + sm.name + " (sans butin)", ToneTitle, "m:" + sm.id);
+                        Row(RowLink, "Il appelle : " + sm.name + " (invoqué : sans butin)", ToneTitle, "m:" + sm.id);
                 }
             MonsterDef am;
-            if (m.addsMob.Length > 0 && Database.Monsters.TryGetValue(m.addsMob, out am)) Row(RowLink, "Renforts : " + am.name, ToneTitle, "m:" + am.id);
+            if (m.addsMob.Length > 0 && Database.Monsters.TryGetValue(m.addsMob, out am)) Row(RowLink, "Renforts : " + am.name + " (sans butin)", ToneTitle, "m:" + am.id);
             if (!e.Named)
                 for (int i = 0; i < Database.EncMobs.Count; i++)
                 {
                     var o = Database.EncMobs[i];
-                    if (o.Named && ReferenceEquals(o.def, m) && g.EncKills(o.key) >= 0) Row(RowLink, "Élite nommée : " + o.name, ToneTitle, o.link);
+                    if (o.Named && ReferenceEquals(o.def, m)) Row(RowLink, "Élite nommée : " + o.name, ToneTitle, o.link);
                 }
 
             // --- Notes de veille : une ligne d'histoire, et comment éviter chaque attaque.
-            if (g.EncStudied(e))
+            if (e.lore.Length > 0 || (m.tips != null && m.tips.Length > 0))
             {
                 Head("Notes de veille");
                 if (e.lore.Length > 0) Row(RowQuote, e.lore);
                 if (m.tips != null)
                     for (int i = 0; i < m.tips.Length; i++) Row(RowText, m.tips[i], ToneText, "", 12f);
             }
-            else Row(RowText, "Encore " + (Database.EncStudyKills - kills) + " victoires pour l'étudier (notes de veille).", ToneDim);
         }
 
         static string TraitText(int trait)
@@ -1298,34 +1274,135 @@ namespace Brumeval
             }
         }
 
-        void SourceRows(string itemId)
+        /// Chance, par victoire, que l'entrée du bestiaire « e » (au rang « rank ») lâche l'objet « d » : une
+        /// base dans la rareté choisie (encRar), ou un légendaire nommé qui sort des tirages (« namedShare » > 0).
+        float MobChance(ItemDef d, EncMob e, int rank, float namedShare)
         {
-            var src = Database.EncSourcesOf(itemId);
-            if (src.Count == 0) return;
-            Head("Où le trouver");
+            var table = Database.EncRarityTable(rank);
+            if (namedShare > 0f) return Database.EncPerKill(rank, table[Database.RarLegend] * namedShare);
+            return Database.EncPerKill(rank, Database.EncBaseChance(d, table, encRar, Database.EncMobItemLevel(e, rank), g.party, -1));
+        }
+
+        /// Une ligne par monstre, élite nommée ou boss qui peut lâcher « d », avec sa chance par victoire (et
+        /// celle de sa version élite pour un monstre ordinaire). Renvoie le nombre de lignes.
+        int MobChanceRows(ItemDef d, float namedShare)
+        {
+            int shown = 0;
+            for (int i = 0; i < Database.EncMobs.Count; i++)
+            {
+                var e = Database.EncMobs[i];
+                int rank = Database.EncRank(e, false);
+                float p = MobChance(d, e, rank, namedShare);
+                string t = e.name + " : " + Database.EncPct(p);
+                if (rank == Database.RankPlain)
+                {
+                    float pe = MobChance(d, e, Database.RankElite, namedShare);
+                    if (p <= 0f && pe <= 0f) continue;
+                    t += " · en élite " + Database.EncPct(pe);
+                }
+                else if (p <= 0f) continue;
+                Row(RowLink, t, ToneTitle, e.link, 12f);
+                shown++;
+            }
+            return shown;
+        }
+
+        /// Niveau du héros contrôlé (prix et niveau des sacs du Colporteur, niveau des vitrines).
+        int LeaderLevel()
+        {
+            var L = g.Leader;
+            return L != null ? Mathf.Max(1, L.level) : 1;
+        }
+
+        static bool SellsGamble(NpcDef n)
+        {
+            return n.services != null && System.Array.IndexOf(n.services, Database.SvGamble) >= 0;
+        }
+
+        /// « Où l'obtenir » d'un objet : ses sources fixes (boutiques et prix, butin propre à un monstre, quêtes,
+        /// coffres), le boss dont il est le légendaire propre, puis ce qui se calcule pour le groupe : monstres
+        /// qui le lâchent, vitrines et sacs fermés. Toutes les chances sont lues dans les tables du jeu.
+        void SourceRows(ItemDef d, bool isBase, int slot)
+        {
+            Head("Où l'obtenir");
+            int before = encRowCount;
+            var src = Database.EncSourcesOf(d.id);
             for (int i = 0; i < src.Count; i++)
             {
                 if (src[i].link.Length > 0) Row(RowLink, src[i].text, ToneTitle, src[i].link, 12f);
                 else Row(RowText, src[i].text, ToneText, "", 12f);
             }
+            MonsterDef bm;
+            if (d.bossId.Length > 0 && Database.Monsters.TryGetValue(d.bossId, out bm))
+            {
+                Row(RowLink, bm.name + " : " + Database.EncPct(Database.BossSignatureChance) + " à chaque victoire", ToneLegend, "m:" + bm.id, 12f);
+                if (Database.BossFirstLegend)
+                    Row(RowText, "Première victoire sur lui : " + Database.EncPct(Database.SignatureInGuarantee) + " que le légendaire garanti soit celui-ci.", ToneText, "", 12f);
+                Row(RowText, "On ne le trouve que sur ce boss, qui revient à chaque retour sur sa carte.", ToneDim, "", 12f);
+            }
+            int lv = LeaderLevel();
+            if (isBase)
+            {
+                // --- Une base : la chance dépend de la rareté voulue (bouton), du groupe et du niveau d'objet.
+                Row(RowButton, encRar < 0 ? "Rareté : toutes" : "Rareté : " + Database.RarityNames[Mathf.Clamp(encRar, 0, Database.RarLegend)].ToLowerInvariant(), ToneText, "!rar");
+                int shown = MobChanceRows(d, 0f);
+                if (shown > 0) Row(RowText, "Par victoire, pour ton groupe. Garde-chance et légendaire garanti des boss non comptés.", ToneDim, "", 12f);
+                else if (d.forCls.Length > 0 && !PartyHasClass(d.forCls))
+                    Row(RowText, "Aucun monstre ne la lâche pour ton groupe : arme réservée à la classe " + Database.Class(d.forCls).name + " (recrute-en un à l'auberge).", ToneBad, "", 12f);
+                else Row(RowText, "Aucun monstre ne lâche cette base dans cette rareté.", ToneDim, "", 12f);
+                // Vitrines : objets magiques ou rares, refaits à chaque arrivée sur la carte du marchand.
+                for (int i = 0; i < Database.EncNpcs.Count; i++)
+                {
+                    var n = Database.EncNpcs[i];
+                    if (n.magicCount <= 0) continue;
+                    MapDef nm;
+                    int zone = Database.Maps.TryGetValue(Database.EncNpcMap(n.id), out nm) ? nm.level : 1;
+                    float p = Database.EncStockChance(n, d, Mathf.Max(zone, lv), g.party, encRar);
+                    if (p > 0f) Row(RowLink, "Vitrine de " + n.name + " : " + Database.EncPct(p) + " à chaque arrivée (vendu " + Mathf.RoundToInt(Database.ShopMagicMult) + " fois sa valeur)", ToneTitle, "n:" + n.id, 12f);
+                }
+                // Sacs fermés : on choisit le type d'objet, le reste est tiré.
+                for (int i = 0; i < Database.EncNpcs.Count; i++)
+                {
+                    var n = Database.EncNpcs[i];
+                    if (!SellsGamble(n) || slot < 0) continue;
+                    float p = Database.EncBaseChance(d, Database.RarityGamble, encRar, lv + Database.GambleLvBonus, g.party, slot);
+                    if (p > 0f) Row(RowLink, "Sac fermé « " + Database.EquipTypeNames[slot] + " », " + n.name + " : " + Database.EncPct(p) + " par sac (" + Database.GamblePrice(slot, lv) + " or)", ToneTitle, "n:" + n.id, 12f);
+                }
+            }
+            else
+            {
+                float share = Database.EncNamedShare(d, -1);
+                if (share > 0f)
+                {
+                    // --- Légendaire nommé qui sort des tirages : 1 légendaire sur 5 est un objet nommé.
+                    Row(RowText, "Tout légendaire qui tombe a " + Database.EncPct(Database.NamedLegendChance) + " d'être un objet nommé : alors 1 chance sur " + Database.EncNamedCount(-1) + " que ce soit celui-ci.", ToneDim, "", 12f);
+                    MobChanceRows(d, share);
+                    for (int i = 0; i < Database.EncNpcs.Count; i++)
+                    {
+                        var n = Database.EncNpcs[i];
+                        if (!SellsGamble(n) || slot < 0) continue;
+                        float p = Database.RarityGamble[Database.RarLegend] * Database.EncNamedShare(d, slot);
+                        if (p > 0f) Row(RowLink, "Sac fermé « " + Database.EquipTypeNames[slot] + " », " + n.name + " : " + Database.EncPct(p) + " par sac (" + Database.GamblePrice(slot, lv) + " or)", ToneTitle, "n:" + n.id, 12f);
+                    }
+                    Row(RowText, "Par victoire. Jamais en vitrine, ni comme légendaire garanti d'une 1re victoire sur un boss.", ToneDim, "", 12f);
+                }
+            }
+            if (encRowCount == before) Row(RowText, "Aucune source : cet objet ne s'obtient pas encore dans cette version.", ToneDim, "", 12f);
         }
 
+        /// Fiche d'un objet : une base (elle existe dans les 4 raretés : bonus, propriétés et aspects possibles
+        /// au niveau d'objet choisi) ou un objet fixe (ses chiffres, son aspect), puis où l'obtenir.
         void EncRowsItem(ItemDef d, Actor h, int ilvl)
         {
             int mask = g.EncItemMask(d.id);
             string cls = d.forCls.Length > 0 ? " · " + Database.Class(d.forCls).name : "";
-            if (mask == 0)
-            {
-                EncHeader(null, new Color(0.03f, 0.03f, 0.05f), "???", ToneDim, d.typeName + cls, "", "");
-                Row(RowText, "Pas encore obtenu.", ToneDim);
-                return;
-            }
             bool isBase = Database.EncIsBase(d);
             int slot = Database.EquipSlot(d.kind);
             EncHeader(Art.Icon(d.icon), Database.RarityFrame[Database.Rar(d)], d.name, isBase ? ToneTitle : ToneText,
-                d.typeName + cls, isBase ? "Base dès le niveau d'objet " + d.baseLv : (slot >= 0 ? Database.RarityNames[Database.Rar(d)] : ""), "");
+                d.typeName + cls, isBase ? "Base dès le niveau d'objet " + d.baseLv + ", dans les 4 raretés" : (slot >= 0 ? Database.RarityNames[Database.Rar(d)] : ""),
+                !isBase && mask != 0 ? "Déjà obtenu" : "");
             encHeadFrame = isBase ? -1 : Database.Rar(d);
-            if (isBase) Row(RowDots, "Obtenus :").mask = mask;
+            if (isBase) Row(RowDots, "Déjà obtenu :").mask = mask;
             if (d.desc.Length > 0) Row(RowQuote, d.desc);
             if (isBase)
             {
@@ -1339,7 +1416,7 @@ namespace Brumeval
                     for (int i = 0; i < pool.Length; i++) props += (props.Length > 0 ? " · " : "") + Database.EncPropRange(pool[i], ilvl);
                     Row(RowText, "Propriétés possibles (une seule fois chacune) :", ToneDim, "", 12f);
                     Row(RowText, props, ToneMagic, "", 24f);
-                    Row(RowText, "Magique : " + Database.RarityPropMin[1] + " ou " + Database.RarityPropMax[1] + ", x " + Database.RarityPropMult[1].ToString("0.0").Replace('.', ',')
+                    Row(RowText, "Commun : aucune · magique : " + Database.RarityPropMin[1] + " ou " + Database.RarityPropMax[1] + ", x " + Database.RarityPropMult[1].ToString("0.0").Replace('.', ',')
                         + " · rare : " + Database.RarityPropMin[2] + " ou " + Database.RarityPropMax[2]
                         + " · légendaire : " + Database.RarityPropMax[3] + ", x " + Database.RarityPropMult[3].ToString("0.0").Replace('.', ',') + " et un aspect", ToneDim, "", 24f);
                 }
@@ -1349,35 +1426,38 @@ namespace Brumeval
                     int n = Database.EncAspectCount(slot, (AspectCat)c);
                     if (n > 0) cats += (cats.Length > 0 ? ", " : "") + Database.AspectCatNames[c] + " (" + n + ")";
                 }
-                if (cats.Length > 0) Row(RowText, "Aspects possibles : " + cats, ToneLegend, "", 12f);
+                if (cats.Length > 0)
+                {
+                    Row(RowText, "Aspects possibles en légendaire : " + cats, ToneLegend, "", 12f);
+                    Row(RowLink, "Voir les aspects", ToneTitle, "a:", 12f);
+                }
             }
             else
             {
                 if (d.stats.Length > 0) Row(RowText, d.stats.Replace("\n", "  ·  "), ToneText, "", 12f);
+                if (d.kind == ItemKind.Potion || d.kind == ItemKind.Parchemin) Row(RowText, "Prix de revente : " + Game.SellPrice(d) + " or", ToneDim, "", 12f);
                 var a = Database.Aspect(d.aspectId);
                 if (a != null)
                 {
                     Row(RowText, d.aspectName, ToneLegend, "", 12f);
                     Row(RowText, d.aspectText + "  " + d.aspectRange, ToneLegend, "", 12f);
                     Row(RowLink, "Fiche de l'aspect", ToneTitle, "a:" + a.id, 12f);
-                    Row(RowText, "Démonté chez Bram, son aspect entre au recueil à qualité " + d.aspectQ + ". Il ne se remplace pas chez Aubin.", ToneDim, "", 12f);
+                    Row(RowText, "Légendaire nommé : son aspect est fixe (qualité " + d.aspectQ + "). Démonté chez Bram, il entre au recueil ; il ne se remplace pas chez Aubin.", ToneDim, "", 12f);
                 }
             }
-            SourceRows(d.id);
+            SourceRows(d, isBase, slot);
         }
 
+        /// Fiche d'un aspect : son texte avec la fourchette, puis où l'obtenir (chance par victoire sur chaque
+        /// rang d'ennemi, compte tenu de la chance de légendaire et du tirage d'aspect ; légendaire garanti ;
+        /// sacs fermés ; légendaires nommés qui le portent), et ce qu'il vaut au recueil.
         void EncRowsAspect(AspectDef a, Actor h)
         {
-            int state = g.EncAspectState(a.id);
+            int q = g.CodexQ(a.id);
             string sub = Database.AspectCatNames[(int)a.cat] + " · " + AspectOwner(a);
-            EncHeader(null, Database.AspectCatColors[(int)a.cat], state > 0 ? a.name : "???", state > 0 ? ToneLegend : ToneDim, sub, "Emplacements : " + Database.AspectSlotText[(int)a.cat], "");
+            EncHeader(null, Database.AspectCatColors[(int)a.cat], a.name, ToneLegend, sub, "Va sur : " + Database.AspectSlotText[(int)a.cat], q >= 0 ? "Au recueil (qualité " + q + ")" : "");
             encHeadAspect = a;
-            encHeadAspectState = state;
-            if (state == 0)
-            {
-                Row(RowText, "Pas encore vu. Il apparaîtra quand tu obtiendras un objet qui le porte.", ToneDim);
-                return;
-            }
+            encHeadAspectState = q >= 0 ? 2 : 1;
             // Le texte complet, avec la fourchette à la place de la valeur.
             string range = Database.AspectValueText(a, a.min).Replace(" %", "").Replace(" s", "").Replace(" PM", "").Replace(" cases", "").Replace(" case", "")
                 + " à " + Database.AspectValueText(a, a.max);
@@ -1385,19 +1465,59 @@ namespace Brumeval
             if (!Database.AspectServes(a, h.cls)) Row(RowText, "Sans effet pour la classe " + h.cls.name + ".", ToneDim);
             var owner = a.skill.Length > 0 ? Database.EncSkillOwner(a.skill) : null;
             if (owner != null) Row(RowLink, "Modifie : " + owner.skills[owner.Index(a.skill)].name, ToneTitle, "s:" + a.skill);
-            Gap(4f);
-            if (state == 1)
+            if (a.tip.Length > 0) Row(RowText, "Le bon moment : " + a.tip, ToneText);
+
+            // --- Où l'obtenir : chances lues dans les tables, avec la même liste d'aspects que le vrai tirage.
+            Head("Où l'obtenir");
+            int ilvl = EncItemLevel(), lv = LeaderLevel();
+            float share = Database.EncAspectShare(a, g.party, -1, ilvl);
+            if (share <= 0f)
             {
-                Row(RowText, "Vu sur un objet. Démonte chez Bram un objet qui le porte pour l'ajouter au recueil.", ToneDim);
-                Row(RowLink, "Bram, forgeron", ToneTitle, "n:forgeron");
+                if (a.cls.Length > 0 && !PartyHasClass(a.cls))
+                    Row(RowText, "Il ne tombe pas pour ton groupe : aucun héros de la classe " + Database.Class(a.cls).name + ". Le butin sert toujours à quelqu'un du groupe (recrute-en un à l'auberge).", ToneBad, "", 12f);
+                else Row(RowText, "Aucun objet ne peut le porter à ce niveau.", ToneDim, "", 12f);
+            }
+            else
+            {
+                float gen = 1f - Database.EncNamedPart(-1);
+                for (int rank = Database.RankPlain; rank <= Database.RankBoss; rank++)
+                    Row(RowText, Database.RankNames[rank] + " : " + Database.EncPct(Database.EncPerKill(rank, Database.EncRarityTable(rank)[Database.RarLegend] * gen * share)) + " par victoire", ToneText, "", 12f);
+                Row(RowText, "Sur un légendaire qui tombe : " + Database.EncPct(gen * share) + " de porter cet aspect (un aspect d'une classe du groupe pèse "
+                    + Mathf.RoundToInt(Database.ClassAspectWeight) + ", un commun " + Mathf.RoundToInt(Database.GenericAspectWeight) + ").", ToneDim, "", 12f);
+                float gs = Database.EncGuaranteeShare(a, h, g.party, ilvl);
+                if (gs > 0f) Row(RowText, "Légendaire garanti d'une 1re victoire sur un boss, s'il est pour " + h.displayName + " : " + Database.EncPct(gs), ToneText, "", 12f);
+                for (int i = 0; i < Database.EncNpcs.Count; i++)
+                {
+                    var n = Database.EncNpcs[i];
+                    if (!SellsGamble(n)) continue;
+                    for (int t = 0; t < Database.EquipTypes; t++)
+                    {
+                        if (!Database.AspectFits(a, t)) continue;
+                        float p = Database.RarityGamble[Database.RarLegend] * (1f - Database.EncNamedPart(t)) * Database.EncAspectShare(a, g.party, t, lv + Database.GambleLvBonus);
+                        if (p > 0f) Row(RowLink, "Sac fermé « " + Database.EquipTypeNames[t] + " », " + n.name + " : " + Database.EncPct(p) + " par sac (" + Database.GamblePrice(t, lv) + " or)", ToneTitle, "n:" + n.id, 12f);
+                    }
+                }
+                Row(RowText, "Garde-chance non comptée : après " + Database.LegendPity + " objets d'élite ou de boss sans légendaire, le suivant l'est.", ToneDim, "", 12f);
+            }
+            // Légendaires nommés qui le portent (leur aspect est fixe).
+            for (int i = 0; i < Database.EncItems.Count; i++)
+            {
+                var d = Database.EncItems[i];
+                if (d.aspectId != a.id) continue;
+                Row(RowLink, "Porté par : " + d.name + " (légendaire nommé, qualité " + d.aspectQ + ")", ToneLegend, "i:" + d.id, 12f);
+            }
+
+            // --- Le recueil : un aspect démonté chez Bram peut être imprimé chez Aubin.
+            Head("Recueil");
+            if (q < 0)
+            {
+                Row(RowText, "Pas encore au recueil. Démonte chez Bram un légendaire qui le porte : Aubin pourra alors l'imprimer sur un autre objet.", ToneDim, "", 12f);
+                Row(RowLink, "Bram, forgeron", ToneTitle, "n:forgeron", 12f);
                 return;
             }
-            int q = g.CodexQ(a.id);
             int pq = Database.ImprintQuality(q);
-            Head("Au recueil");
             Row(RowText, "Recueil : " + Database.AspectValueText(a, Database.AspectValue(a, q)) + " (qualité " + q + ")", ToneText, "", 12f);
             Row(RowText, "Imprimé : " + Database.AspectValueText(a, Database.AspectValue(a, pq)) + "  " + Database.AspectRangeText(a), ToneLegend, "", 12f);
-            if (a.tip.Length > 0) Row(RowText, "Le bon moment : " + a.tip, ToneText, "", 12f);
             Row(RowLink, "Imprimer : chez Aubin, au village", ToneTitle, "n:joaillier", 12f);
         }
 
@@ -1429,30 +1549,13 @@ namespace Brumeval
             var list = Database.EncAspectsOf(sk.id);
             if (list.Count == 0) return;
             Head("Aspects qui la modifient");
-            for (int i = 0; i < list.Count; i++)
-            {
-                bool known = g.EncAspectState(list[i].id) > 0;
-                Row(RowLink, known ? list[i].name : "??? (" + Database.AspectCatNames[(int)list[i].cat] + ")", known ? ToneLegend : ToneDim, "a:" + list[i].id, 12f);
-            }
+            for (int i = 0; i < list.Count; i++) Row(RowLink, list[i].name, ToneLegend, "a:" + list[i].id, 12f);
         }
 
         void EncRowsZone(MapDef map)
         {
-            if (!g.EncZoneSeen(map.id))
-            {
-                EncHeader(null, new Color(0.03f, 0.03f, 0.05f), "Lieu inconnu", ToneDim, "", "", "");
-                // La sortie qui y mène, si on la connaît.
-                for (int i = 0; i < Database.EncMaps.Count; i++)
-                {
-                    var near = Database.EncMaps[i];
-                    if (!g.EncZoneSeen(near.id)) continue;
-                    foreach (var ex in near.exits)
-                        if (ex.Value.map == map.id) Row(RowLink, "On y entre par : " + near.name, ToneTitle, "z:" + near.id);
-                }
-                if (encRowCount == 0) Row(RowText, "Aucun chemin connu n'y mène encore.", ToneDim);
-                return;
-            }
-            EncHeader(Art.Texture(map.encPic), Gold, map.name, ToneTitle, "Niveau de zone " + map.level, "", "");
+            EncHeader(null, Gold, map.name, ToneTitle, "Niveau de zone " + map.level, "", g.flags.Contains("vu_" + map.id) ? "Déjà visité" : "");
+            encHeadThumb = map.encPic;
             encHeadUv = new Rect(0.22f, 0f, 0.5625f, 1f);
             if (map.desc.Length > 0) Row(RowQuote, map.desc);
             bool any = false;
@@ -1462,9 +1565,9 @@ namespace Brumeval
                 if (!e.zones.Contains(map.id)) continue;
                 if (!any) Head("Monstres");
                 any = true;
-                bool met = g.EncKills(e.key) >= 0;
-                Row(RowLink, met ? e.name : "???", met ? ToneTitle : ToneDim, e.link, 12f);
+                Row(RowLink, e.name + (e.def.boss ? " (boss)" : (e.Named ? " (élite nommée)" : "")), ToneTitle, e.link, 12f);
             }
+            if (any) Row(RowText, "Ils reviennent tous (boss compris) quand on quitte la carte et qu'on y revient.", ToneDim, "", 12f);
             any = false;
             foreach (var kv in map.npcs)
             {
@@ -1472,8 +1575,7 @@ namespace Brumeval
                 if (!Database.Npcs.TryGetValue(kv.Value, out n)) continue;
                 if (!any) Head("Habitants");
                 any = true;
-                bool met = g.EncNpcMet(n.id);
-                Row(RowLink, met ? n.name : "???", met ? ToneTitle : ToneDim, "n:" + n.id, 12f);
+                Row(RowLink, n.name, ToneTitle, "n:" + n.id, 12f);
             }
             // Coffres ouverts, balises et feux allumés : comptés dans les objets à toucher de la carte.
             int chests = 0, chestsOpen = 0, fires = 0, firesLit = 0;
@@ -1484,14 +1586,29 @@ namespace Brumeval
                 Head("À trouver");
                 if (chests > 0) Row(RowText, "Coffres ouverts : " + chestsOpen + " / " + chests, ToneText, "", 12f);
                 if (fires > 0) Row(RowText, "Balises et feux allumés : " + firesLit + " / " + fires, ToneText, "", 12f);
+                foreach (var kv in map.props) ChestRows(kv.Value);
+                foreach (var kv in map.propCells) ChestRows(kv.Value);
             }
             Head("Sorties");
             foreach (var ex in map.exits)
             {
                 MapDef to;
                 if (!Database.Maps.TryGetValue(ex.Value.map, out to)) continue;
-                Row(RowLink, "Vers : " + (g.EncZoneSeen(to.id) ? to.name : "lieu inconnu"), ToneTitle, "z:" + to.id, 12f);
+                bool closed = ex.Value.cond.Length > 0 && !g.Cond(ex.Value.cond);
+                Row(RowLink, "Vers : " + to.name + (closed ? " (passage fermé pour l'instant)" : ""), ToneTitle, "z:" + to.id, 12f);
             }
+        }
+
+        /// Contenu d'un coffre de la carte (lien vers la fiche de chaque objet).
+        void ChestRows(string propId)
+        {
+            PropDef pd;
+            if (!Database.Props.TryGetValue(propId, out pd) || pd.kind != Database.PropChest) return;
+            var a = Database.Item(pd.item);
+            var b = Database.Item(pd.item2);
+            if (a != null) Row(RowLink, pd.name + " : " + a.name + (pd.count > 1 ? " x " + pd.count : ""), ToneTitle, "i:" + a.id, 24f);
+            if (b != null) Row(RowLink, pd.name + " : " + b.name + (pd.count2 > 1 ? " x " + pd.count2 : ""), ToneTitle, "i:" + b.id, 24f);
+            if (pd.gold > 0) Row(RowText, pd.name + " : " + pd.gold + " or", ToneText, "", 24f);
         }
 
         void CountProp(string propId, ref int chests, ref int chestsOpen, ref int fires, ref int firesLit)
@@ -1516,13 +1633,8 @@ namespace Brumeval
             string mapId = Database.EncNpcMap(n.id);
             MapDef map;
             Database.Maps.TryGetValue(mapId, out map);
-            if (!g.EncNpcMet(n.id))
-            {
-                EncHeader(null, new Color(0.03f, 0.03f, 0.05f), "???", ToneDim, map != null && g.EncZoneSeen(map.id) ? map.name : "Lieu inconnu", "", "");
-                Row(RowText, "Pas encore rencontré. Parle-lui une fois.", ToneDim);
-                return;
-            }
-            EncHeader(Art.Texture(n.encPic), n.color, n.name, ToneTitle, n.title, map != null ? map.name : "", "");
+            EncHeader(null, n.color, n.name, ToneTitle, n.title, map != null ? map.name : "", "");
+            encHeadThumb = n.encPic;
             if (n.desc.Length > 0) Row(RowQuote, n.desc);
             if (n.lines != null && n.lines.Length > 0) Row(RowQuote, "« " + n.lines[0] + " »", ToneDim);
             if (map != null) Row(RowLink, "Où : " + map.name, ToneTitle, "z:" + map.id);
@@ -1534,12 +1646,30 @@ namespace Brumeval
                     var d = Database.Item(n.shop[i]);
                     if (d != null) Row(RowLink, d.name + " : " + d.price + " or", ToneTitle, "i:" + d.id, 12f);
                 }
-                if (n.magicCount > 0) Row(RowText, "Et " + n.magicCount + " trouvailles magiques ou rares, qui changent à chaque retour.", ToneDim, "", 12f);
+            }
+            if (n.magicCount > 0)
+            {
+                Head("Vitrine");
+                string types = "";
+                if (n.magicSlots != null && n.magicSlots.Length > 0)
+                    for (int i = 0; i < n.magicSlots.Length; i++)
+                        types += (types.Length > 0 ? ", " : "") + Database.EquipTypeNames[Mathf.Clamp(n.magicSlots[i], 0, Database.EquipTypes - 1)].ToLowerInvariant();
+                Row(RowText, n.magicCount + " objets tirés à chaque arrivée sur sa carte" + (types.Length > 0 ? " (" + types + ")" : " (tous les types)") + " : "
+                    + Database.EncRarityLine(Database.RarityShop) + ". Vendus " + Mathf.RoundToInt(Database.ShopMagicMult) + " fois leur valeur.", ToneText, "", 12f);
             }
             if (n.services != null && n.services.Length > 0)
             {
                 Head("Services");
                 for (int i = 0; i < n.services.Length; i++) Row(RowText, ServiceText(n.services[i]), ToneText, "", 12f);
+                if (SellsGamble(n))
+                {
+                    int lv = LeaderLevel();
+                    Row(RowText, "Dans un sac : " + Database.EncRarityLine(Database.RarityGamble) + ", au niveau d'objet " + (lv + Database.GambleLvBonus) + ".", ToneText, "", 12f);
+                    string prices = "";
+                    for (int t = 0; t < Database.EquipTypes; t++)
+                        prices += (prices.Length > 0 ? " · " : "") + Database.EquipTypeNames[t] + " " + Database.GamblePrice(t, lv);
+                    Row(RowText, "Prix (or) : " + prices, ToneDim, "", 12f);
+                }
             }
             bool any = false;
             for (int i = 0; i < Database.Quests.Count; i++)
@@ -1547,11 +1677,14 @@ namespace Brumeval
                 var q = Database.Quests[i];
                 if (q.giver != n.id && q.turnIn != n.id) continue;
                 int st = g.St(q.id);
-                // Une quête pas encore proposable reste secrète.
-                if (st == 0 && !g.Offerable(q)) continue;
                 if (!any) Head("Quêtes");
                 any = true;
-                Row(RowText, q.title + " : " + (st == 2 ? "terminée" : (st == 1 ? "en cours" : "à prendre")), st == 2 ? ToneDim : ToneText, "", 12f);
+                string state = st == 2 ? "terminée" : (st == 1 ? "en cours" : (g.Offerable(q) ? "à prendre" : "plus tard dans l'histoire"));
+                string reward = "";
+                var rd = Database.Item(q.rewardItem);
+                if (rd != null) reward = " — récompense : " + rd.name + (q.rewardCount > 1 ? " x " + q.rewardCount : "");
+                if (rd != null) Row(RowLink, q.title + " : " + state + reward, st == 2 ? ToneDim : ToneTitle, "i:" + rd.id, 12f);
+                else Row(RowText, q.title + " : " + state, st == 2 ? ToneDim : ToneText, "", 12f);
             }
         }
 
@@ -1624,11 +1757,13 @@ namespace Brumeval
             // --- En-tête : image, nom, deux lignes de précision.
             float y = 0f;
             var pr = new Rect(0f, 0f, EncPicSize, EncPicSize);
+            // La vignette d'un monstre, d'un PNJ ou d'un lieu peut arriver une image ou deux après l'ouverture.
+            Texture headPic = encHeadThumb.Length > 0 ? (Texture)Art.Thumb(encHeadThumb) : encHeadPic;
             if (encHeadAspect != null) AspectIcon(Scaled(pr, 0.9f), encHeadAspect, encHeadAspectState);
-            else if (encHeadPic != null)
+            else if (headPic != null)
             {
                 GUI.color = encHeadTint;
-                GUI.DrawTextureWithTexCoords(pr, encHeadPic, encHeadUv);
+                GUI.DrawTextureWithTexCoords(pr, headPic, encHeadUv);
                 GUI.color = old;
             }
             else Tint(texDisc, Scaled(pr, 0.8f), encHeadDisc);
@@ -1657,7 +1792,7 @@ namespace Brumeval
             for (int i = 0; i < encRowCount; i++)
             {
                 var r = encRows[i];
-                if (r.kind == RowHead && r.text == "Butin") butinAt = y;
+                if (r.kind == RowHead && r.text == "Butin") butinAt = y;     // titre de section posé par EncRowsMob
                 if (y + r.h >= encCardScroll && y <= encCardScroll + view.height)
                 {
                     var rr = new Rect(r.indent, y, w - r.indent, r.h);
@@ -1681,12 +1816,13 @@ namespace Brumeval
                             if (WBtn(new Rect(0f, y + 3f, Mathf.Min(w, 280f), 38f), r.text)) link = r.link;
                             break;
                         case RowDots:
+                            // « Déjà obtenu » : une pastille par rareté, pleine si la base a déjà été obtenue dans cette rareté.
                             GUI.color = kDim;
-                            GUI.Label(new Rect(0f, y, 84f, 22f), r.text, sWLine);
+                            GUI.Label(new Rect(0f, y, 112f, 22f), r.text, sWLine);
                             GUI.color = old;
                             for (int b = 0; b < 4; b++)
                             {
-                                var dr = new Rect(88f + b * 22f, y + 3f, 16f, 16f);
+                                var dr = new Rect(116f + b * 22f, y + 3f, 16f, 16f);
                                 Tint(texDisc, dr, new Color(0f, 0f, 0f, 0.55f));
                                 if ((r.mask & (1 << b)) != 0) Tint(texDisc, Scaled(dr, 0.78f), Database.RarityFrame[b]);
                             }
@@ -1737,6 +1873,12 @@ namespace Brumeval
             if (link == "!elite")
             {
                 encElite = !encElite;
+                return;
+            }
+            if (link == "!rar")
+            {
+                // Fiche d'une base : toutes les raretés, puis commun, magique, rare, légendaire.
+                encRar = encRar >= Database.RarLegend ? -1 : encRar + 1;
                 return;
             }
             EncGo(link, true);

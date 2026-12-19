@@ -39,6 +39,11 @@ namespace Brumeval
         public static readonly bool BossFirstLegend = true; // 1re victoire sur un boss : son 1er objet est légendaire
         public const int LegendPity = 15;                   // objets d'élite ou de boss sans légendaire avant d'en garantir un
         public const float NamedLegendChance = 0.2f;        // part des légendaires tirés qui sont des légendaires nommés
+        // Bêta 0.14 : chaque boss a un légendaire nommé qu'on ne trouve que sur lui (MonsterDef.signature, posé
+        // par Signature plus bas). Chance à chaque victoire, en plus de ses 3 objets : 12 %. À la 1re victoire,
+        // le légendaire garanti est ce légendaire-là 1 fois sur 4, si le héros visé peut le porter.
+        public const float BossSignatureChance = 0.12f;
+        public const float SignatureInGuarantee = 0.25f;
         public const float ClassAspectWeight = 2f, GenericAspectWeight = 1f;
         public const float GuaranteeClassAspect = 0.75f;    // légendaire garanti : 3 fois sur 4 un aspect de la classe du héros visé
         // Qualité d'un aspect tombé : 100 x (0,6 x hasard + 0,4 x (niveau d'objet - 1) / 9), +10 sur un boss.
@@ -48,7 +53,7 @@ namespace Brumeval
         public const int ImprintGoldBase = 60, ImprintGoldPerLv = 20, ImprintShards = 10;
         public const float FreezeVuln = 0.2f, ShakenVuln = 0.1f;    // dégâts subis en plus : gelé, ébranlé
         // Ordre de priorité des emplacements : le premier légendaire trouvé dans cet ordre donne son aspect.
-        public static readonly int[] LegendOrder = { EqArme, EqBijou, EqTorse, EqTete, EqMains, EqPieds };
+        public static readonly int[] LegendOrder = { EqArme, EqAmulette, EqAnneau, EqAnneau2, EqTorse, EqTete, EqMains, EqPieds };
 
         // --- Affichage
         public static readonly Color[] RarityFrame =
@@ -70,18 +75,19 @@ namespace Brumeval
             new Color(0.9f, 0.32f, 0.28f), new Color(0.66f, 0.72f, 0.8f), new Color(0.68f, 0.45f, 0.92f),
             new Color(0.36f, 0.58f, 1f), new Color(0.42f, 0.82f, 0.45f)
         };
-        // Emplacements permis par catégorie (le Bijou prend tout, les Pieds seulement la mobilité).
+        // Types d'objet permis par catégorie. Bêta 0.14, répartition proche de Diablo 4 : l'Amulette prend tout
+        // (comme l'ancien Bijou), l'Anneau seulement l'offensif et la ressource, les Pieds seulement la mobilité.
         static readonly int[][] AspectSlots =
         {
-            new[] { EqArme, EqMains, EqBijou },
-            new[] { EqTorse, EqTete, EqBijou },
-            new[] { EqTete, EqTorse, EqMains, EqBijou },
-            new[] { EqMains, EqBijou },
-            new[] { EqPieds, EqBijou }
+            new[] { EqArme, EqMains, EqAmulette, EqAnneau },
+            new[] { EqTorse, EqTete, EqAmulette },
+            new[] { EqTete, EqTorse, EqMains, EqAmulette },
+            new[] { EqMains, EqAmulette, EqAnneau },
+            new[] { EqPieds, EqAmulette }
         };
         public static readonly string[] AspectSlotText =
         {
-            "Arme, Mains ou Bijou", "Torse, Tête ou Bijou", "Tête, Torse, Mains ou Bijou", "Mains ou Bijou", "Pieds ou Bijou"
+            "Arme, Mains, Amulette ou Anneau", "Torse, Tête ou Amulette", "Tête, Torse, Mains ou Amulette", "Mains, Amulette ou Anneau", "Pieds ou Amulette"
         };
 
         // --- Réglages des aspects (specs/legendaires-0.13.md § 3.3). La valeur {v} de chacun est dans le catalogue.
@@ -229,6 +235,29 @@ namespace Brumeval
             Named("semelles_brume", "asp_vent_lande", 100);
             Named("amulette_brume", "asp_gourde", 100);
             Named("croc_avaleuse", "asp_coup_grace", 100);
+            // Bêta 0.14 : deux légendaires nommés de plus, et le légendaire propre à chaque boss.
+            Named("chainon_sonneur", "asp_coup_grace", 100);
+            Named("lueur_avalee", "asp_braises", 100);
+            Signature("cerf", "amulette_brume");
+            Signature("sonneur", "chainon_sonneur");
+            Signature("avaleuse", "lueur_avalee");
+        }
+
+        /// Le légendaire nommé « itemId » ne se trouve que sur le boss « mobId » (chance : BossSignatureChance).
+        static void Signature(string mobId, string itemId)
+        {
+            MonsterDef m;
+            var d = Item(itemId);
+            if (d == null || !Monsters.TryGetValue(mobId, out m)) return;
+            m.signature = itemId;
+            d.bossId = mobId;
+            d.fixedDrop = true;             // jamais dans les tirages ordinaires (voir BuildLootData)
+        }
+
+        /// Légendaire propre au boss « m » (null s'il n'en a pas).
+        public static ItemDef SignatureOf(MonsterDef m)
+        {
+            return m != null && m.signature.Length > 0 ? Item(m.signature) : null;
         }
 
         static void Named(string itemId, string aspId, int q)
@@ -315,7 +344,7 @@ namespace Brumeval
             d.aspectRange = AspectRangeText(a);
         }
 
-        /// Vrai si l'aspect peut aller sur cet emplacement d'équipement.
+        /// Vrai si l'aspect peut aller sur ce type d'objet (Database.Eq…, de 0 à EquipTypes - 1).
         public static bool AspectFits(AspectDef a, int slot)
         {
             if (a == null || slot < 0) return false;
@@ -383,9 +412,11 @@ namespace Brumeval
             return tmpBases.Count;
         }
 
-        /// Tire un aspect : ceux d'une classe du groupe pèsent 2, les communs 1 ; un aspect d'une classe absente
-        /// ne tombe pas (le butin sert toujours à quelqu'un). « wantCls » : null = libre, "" = commun, sinon la classe.
-        static AspectDef PickAspect(List<Actor> party, int slot, string wantCls, int ilvl, Actor hero)
+        /// Aspects qui peuvent tomber (rangés dans tmpAspects) et somme de leurs poids : ceux d'une classe du
+        /// groupe pèsent 2, les communs 1 ; un aspect d'une classe absente ne tombe pas (le butin sert toujours
+        /// à quelqu'un). « wantCls » : null = libre, "" = commun, sinon la classe. Sert au tirage (PickAspect)
+        /// et aux chances affichées dans l'encyclopédie (Encyclopedie.cs) : les deux lisent donc la même liste.
+        static float AspectPool(List<Actor> party, int slot, string wantCls, int ilvl, Actor hero)
         {
             tmpAspects.Clear();
             float total = 0f;
@@ -401,6 +432,13 @@ namespace Brumeval
                 tmpAspects.Add(a);
                 total += a.cls.Length > 0 ? ClassAspectWeight : GenericAspectWeight;
             }
+            return total;
+        }
+
+        /// Tire un aspect parmi ceux d'AspectPool, selon leur poids.
+        static AspectDef PickAspect(List<Actor> party, int slot, string wantCls, int ilvl, Actor hero)
+        {
+            float total = AspectPool(party, slot, wantCls, ilvl, hero);
             if (tmpAspects.Count == 0) return null;
             float r = Random.value * total;
             for (int i = 0; i < tmpAspects.Count; i++)
@@ -542,8 +580,6 @@ namespace Brumeval
             if (had < 0)
             {
                 codex[a.id] = q;
-                EncAspectSeen(a.id);
-                EncMark("a:" + a.id);
                 Sfx(Database.SfxAspectNew, "quete");
                 hud.ToastGold("Nouvel aspect au recueil : " + a.name + " (" + codex.Count + " / " + Database.Aspects.Count + ")", Database.LootToast);
             }
@@ -605,11 +641,17 @@ namespace Brumeval
 
         /// Tire un des objets du butin d'un monstre. Garde-chance : chaque objet d'élite ou de boss qui n'est pas
         /// légendaire compte ; au 15e, le suivant l'est. « firstBoss » : premier objet de la première victoire
-        /// sur un boss, toujours légendaire, pour un héros qui n'en porte pas encore.
-        ItemDef RollDrop(int ilvl, float[] table, bool ranked, bool boss, bool firstBoss)
+        /// sur un boss, toujours légendaire, pour un héros qui n'en porte pas encore. Bêta 0.14 : ce légendaire
+        /// garanti est, 1 fois sur 4, le légendaire propre au boss (« signature »), si le héros visé peut le porter.
+        ItemDef RollDrop(int ilvl, float[] table, bool ranked, bool boss, bool firstBoss, ItemDef signature = null)
         {
             ItemDef it = null;
-            if (firstBoss && Database.BossFirstLegend) it = Database.RollLegend(ilvl, party, -1, true, LegendTarget(), true);
+            if (firstBoss && Database.BossFirstLegend)
+            {
+                var who = LegendTarget();
+                if (signature != null && who != null && Database.CanWear(signature, who.cls) && Random.value < Database.SignatureInGuarantee) it = signature;
+                else it = Database.RollLegend(ilvl, party, -1, true, who, true);
+            }
             if (it == null)
             {
                 int rar = Database.RollRarity(table);

@@ -60,8 +60,12 @@ namespace Brumeval
         public static readonly float[] RarityBoss = { 0f, 0.30f, 0.55f, 0.15f };
         public const int EliteLvBonus = 1, BossLvBonus = 2, MaxItemLv = 30;
         public const float GoldPickRange = 2f;              // l'or est ramassé par tout héros debout à moins de 2 cases
-        public const float ItemPickRange = 0.6f;            // un objet : le héros contrôlé marche dessus
-        public const float ItemRearm = 1.1f;                // sac plein : il faut s'écarter de 1,1 case avant de réessayer
+        // Bêta 0.14 : un objet ne se ramasse plus en marchant dessus. Hors combat, quand le héros contrôlé est à
+        // moins de ItemPickRange d'un objet posé, le gros bouton devient « Ramasser ». « Hors combat » : aucun
+        // ennemi debout à moins de PickFoeRange cases du héros contrôlé, et pas de combat de boss (Game.BossFight).
+        public const float ItemPickRange = 1.2f;            // sur l'objet ou tout près
+        public const float PickFoeRange = 4f;               // un ennemi à moins de 4 cases : le bouton reste « Attaque »
+        public const float ItemRearm = 1.6f;                // sac plein : il faut s'écarter de 1,6 case avant de réessayer
         public const string SfxLootRare = "butin_rare", SfxGold = "or";     // bruitages attendus (replis : « quete », « ui »)
         public const float LootToast = 3.5f;
 
@@ -78,7 +82,9 @@ namespace Brumeval
         static readonly float[] PropBase = { 1f, 1f, 6f, 4f, 0.02f, 0.03f, 0.03f, 1f, 1f, 0.08f, 0.03f };
         static readonly float[] PropPerLv = { 0.8f, 0.6f, 4f, 2.5f, 0.004f, 0.004f, 0.005f, 0.3f, 0.15f, 0.015f, 0.004f };
         static readonly float[] PropCap = { 0f, 0f, 0f, 0f, 0.10f, 0.12f, 0.15f, 0f, 0f, 0.30f, 0.10f };
-        // Propriétés possibles par emplacement (ordre de Database.Eq… : tête, torse, mains, arme, bijou, pieds).
+        // Propriétés possibles par type d'objet (ordre de Database.Eq… : tête, torse, mains, arme, amulette,
+        // pieds, anneau). Bêta 0.14 : l'amulette garde la liste de l'ancien bijou ; l'anneau est tourné vers
+        // l'attaque et la ressource (attaque, PV, critique, vitesse d'attaque, PV et PM par coup, recharge).
         static readonly int[][] PropPools =
         {
             new[] { 1, 2, 3, 4, 9, 10 },
@@ -86,7 +92,8 @@ namespace Brumeval
             new[] { 0, 1, 4, 6, 7 },
             new[] { 0, 4, 6, 7, 8, 9 },
             new[] { 0, 2, 3, 4, 5, 8, 9, 10 },
-            new[] { 1, 2, 3, 5 }
+            new[] { 1, 2, 3, 5 },
+            new[] { 0, 2, 4, 6, 7, 8, 10 }
         };
         // Noms : un adjectif (accordé avec la base) donné par la 1re propriété, un complément donné par la 2e.
         // Deux variantes par propriété, dans l'ordre de ItemStatNames.
@@ -331,8 +338,8 @@ namespace Brumeval
         /// Commun : aucune propriété. Magique : 1 ou 2 (x 1,2). Rare : 3 ou 4. Légendaire : 4 (x 1,1) et un aspect
         /// (voir RollLegend dans Aspects.cs ; une fois sur cinq, un légendaire nommé, objet fixe de Database
         /// renvoyé tel quel). « bossDrop » : butin de boss (aspect de meilleure qualité). « party » sert à viser de préférence
-        /// les compétences du groupe et à écarter les armes d'une classe absente. « slot » (Database.Eq…, -1 = tous)
-        /// impose l'emplacement (vitrines des marchands, pari du Colporteur). « hidden » : un rare sort non
+        /// les compétences du groupe et à écarter les armes d'une classe absente. « slot » (type Database.Eq…, -1 = tous)
+        /// impose le type d'objet (vitrines des marchands, pari du Colporteur). « hidden » : un rare sort non
         /// identifié (butin des monstres). Renvoie null s'il n'existe aucune base pour ce niveau.
         public static ItemDef RollItem(int ilvl, int rarity, List<Actor> party, int slot = -1, bool hidden = false, bool bossDrop = false)
         {
@@ -580,11 +587,12 @@ namespace Brumeval
                 case ItemKind.Torse: return 2;
                 case ItemKind.Mains: return 3;
                 case ItemKind.Pieds: return 4;
-                case ItemKind.Bijou: return 5;
-                case ItemKind.Potion: return 6;
-                case ItemKind.Parchemin: return 7;
-                case ItemKind.Quest: return 8;
-                default: return 9;
+                case ItemKind.Amulette: return 5;
+                case ItemKind.Anneau: return 6;
+                case ItemKind.Potion: return 7;
+                case ItemKind.Parchemin: return 8;
+                case ItemKind.Quest: return 9;
+                default: return 10;
             }
         }
 
@@ -608,7 +616,8 @@ namespace Brumeval
     /// Butin posé au sol : un objet ou un tas d'or. Il jaillit du monstre, rebondit une fois et se pose, avec une
     /// lueur à la couleur de sa rareté (blanc, bleu, jaune, orange) et, pour un objet rare ou unique, un faisceau
     /// vertical. Le nom s'affiche quand le héros contrôlé approche. L'or est ramassé par tout héros debout à
-    /// moins de 2 cases ; un objet, quand le héros contrôlé marche dessus. Il disparaît avec la carte.
+    /// moins de 2 cases. Bêta 0.14 : un objet ne se ramasse plus tout seul ; le héros contrôlé le prend avec le
+    /// bouton « Ramasser » (voir Game.PickTarget et Game.TryPick). Il disparaît avec la carte.
     public class GroundLoot : MonoBehaviour
     {
         const float HopTime = 0.42f, HopHeight = 0.9f;      // premier bond
@@ -637,6 +646,13 @@ namespace Brumeval
         Color tone = Color.white;
 
         public Vector2 Pos { get { return restPos; } }
+
+        /// Vrai si le bouton « Ramasser » peut le prendre : un objet (pas de l'or), posé, et pas mis de côté
+        /// après un « sac plein ».
+        public bool CanPick { get { return gold <= 0 && landed && armed; } }
+
+        /// Sac plein : l'objet reste au sol et ne retient plus le bouton tant que le héros ne s'est pas écarté.
+        public void SetAside() { armed = false; }
 
         /// Objet légendaire posé au sol : point orange sur la mini-carte tant qu'il n'est pas ramassé.
         public bool Legend { get { return gold <= 0 && rarity >= Database.RarLegend && landed; } }
@@ -786,7 +802,9 @@ namespace Brumeval
             float show = Mathf.Clamp01(landedT / FadeIn);
             float pulse = 0.5f + 0.5f * Mathf.Sin(Time.time * 3f + phase);
             bool orange = rarity >= Database.RarLegend && gold <= 0;
-            glow.color = new Color(tone.r, tone.g, tone.b, show * (orange ? 0.5f + 0.4f * pulse : 0.45f + 0.25f * pulse));
+            // L'objet que le bouton « Ramasser » prendrait brille plus fort : on voit lequel c'est.
+            bool aimed = ReferenceEquals(g.pickAim, this);
+            glow.color = new Color(tone.r, tone.g, tone.b, show * (aimed ? 0.95f : (orange ? 0.5f + 0.4f * pulse : 0.45f + 0.25f * pulse)));
             if (beam != null)
                 beam.color = new Color(tone.r, tone.g, tone.b, show * (orange ? Database.LegendBeamMin + (Database.LegendBeamMax - Database.LegendBeamMin) * pulse : 0.4f + 0.2f * pulse));
 
@@ -810,14 +828,8 @@ namespace Brumeval
             float d2 = (L.Pos - restPos).sqrMagnitude;
             bool near = d2 < nameRange * nameRange;
             if (label != null && label.activeSelf != near) label.SetActive(near);
-            if (!armed)
-            {
-                if (d2 > Database.ItemRearm * Database.ItemRearm) armed = true;
-                return;
-            }
-            if (d2 > Database.ItemPickRange * Database.ItemPickRange || L.Leaping) return;
-            // Sac plein : l'objet reste au sol, et on ne redemande pas tant que le héros ne s'est pas écarté.
-            if (!g.PickItem(this)) armed = false;
+            // Mis de côté après un « sac plein » : il redevient ramassable quand le héros s'est écarté.
+            if (!armed && d2 > Database.ItemRearm * Database.ItemRearm) armed = true;
         }
     }
 

@@ -82,6 +82,17 @@ Grille en 3 colonnes ; la fiche prend toute la largeur par-dessus la grille, ave
 
 ## 3. Découverte progressive (« ton encyclopédie »)
 
+> **Remplacé en bêta 0.14 (retour de Nicolas).** Plus de découverte progressive : l'encyclopédie est complète
+> dès le début, comme celle des vieux jeux de rôle en ligne. Plus de « ??? », plus de compteurs de
+> complétion, plus de paliers rencontré / vaincu / étudié, plus de points dorés. Tout ce qui existe se
+> consulte : monstres, élites nommées et boss, toutes les bases (dans les 4 raretés), tous les légendaires
+> nommés, les 32 aspects, compétences, lieux, PNJ. Chaque fiche d'objet, de légendaire et d'aspect dit **où
+> l'obtenir et avec quelle chance** (monstres avec le % par victoire, boss, marchands et prix, vitrines, sacs
+> du Colporteur, coffres, quêtes), calculé depuis les vraies tables (`Encyclopedie.cs` : `EncPerKill`,
+> `EncBaseChance`, `EncAspectShare`, `EncNamedShare`, `EncStockChance`…). Restent, à titre d'information :
+> « Vaincus : n » sur un monstre, « Déjà obtenu » sur un objet, « Au recueil » sur un aspect. Les §§ 3.1 à
+> 3.3 ci-dessous et les champs `encAspSeen`, `encNpcs`, `encNew` du § 6 ne s'appliquent plus.
+
 ### 3.1 Ce qui fait apparaître une entrée
 | Entrée | Apparaît quand… | Avant : |
 |---|---|---|

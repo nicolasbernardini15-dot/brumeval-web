@@ -195,6 +195,32 @@ dans le sac ».
 Le Bijou prend tout (comme l'amulette de Diablo 4). Les Pieds ne prennent que la mobilité : chaque classe a au
 moins un aspect de mobilité possible (le sien ou un commun).
 
+> **Bêta 0.14 — 2 anneaux et 1 amulette.** Le « Bijou » n'existe plus : un héros porte 1 Amulette et 2 Anneaux
+> (8 emplacements : Tête, Torse, Mains, Pieds, Arme, Amulette, Anneau 1, Anneau 2). Répartition des aspects,
+> proche de Diablo 4 (l'amulette prend tout, l'anneau seulement l'offensif et la ressource) :
+>
+> | Catégorie | Types d'objet permis (0.14) |
+> |---|---|
+> | Offensif | Arme, Mains, Amulette, Anneau |
+> | Défensif | Torse, Tête, Amulette |
+> | Utilitaire (contrôle) | Tête, Torse, Mains, Amulette |
+> | Ressource (PM) | Mains, Amulette, Anneau |
+> | Mobilité | Pieds, Amulette |
+>
+> Table dans le code : `Database.AspectSlots` (`Aspects.cs`). Ordre de priorité du légendaire actif : Arme,
+> Amulette, Anneau 1, Anneau 2, Torse, Tête, Mains, Pieds (`LegendOrder`). La règle « un seul légendaire par
+> héros » ne change pas : deux anneaux orange ne donnent qu'un aspect. Propriétés possibles d'un anneau :
+> attaque, PV, critique, vitesse d'attaque, PV par coup, PM par coup, réduction de recharge ; l'amulette garde
+> la liste de l'ancien bijou.
+>
+> **Bêta 0.14 — légendaire propre à chaque boss.** Chaque boss a un légendaire nommé qu'on ne trouve que sur
+> lui : 12 % à chaque victoire (`BossSignatureChance`), en plus de ses 3 objets ; et le légendaire garanti de
+> la 1re victoire est celui-là 1 fois sur 4 (`SignatureInGuarantee`), si le héros visé peut le porter.
+> Grand Cerf blanc : Amulette de brume (Gourde partagée ; elle ne sort plus des tirages ordinaires et sa
+> ligne à 40 % dans `Database.Loot` est retirée). Sonneur noyé : Chaînon du Sonneur (anneau, Coup de grâce).
+> Avaleuse de lueurs : Lueur avalée (amulette, Braises de sentier). Les boss reviennent à chaque retour sur
+> leur carte : on peut les refaire.
+
 ### 3.2 Valeur et qualité
 - Chaque aspect a une valeur **min – max**. La qualité (0 à 100) place la valeur entre les deux :
   `valeur = min + (max - min) x qualité / 100`, arrondie (secondes et cases au dixième, % et PM à l'unité).

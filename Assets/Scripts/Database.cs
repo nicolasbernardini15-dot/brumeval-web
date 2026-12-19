@@ -16,7 +16,8 @@ namespace Brumeval
     public enum SkillCat { Attaque, Mobilite, Competence, Ultime, Passif }
     // Bêta 0.8 : équipement à 6 emplacements. Arme = ancien « Weapon », Torse = ancien « Armor ». Les sauvegardes
     // retiennent l'id des objets, jamais ce type : la liste peut changer sans rien casser.
-    public enum ItemKind { Potion, Arme, Torse, Quest, Key, Tete, Mains, Pieds, Bijou, Parchemin }
+    // Bêta 0.14 : l'ancien « Bijou » se sépare en Amulette (1 emplacement) et Anneau (2 emplacements).
+    public enum ItemKind { Potion, Arme, Torse, Quest, Key, Tete, Mains, Pieds, Amulette, Parchemin, Anneau }
     // « Do » : une action à répéter (rallumer 3 balises), comptée par Game.QuestEvent.
     public enum QuestType { Talk, Kill, Collect, Do }
     /// Façon de mourir d'un monstre (bêta 0.10) : fondu simple, projeté sur le flanc, aplati, éclaboussure,
@@ -169,6 +170,9 @@ namespace Brumeval
         public string sfxBasic = "", sfxImpact = "", sfxPhase2 = "", sfxWake = "";
         public string keyItem = "";             // objet clé donné à sa mort
         public string keyMsg = "";
+        // Bêta 0.14 : boss seulement. Légendaire nommé qu'on ne trouve que sur lui (id d'objet, posé par
+        // Database.Signature dans Aspects.cs) ; sa chance par victoire est Database.BossSignatureChance.
+        public string signature = "";
 
         // --- Réglages des boss (ignorés pour les monstres ordinaires)
         public float slamRadius = 2.4f, slamDelay = 0.9f, slamMult = 1.7f;                              // piétinement
@@ -218,6 +222,7 @@ namespace Brumeval
         public string skillId = "";
         public int rarity;                      // 0 commun, 1 magique, 2 rare, 3 légendaire (orange) : couleur du nom
         public bool fixedDrop;                  // butin d'un seul endroit (coffre, boss) : jamais tiré au hasard
+        public string bossId = "";              // bêta 0.14 : légendaire propre à ce boss ("" = aucun), posé par Database.Signature
         // --- Objets générés (bêta 0.9)
         public int baseLv;                      // > 0 : cet objet sert de base aux objets générés, à partir de ce niveau d'objet
         public string noun = "";                // nom court de la base pour les noms générés (« Capuche », « Gants »)
@@ -295,7 +300,7 @@ namespace Brumeval
         // --- Bêta 0.11 : marchands
         public int[] services;                  // services proposés (Database.Sv…), null = aucun
         public int magicCount;                  // objets magiques en vitrine, retirés à chaque arrivée sur sa carte
-        public int[] magicSlots;                // emplacements de ces objets (Database.Eq…), null = tous
+        public int[] magicSlots;                // types de ces objets (Database.Eq…, de 0 à EquipTypes - 1), null = tous
         public int openTab;                     // onglet ouvert d'abord : 0 Acheter, 1 Vendre, 2 Services
         // Bêta 0.13 : encyclopédie. « title » : son métier en deux mots (« role » sert déjà au code), « desc » : une phrase.
         public string title = "", desc = "";
@@ -391,7 +396,6 @@ namespace Brumeval
         public const int PropBeacon = 0, PropFire = 1, PropChest = 2, PropNote = 3;
         public const string FlagBeacons = "balises";        // les 3 balises du Marais sont allumées
         public const int BeaconsNeeded = 3;
-        public const float BeaconSafe = 4f;                 // aucun monstre ne revient à moins de 4 cases d'une balise allumée
         public const float CrustTime = 3f, CrustGuard = 0.5f;       // Grand Tourbier : carapace de vase à chaque quart de PV perdu
         public const float SkillGap = 1.4f;                 // un monstre laisse ce temps entre deux attaques spéciales
         public const float AddsBubble = 1.5f;               // l'eau bouillonne avant l'arrivée des renforts
@@ -411,21 +415,30 @@ namespace Brumeval
         public static readonly string[] ShopNone = { };
         // Butin fixe des monstres : consommables et butin propre à un monstre. Chaque ligne est tirée à part, et
         // l'objet tombe au sol. L'équipement, lui, est généré (bêta 0.9 : voir Loot.cs, DropItemChance et RollItem).
-        // L'amulette est le butin du Cerf (bêta 0.13 : légendaire nommé, elle n'est plus vendue chez Aubin).
+        // Bêta 0.14 : l'Amulette de brume n'est plus ici. C'est le légendaire propre au Cerf (MonsterDef.signature,
+        // chance Database.BossSignatureChance, voir Aspects.cs).
         public static readonly LootDef[] Loot =
         {
             new LootDef { item = "potion_soin", chance = 0.06f },
             new LootDef { item = "parchemin_portail", chance = 0.03f },
-            new LootDef { mob = "cerf", item = "amulette_brume", chance = 0.4f },
             new LootDef { mob = "sonneur", item = "battant_sonneur", chance = 0.5f }
         };
 
-        // --- Équipement : 6 emplacements par héros, dans l'ordre de l'écran Sac (3 à gauche du héros, 3 à droite)
-        // (à gauche du héros : tête, torse, mains ; à droite : arme, bijou, pieds).
-        public const int EqTete = 0, EqTorse = 1, EqMains = 2, EqArme = 3, EqBijou = 4, EqPieds = 5, EquipSlots = 6;
-        public static readonly string[] EquipNames = { "Tête", "Torse", "Mains", "Arme", "Bijou", "Pieds" };
-        // Silhouettes des cases vides (Assets/Resources/UI), même ordre.
-        public static readonly string[] EquipSil = { "sil_tete", "sil_torse", "sil_mains", "sil_arme", "sil_bijou", "sil_pieds" };
+        // --- Équipement. Bêta 0.14 : 8 emplacements par héros (2 anneaux et 1 amulette à la place du « Bijou »).
+        // Les 6 premiers numéros n'ont pas bougé (les anciennes sauvegardes les retiennent dans cet ordre) :
+        // l'ancien Bijou (4) est l'Amulette, les deux Anneaux sont ajoutés à la fin.
+        // Deux notions à ne pas confondre :
+        //  - le TYPE d'un objet (EquipSlot(kind), de 0 à EquipTypes - 1) : tête… pieds, anneau. C'est lui qui
+        //    range les tables par type (propriétés, aspects, sacs du Colporteur, vitrines) ;
+        //  - l'EMPLACEMENT porté (de 0 à EquipSlots - 1) : un anneau (type EqAnneau) va en EqAnneau ou en EqAnneau2.
+        public const int EqTete = 0, EqTorse = 1, EqMains = 2, EqArme = 3, EqAmulette = 4, EqPieds = 5, EqAnneau = 6, EqAnneau2 = 7;
+        public const int EquipSlots = 8, EquipTypes = 7;
+        public static readonly string[] EquipNames = { "Tête", "Torse", "Mains", "Arme", "Amulette", "Pieds", "Anneau 1", "Anneau 2" };
+        public static readonly string[] EquipTypeNames = { "Tête", "Torse", "Mains", "Arme", "Amulette", "Pieds", "Anneau" };
+        // Silhouettes des cases vides (Assets/Resources/UI), par emplacement. « sil_amulette » et « sil_anneau »
+        // sont facultatives : tant qu'elles manquent, l'ancienne « sil_bijou » sert pour les trois (voir EquipSilAlt).
+        public static readonly string[] EquipSil = { "sil_tete", "sil_torse", "sil_mains", "sil_arme", "sil_amulette", "sil_pieds", "sil_anneau", "sil_anneau" };
+        public const string EquipSilAlt = "sil_bijou";
         public static readonly string[] RarityNames = { "Commun", "Magique", "Rare", "Légendaire" };
         // Bonus d'un objet, dans l'ordre de ItemStat. Bêta 0.9 : 5 bonus de plus (numéros 6 à 10).
         public const int ItemStats = 11;
@@ -458,9 +471,13 @@ namespace Brumeval
         public const float PortalTouch = 3f;                // ou en le touchant, à moins de 3 cases
         public const string SfxPortal = "portail";          // bruitage attendu (repli : « quete »)
         public const string PortalRefused = "Impossible pendant un combat de boss";
+        // Bêta 0.14 : une carte se repeuple quand on y revient. En revenant par le portail, on reparaît là où on
+        // l'avait ouvert, souvent au milieu d'une meute qu'on venait de vaincre (ou devant le boss) : les
+        // monstres placés à moins de 7 cases de ce point ne reviennent pas pour cette visite.
+        public const float PortalSafeRange = 7f;
 
         // --- Chapitre en cours et textes d'habillage
-        public const string Version = "Bêta 0.13";
+        public const string Version = "Bêta 0.14";
         public const string GameTitle = "Les Veilleurs de Brumeval";
         public const string GameSubtitle = "Quand la lanterne s'éteint, quelque chose remonte de la crypte.";
         public const string ChapterLabel = "Chapitre 1";
@@ -552,14 +569,14 @@ namespace Brumeval
             "Maintiens Attaque : ton héros va au contact",
             "Nouvelle compétence : icône Compétences, en haut à droite",
             "Touche Parler pour discuter",
-            "Marche sur un objet tombé au sol pour le ramasser"
+            "Objet au sol : hors combat, le bouton Attaque devient Ramasser. L'or se ramasse tout seul"
         };
         public static readonly string[] TipsKeys =
         {
             "Maintiens Espace : ton héros va au contact",
             "Nouvelle compétence : touche K",
             "Appuie sur E pour parler",
-            "Marche sur un objet tombé au sol pour le ramasser"
+            "Objet au sol : appuie sur E (ou Espace hors combat) pour le ramasser. L'or se ramasse tout seul"
         };
 
         public static ClassDef Class(string id)
@@ -575,7 +592,9 @@ namespace Brumeval
             return Items.TryGetValue(id, out d) ? d : null;
         }
 
-        /// Emplacement d'équipement qui reçoit ce type d'objet, ou -1 si ce n'est pas un équipement.
+        /// Type d'équipement de cet objet (de 0 à EquipTypes - 1), ou -1 si ce n'est pas un équipement. C'est
+        /// aussi son premier emplacement porté : un anneau renvoie EqAnneau, et peut aller en plus en EqAnneau2
+        /// (voir SlotTakes, et Game.EquipTarget pour choisir entre les deux).
         public static int EquipSlot(ItemKind k)
         {
             switch (k)
@@ -584,10 +603,26 @@ namespace Brumeval
                 case ItemKind.Torse: return EqTorse;
                 case ItemKind.Mains: return EqMains;
                 case ItemKind.Arme: return EqArme;
-                case ItemKind.Bijou: return EqBijou;
+                case ItemKind.Amulette: return EqAmulette;
                 case ItemKind.Pieds: return EqPieds;
+                case ItemKind.Anneau: return EqAnneau;
                 default: return -1;
             }
+        }
+
+        /// Vrai si l'emplacement porté « slot » accepte un objet de ce type (les deux emplacements d'anneau
+        /// acceptent tous les deux un anneau).
+        public static bool SlotTakes(int slot, ItemKind k)
+        {
+            int type = EquipSlot(k);
+            if (type < 0) return false;
+            return slot == type || (type == EqAnneau && slot == EqAnneau2);
+        }
+
+        /// Type d'objet que reçoit l'emplacement porté « slot » (EqAnneau pour les deux anneaux).
+        public static int SlotType(int slot)
+        {
+            return slot == EqAnneau2 ? EqAnneau : slot;
         }
 
         /// Bonus numéro « k » d'un objet (ordre de ItemStatNames) : attaque, défense, PV, PM, critique, déplacement,
@@ -1083,10 +1118,15 @@ namespace Brumeval
             Items["bottes_cuir"] = new ItemDef { id = "bottes_cuir", name = "Bottes de cuir", desc = "Légères : on marche plus vite.", kind = ItemKind.Pieds, price = 35, def = 1, move = 0.05f, baseLv = 1, noun = "Bottes", fem = true, plural = true };
             Items["bottes_ferrees"] = new ItemDef { id = "bottes_ferrees", name = "Bottes ferrées", desc = "Semelles cloutées, pour tenir bon.", kind = ItemKind.Pieds, price = 90, def = 3, baseLv = 3, noun = "Bottes ferrées", fem = true, plural = true };
             Items["semelles_brume"] = new ItemDef { id = "semelles_brume", name = "Semelles de brume", desc = "On n'entend plus ses propres pas.", kind = ItemKind.Pieds, price = 200, def = 3, move = 0.12f, cdr = 0.05f, rarity = 3 };
-            // --- Bijou
-            Items["amulette_verre"] = new ItemDef { id = "amulette_verre", name = "Amulette de verre", desc = "Une perle soufflée à Brumeval, tiède au creux de la main.", kind = ItemKind.Bijou, price = 60, mp = 8, baseLv = 1, noun = "Amulette", fem = true };
-            Items["anneau_cuivre"] = new ItemDef { id = "anneau_cuivre", name = "Anneau de cuivre", desc = "Il verdit au doigt de ceux qui ont peur.", kind = ItemKind.Bijou, price = 60, hp = 10, baseLv = 1, noun = "Anneau" };
-            Items["amulette_brume"] = new ItemDef { id = "amulette_brume", name = "Amulette de brume", desc = "Une goutte de brume prise dans le verre.", kind = ItemKind.Bijou, price = 250, mp = 20, crit = 0.05f, rarity = 3 };
+            // --- Amulettes et anneaux (bêta 0.14 : l'ancien « Bijou »). Un héros porte 1 amulette et 2 anneaux.
+            Items["amulette_verre"] = new ItemDef { id = "amulette_verre", name = "Amulette de verre", desc = "Une perle soufflée à Brumeval, tiède au creux de la main.", kind = ItemKind.Amulette, price = 60, mp = 8, baseLv = 1, noun = "Amulette", fem = true };
+            Items["anneau_cuivre"] = new ItemDef { id = "anneau_cuivre", name = "Anneau de cuivre", desc = "Il verdit au doigt de ceux qui ont peur.", kind = ItemKind.Anneau, price = 60, hp = 10, baseLv = 1, noun = "Anneau" };
+            // Légendaire propre au Grand Cerf blanc (bêta 0.14 : « fixedDrop », il ne sort plus des tirages).
+            Items["amulette_brume"] = new ItemDef { id = "amulette_brume", name = "Amulette de brume", desc = "Une goutte de brume prise dans le verre.", kind = ItemKind.Amulette, price = 250, mp = 20, crit = 0.05f, rarity = 3, fixedDrop = true };
+            // Légendaires propres au Sonneur noyé et à l'Avaleuse de lueurs (bêta 0.14). Pas encore d'image à
+            // eux : ils empruntent celle de leur base (« iconId »).
+            Items["chainon_sonneur"] = new ItemDef { id = "chainon_sonneur", name = "Chaînon du Sonneur", desc = "Un maillon de sa chaîne, passé au doigt. Il tinte quand quelqu'un chancelle.", kind = ItemKind.Anneau, price = 260, hp = 30, crit = 0.04f, rarity = 3, fixedDrop = true, iconId = "anneau_cuivre" };
+            Items["lueur_avalee"] = new ItemDef { id = "lueur_avalee", name = "Lueur avalée", desc = "Une flamme qu'elle n'a pas eu le temps de digérer. Elle laisse des braises où tu passes.", kind = ItemKind.Amulette, price = 320, mp = 25, move = 0.06f, cdr = 0.05f, rarity = 3, fixedDrop = true, iconId = "amulette_verre" };
             // --- Quête et objets clés
             Items["chapeau"] = new ItemDef { id = "chapeau", name = "Chapeau de champignon", desc = "Ingrédient pour Ysolde.", kind = ItemKind.Quest };
             Items["embleme"] = new ItemDef { id = "embleme", name = "Emblème d'éveil", desc = "Éveillera une compétence cachée (prochaine version).", kind = ItemKind.Key };
@@ -1096,7 +1136,7 @@ namespace Brumeval
             Items["page_ancel"] = new ItemDef { id = "page_ancel", name = "Page du journal d'Ancel", desc = "« Ce n'est pas la brume qui nous prend. Quelqu'un, derrière, attend qu'on éteigne tout. »", kind = ItemKind.Key };
             Items["flamme_mere"] = new ItemDef { id = "flamme_mere", name = "Flamme mère", desc = "La flamme où les Veilleurs allumaient leurs lanternes. À rapporter à Orso.", kind = ItemKind.Key };
             Items["bottes_echassier"] = new ItemDef { id = "bottes_echassier", name = "Bottes d'échassier", desc = "Hautes et légères : la vase ne les retient pas.", kind = ItemKind.Pieds, price = 160, def = 4, move = 0.08f, rarity = 1, fixedDrop = true };
-            Items["medaillon_passeur"] = new ItemDef { id = "medaillon_passeur", name = "Médaillon de passeur", desc = "Les passeurs le serraient en traversant de nuit.", kind = ItemKind.Bijou, price = 180, mp = 15, crit = 0.03f, rarity = 1, fixedDrop = true };
+            Items["medaillon_passeur"] = new ItemDef { id = "medaillon_passeur", name = "Médaillon de passeur", desc = "Les passeurs le serraient en traversant de nuit.", kind = ItemKind.Amulette, price = 180, mp = 15, crit = 0.03f, rarity = 1, fixedDrop = true };
             Items["battant_sonneur"] = new ItemDef { id = "battant_sonneur", name = "Battant du Sonneur", desc = "Il résonne encore quand on le pose.", kind = ItemKind.Arme, price = 220, atk = 11, rarity = 1, fixedDrop = true };
             Items["croc_avaleuse"] = new ItemDef { id = "croc_avaleuse", name = "Croc de l'Avaleuse", desc = "Pâle, presque transparent. Une lueur y tourne encore.", kind = ItemKind.Arme, price = 300, atk = 14, crit = 0.05f, rarity = 3, fixedDrop = true };
 
@@ -1107,7 +1147,7 @@ namespace Brumeval
                 // Pas d'image à lui : il emprunte celle d'un autre objet (« iconId »).
                 d.icon = "obj_" + (d.iconId.Length > 0 ? d.iconId : d.id);
                 int slot = EquipSlot(d.kind);
-                if (slot >= 0) d.typeName = EquipNames[slot];
+                if (slot >= 0) d.typeName = EquipTypeNames[slot];
                 else if (d.kind == ItemKind.Quest) d.typeName = "Objet de quête";
                 else if (d.kind == ItemKind.Key) d.typeName = "Objet clé";
                 else d.typeName = "Consommable";
@@ -1163,7 +1203,7 @@ namespace Brumeval
             Npcs["joaillier"] = new NpcDef
             {
                 id = "joaillier", name = "Aubin, joaillier", role = "shop", shop = ShopJoaillier, shopTitle = "Établi d'Aubin", color = new Color(0.50f, 0.66f, 0.85f),
-                services = new[] { SvIdentify, SvEnchant, SvImprint }, magicCount = 3, magicSlots = new[] { EqBijou },
+                services = new[] { SvIdentify, SvEnchant, SvImprint }, magicCount = 3, magicSlots = new[] { EqAmulette, EqAnneau },
                 lines = new[] { "Une pierre garde ce qu'on y enferme. Certaines, il vaut mieux ne pas les ouvrir.", "Montre ce que tu as trouvé. La brume signe toujours son travail.", "Une lueur, ça se recopie. Jamais aussi bien que l'original, mais ça se recopie." }
             };
             Npcs["apothicaire"] = new NpcDef

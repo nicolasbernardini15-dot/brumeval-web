@@ -12,8 +12,6 @@ namespace Brumeval
     {
         // --- Réglages du ressenti des combats (durées en secondes, vitesses en cases par seconde)
         const float DodgeSpeed = 11f;               // durée et recharge de la roulade : SkillDef « esquive » (Database)
-        const float RespawnDelay = 25f;             // retour des monstres ordinaires
-        const float BossRespawnHold = 8f;           // pas de retour de monstre pendant un combat de boss
         const float LungeTime = 0.12f;              // durée du bond d'un monstre après son annonce (longueur : MonsterDef.lunge)
         const float SlamRecover = 0.35f, ChargeRecover = 0.6f;                      // récupération du boss après une attaque
         const float BodyRadius = 0.28f;
@@ -171,7 +169,7 @@ namespace Brumeval
         public float dodgeUntil;
         GameObject hpBar, label;
         Transform barFill;
-        float nextAttack, respawnAt, wanderUntil, nextAiSkill, nextSpecial, flashUntil, deathT;
+        float nextAttack, wanderUntil, nextAiSkill, nextSpecial, flashUntil, deathT;
         Vector2 wanderDir;
         bool casting, dying;
         int lastSpecial;              // 0 = aucune, 1 = piétinement, 2 = charge
@@ -820,7 +818,7 @@ namespace Brumeval
                 maxMp = cls.mp + cls.mpLv * l;
                 atk = cls.atk + cls.atkLv * l;
                 def = cls.def + cls.defLv * l;
-                // Équipement : on additionne les bonus des 6 emplacements.
+                // Équipement : on additionne les bonus de tous les emplacements.
                 gearAtk = gearDef = gearHp = gearMp = gearCrit = gearMove = 0f;
                 gearAspd = gearCdr = gearLifeHit = gearManaHit = 0f;
                 for (int k = 0; k < skillBonus.Length; k++) skillBonus[k] = 0f;
@@ -897,17 +895,9 @@ namespace Brumeval
             if (cls != null) RefillCharges();
             if (g == null || g.modal || !g.started) return;
 
-            if (dead)
-            {
-                if (team == Team.Enemy && !mob.boss && !summoned)
-                {
-                    // Pendant un combat de boss, les monstres ordinaires ne reviennent pas ; ni à côté d'une balise
-                    // allumée (lieu sûr où souffler).
-                    if (g.bossActive != null || g.BeaconNear(home, Database.BeaconSafe)) respawnAt = Mathf.Max(respawnAt, Time.time + BossRespawnHold);
-                    else if (Time.time >= respawnAt) Respawn();
-                }
-                return;
-            }
+            // Bêta 0.14 : un monstre vaincu ne revient plus tout seul. La carte se repeuple (boss compris) quand
+            // le groupe la quitte et y revient : World.Load la reconstruit entièrement.
+            if (dead) return;
 
             if (team == Team.Party) mp = Mathf.Min(maxMp, mp + maxMp * 0.012f * Time.deltaTime);
             if (Time.time < g.freezeUntil) return;          // arrêt sur image à l'impact
@@ -1565,7 +1555,7 @@ namespace Brumeval
             if (g.PortalCasting) { attackWanted = 0f; return; }
             // Près d'un PNJ, du coffre ou d'un allié à relever (et sans ennemi proche), le gros bouton ne frappe pas.
             if (g.hud.ActionMode != Hud.ActAttack) { attackWanted = 0f; return; }
-            if (g.hud.attackHeld || InputBridge.Held(GKey.Attack)) attackWanted = Time.time + Feel.SwingBuffer;
+            if (g.hud.attackHeld || (InputBridge.Held(GKey.Attack) && !g.pickKeyHeld)) attackWanted = Time.time + Feel.SwingBuffer;
             if (Time.time >= attackWanted) return;
             // Un coup est déjà en cours : l'appui est gardé en mémoire et servi dès qu'il finit.
             if (atkState != AtkNone) return;
@@ -2875,7 +2865,7 @@ namespace Brumeval
             label = Art.WorldText(transform, displayName, Color.Lerp(tc, Color.white, 0.3f), Feel.LabelSize, new Vector3(0, halfH + 0.34f, 0)).gameObject;
         }
 
-        /// Le chef d'élite redevient un monstre ordinaire (quand il réapparaît : pas d'élite à la chaîne).
+        /// Le chef d'élite redevient un monstre ordinaire (un invoqué réutilisé repart de zéro, voir Respawn).
         void ClearElite()
         {
             if (!elite) return;
@@ -3900,7 +3890,6 @@ namespace Brumeval
                 flashA = 1f;
                 DeathFx();
                 if (label != null) label.SetActive(false);
-                respawnAt = Time.time + RespawnDelay;
                 Game.I.OnKill(this);
                 // Ses invoqués s'éteignent avec lui : c'est lui qu'il fallait viser.
                 var all = Game.I.mobs;
@@ -3982,6 +3971,8 @@ namespace Brumeval
             tomb.SetActive(true);
         }
 
+        /// Remet un monstre debout, à neuf, à sa place. Ne sert plus qu'aux invoqués, qu'on réutilise (voir
+        /// BeSummoned) : depuis la bêta 0.14, aucun monstre ne revient par minuterie.
         void Respawn()
         {
             dead = false;
@@ -3990,7 +3981,7 @@ namespace Brumeval
             tint = Color.white;
             target = null;
             transform.position = home;
-            ClearElite();               // une élite vaincue revient en monstre ordinaire
+            ClearElite();
             transform.localScale = new Vector3(baseScale, baseScale, 1f);
             transform.localRotation = Quaternion.identity;
             lastRot = 0f;

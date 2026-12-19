@@ -114,6 +114,54 @@ namespace Brumeval
 
         public static Texture2D Texture(string id) { return Tex(id); }
 
+        // --- Vignettes de l'encyclopédie (bêta 0.14). L'encyclopédie montre tout dès le début : 11 monstres,
+        // 13 PNJ et 5 cartes peintes, soit plus de 100 Mo d'images si on les chargeait en grand (Safari sur iPhone
+        // recharge la page quand la mémoire grimpe). On en garde donc une petite copie (192 points de large,
+        // environ 150 Ko) et la grande image est aussitôt rendue, sauf si le jeu s'en sert déjà.
+        const int ThumbSize = 192;
+        static readonly Dictionary<string, Texture2D> thumbs = new Dictionary<string, Texture2D>();
+        static readonly List<string> thumbQueue = new List<string>();
+
+        /// Vignette de l'image Sprites/<id>. Null tant qu'elle n'est pas prête (elle est fabriquée par ThumbStep,
+        /// une par image, hors du dessin de l'interface) ou si l'image n'existe pas : l'appelant a son repli.
+        public static Texture2D Thumb(string id)
+        {
+            Texture2D t;
+            if (string.IsNullOrEmpty(id)) return null;
+            if (thumbs.TryGetValue(id, out t)) return t;
+            thumbs[id] = null;
+            thumbQueue.Add(id);
+            return null;
+        }
+
+        /// Fabrique la prochaine vignette demandée (une seule par appel). À appeler depuis Update, pas depuis
+        /// OnGUI : on change de cible de rendu le temps de la copie.
+        public static void ThumbStep()
+        {
+            if (thumbQueue.Count == 0) return;
+            string id = thumbQueue[0];
+            thumbQueue.RemoveAt(0);
+            Texture2D src;
+            // « borrowed » : le jeu a déjà cette image en mémoire (monstre de la carte, PNJ du village) : on s'en
+            // sert sans la rendre. Sinon on la charge juste le temps de la copie.
+            bool borrowed = textures.TryGetValue(id, out src) && src != null;
+            if (!borrowed) src = Resources.Load<Texture2D>("Sprites/" + id);
+            if (src == null) return;
+            int w = ThumbSize, h = Mathf.Max(1, Mathf.RoundToInt(ThumbSize * (float)src.height / Mathf.Max(1, src.width)));
+            var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32);
+            var before = RenderTexture.active;
+            Graphics.Blit(src, rt);
+            RenderTexture.active = rt;
+            var thumb = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            thumb.ReadPixels(new Rect(0f, 0f, w, h), 0, 0);
+            thumb.Apply(false, true);
+            thumb.wrapMode = TextureWrapMode.Clamp;
+            RenderTexture.active = before;
+            RenderTexture.ReleaseTemporary(rt);
+            thumbs[id] = thumb;
+            if (!borrowed) Resources.UnloadAsset(src);
+        }
+
         static Texture2D Tex(string id)
         {
             Texture2D t;
