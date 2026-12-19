@@ -35,7 +35,7 @@ namespace Brumeval
         }
     }
 
-    /// Interface : écran titre, choix de classe, manette tactile, boutons, portraits, barre de boss,
+    /// Interface : écran titre, choix du héros, manette tactile, boutons, portraits, barre de boss,
     /// flèche d'objectif, notifications, dialogues, menus, boutique, options, fin de chapitre, fondus.
     /// Tout est placé en unités virtuelles (hauteur 720) à l'intérieur de la zone sûre de l'écran.
     public class Hud : MonoBehaviour
@@ -60,6 +60,28 @@ namespace Brumeval
         const float EndDelay = 1.6f;           // temps laissé à la récompense avant l'écran de fin de chapitre
         const int NoPointer = int.MinValue;
         const int TabQuests = 4;
+
+        // --- Choix du héros
+        const float PickHeroSize = 432f;       // côté de l'image du héros : 60 % de la hauteur de l'écran
+        const float PickSwapTime = 0.25f;      // durée du passage d'un héros au suivant
+        const float PickSlide = 110f;          // distance du glissement pendant ce passage
+        const float PickTurnEvery = 2f;        // le héros pivote tout seul à ce rythme (face, gauche, dos, droite)
+        const float PickTurnSquash = 0.14f;    // durée du petit écrasement qui marque le pivot
+        const float PickSwipe = 48f;           // glissement du doigt qui fait changer de héros
+        const float PickDark = 0.62f;          // voile sombre sur la carte floutée
+        const float PickBarFloor = 0.2f;       // remplissage de la barre de la classe la plus faible
+        const float PickBarFill = 0.45f, PickBarStagger = 0.07f;   // les barres se remplissent l'une après l'autre
+        const float PickMedPitch = 104f;       // écart entre deux médaillons (réduit sur un écran étroit)
+        const float PickMedTime = 0.18f;       // temps que met un médaillon à grandir ou à rétrécir
+        const int PickStats = 4, PickMotes = 12;
+        static readonly string[] PickStatNames = { "Vie", "Attaque", "Défense", "Magie" };
+        // Cases de la feuille du héros dans l'ordre du pivot : face, gauche, dos, droite. Légèrement rentrées,
+        // pour ne pas laisser déborder un liseré de la case voisine.
+        static readonly Rect[] PickCells =
+        {
+            new Rect(0.001f, 0.501f, 0.498f, 0.498f), new Rect(0.001f, 0.001f, 0.498f, 0.498f),
+            new Rect(0.501f, 0.501f, 0.498f, 0.498f), new Rect(0.501f, 0.001f, 0.498f, 0.498f)
+        };
 
         static readonly string[] Tabs = { "Statut", "Compétences", "Équipement", "Sac", "Quêtes", "Options" };
         static readonly string[] AiNames = { "Normal", "Élevé", "Off" };
@@ -132,6 +154,16 @@ namespace Brumeval
         Vector2 guiOffset;              // décalage des boutons dessinés dans une liste défilante
         bool clipOn;                    // dans une liste : seuls les boutons visibles répondent
 
+        // Choix du héros
+        int pickIdx, pickPrev = -1, pickDir = 1;    // héros montré, héros qui sort, sens du passage
+        float pickT = 1f;                           // avancement du passage (0 à 1)
+        float pickTime, pickPrevTime;               // temps écoulé depuis l'arrivée du héros (pivot, respiration, barres)
+        float[] pickBar, pickMed;                   // barres de caractéristiques (classe x 4), taille des médaillons
+        string[] pickNum;                           // valeurs affichées au bout des barres
+        int[] pickNameSize;
+        Texture2D[] pickTex;
+        Texture texPickBg;                          // carte floutée (ou la carte d'origine)
+
         // Fondu, carton de chapitre, fin de chapitre
         float fadeA;
         string cardSmall = "", cardBig = "";
@@ -151,12 +183,12 @@ namespace Brumeval
 
         // Styles et textures
         GUIStyle sTitle, sText, sTextMid, sSmall, sTiny, sCenter, sCenterSmall, sBig, sBarNum, sDisc, sDiscBig, sLine, sSkill;
-        GUIStyle sBtn, sTab, sCard, sParch, sParchName, sBossName, sNote, sValue;
-        GUIStyle bxPanel, bxDark, bxGold, bxParch, bxFake;
-        Texture2D texDisc, texRing, texDiamond, texTitle, texEnd;
+        GUIStyle sBtn, sBtnBig, sTab, sParch, sParchName, sBossName, sNote, sValue;
+        GUIStyle sPickName, sPickSkill, sPickDesc, sPickNum;
+        GUIStyle bxPanel, bxDark, bxGold, bxParch;
+        Texture2D texDisc, texRing, texGlow, texDiamond, texTitle, texEnd;
         readonly Texture2D[] texArrows = new Texture2D[Art.ArrowSteps];
         bool stylesReady;
-        string[] classSkillLines;       // « Tourbillon · Cri de guerre · Rage », préparé une fois par classe
 
         Game g { get { return Game.I; } }
 
@@ -451,8 +483,17 @@ namespace Brumeval
             TrackUiPointer();
             while (noteCount > 0 && Time.unscaledTime >= notes[0].until) DropNote(0);
 
+            // Le choix du héros reste animé même pendant le fondu de départ.
+            if (mode == Mode.ClassPick) AnimateClassPick();
+
             if (IsPortrait || g.busy || endPending) { joyId = NoPointer; return; }
 
+            if (mode == Mode.ClassPick)
+            {
+                joyId = NoPointer;
+                ClassPickInput();
+                return;
+            }
             if (mode == Mode.Menu || mode == Mode.Shop || mode == Mode.Options)
             {
                 joyId = NoPointer;
@@ -706,6 +747,7 @@ namespace Brumeval
             texRing = Art.UiRing;
             for (int i = 0; i < texArrows.Length; i++) texArrows[i] = Art.UiArrow(i);
             texDiamond = Art.UiDiamond;
+            texGlow = Art.UiGlow;
             texTitle = Art.Texture("carte_brumeval");
             texEnd = Art.Texture("carte_lisiere");
 
@@ -744,6 +786,15 @@ namespace Brumeval
             sParch.richText = true;         // la partie pas encore « écrite » de la phrase est rendue transparente
             sParchName = TextStyle(26, TextAnchor.MiddleLeft, new Color(0.42f, 0.26f, 0.12f), false);
             sParchName.fontStyle = FontStyle.Bold;
+            sPickName = TextStyle(40, TextAnchor.MiddleLeft, Gold, false);
+            sPickName.fontStyle = FontStyle.Bold;
+            sPickName.clipping = TextClipping.Overflow;
+            sPickSkill = TextStyle(19, TextAnchor.MiddleLeft, light, false);
+            sPickSkill.fontStyle = FontStyle.Bold;
+            sPickSkill.clipping = TextClipping.Clip;
+            sPickDesc = TextStyle(15, TextAnchor.UpperLeft, new Color(0.78f, 0.80f, 0.86f), true);
+            sPickDesc.clipping = TextClipping.Clip;
+            sPickNum = TextStyle(17, TextAnchor.MiddleRight, light, false);
 
             var border = new Color(0.62f, 0.58f, 0.46f, 0.9f);
             bxPanel = BoxStyle(Art.UiBox("panneau", new Color(0.04f, 0.05f, 0.10f, 0.78f), border));
@@ -752,11 +803,10 @@ namespace Brumeval
             bxParch = BoxStyle(Art.UiBox("parchemin", new Color(0.87f, 0.78f, 0.59f, 1f), new Color(0.45f, 0.30f, 0.15f, 1f)));
             var up = Art.UiBox("bouton", new Color(0.15f, 0.18f, 0.27f, 0.97f), new Color(0.80f, 0.74f, 0.55f, 1f));
             var down = Art.UiBox("bouton_enfonce", new Color(0.36f, 0.41f, 0.54f, 1f), new Color(1f, 0.95f, 0.75f, 1f));
-            bxFake = BoxStyle(up);
             sBtn = ButtonStyle(up, down, 24);
+            sBtnBig = ButtonStyle(up, down, 28);
+            sBtnBig.fontStyle = FontStyle.Bold;
             sTab = ButtonStyle(up, down, 19);
-            sCard = ButtonStyle(Art.UiBox("carte", new Color(0.08f, 0.09f, 0.15f, 0.95f), new Color(0.55f, 0.52f, 0.42f, 1f)),
-                                Art.UiBox("carte_enfoncee", new Color(0.20f, 0.23f, 0.33f, 1f), new Color(1f, 0.9f, 0.6f, 1f)), 24);
             stylesReady = true;
         }
 
@@ -798,20 +848,39 @@ namespace Brumeval
             GUI.Label(r, t, st);
         }
 
+        /// Vrai si le toucher suivi a commencé sur « r » et s'y trouve encore (même écran, sans glissement).
+        bool Over(Rect r)
+        {
+            var hit = new Rect(r.x + guiOffset.x, r.y + guiOffset.y, r.width, r.height);
+            return pressEpoch == epoch && !dragMoved && hit.Contains(uiStart) && hit.Contains(uiPos)
+                   && (!clipOn || listRect.Contains(uiPos));
+        }
+
+        /// Zone touchable sans dessin (médaillon, flèche ronde) : vrai quand le doigt se pose puis se relève dessus.
+        bool Tap(Rect r)
+        {
+            if (Event.current.type != EventType.Repaint) return false;
+            if (!Over(r) || !uiReleased || clickUsed || g.busy) return false;
+            clickUsed = true;               // un toucher = un seul bouton
+            g.Sfx("ui");
+            return true;
+        }
+
         /// Bouton de menu : rend vrai quand le doigt (ou la souris) se pose puis se relève dessus.
         /// Joue le bruitage d'interface. Inactif pendant un fondu ou après un glissement dans une liste.
         bool Btn(Rect r, string label, GUIStyle st = null)
         {
             if (Event.current.type != EventType.Repaint) return false;
             if (st == null) st = sBtn;
-            var hit = new Rect(r.x + guiOffset.x, r.y + guiOffset.y, r.width, r.height);
-            bool mine = pressEpoch == epoch && !dragMoved && hit.Contains(uiStart) && hit.Contains(uiPos)
-                        && (!clipOn || listRect.Contains(uiPos));
-            st.Draw(r, label, false, mine && uiDown, false, false);
-            if (!mine || !uiReleased || clickUsed || g.busy) return false;
-            clickUsed = true;               // un toucher = un seul bouton
-            g.Sfx("ui");
-            return true;
+            st.Draw(r, label, false, Over(r) && uiDown, false, false);
+            return Tap(r);
+        }
+
+        /// Départ rapide puis arrivée en douceur (0 à 1).
+        static float EaseOut(float t)
+        {
+            t = 1f - Mathf.Clamp01(t);
+            return 1f - t * t * t;
         }
 
         /// Flèche qui pointe dans la direction « dir », donnée en coordonnées d'écran (x vers la droite, y vers le BAS).
@@ -869,7 +938,7 @@ namespace Brumeval
         }
 
         /// Image de fond qui couvre tout l'écran (carte peinte), avec un zoom très lent, puis un voile sombre.
-        void DrawBackdrop(Texture2D tex, float dark)
+        void DrawBackdrop(Texture tex, float dark)
         {
             Panel(full, new Color(0.03f, 0.04f, 0.07f, 1f));
             if (tex != null)
@@ -949,7 +1018,7 @@ namespace Brumeval
                 if (Btn(new Rect(x, y, bw, 72), "Continuer")) g.ContinueGame();
                 y += 86f;
             }
-            if (Btn(new Rect(x, y, bw, 72), "Nouvelle partie")) SetMode(Mode.ClassPick);
+            if (Btn(new Rect(x, y, bw, 72), "Nouvelle partie")) OpenClassPick();
             y += 86f;
             if (Btn(new Rect(x, y, bw, 72), "Options")) SetMode(Mode.Options);
 
@@ -959,48 +1028,313 @@ namespace Brumeval
             GUI.Label(new Rect(20, VH - 36, vw - 40, 28), Database.Version, sCenterSmall);
         }
 
-        void DrawClassPick()
-        {
-            DrawBackdrop(texTitle, 0.8f);
-            if (Btn(new Rect(16, 14, 150, 60), "Retour")) SetMode(Mode.Title);
-            Shadow(new Rect(170, 10, vw - 340, 70), "Choisis ton héros", sBig);
+        // ------------------------------------------------------------------ choix du héros
 
-            const float top = 90f, gap = 14f;
-            float cw = Mathf.Min(440f, (vw - 32f - gap * 2f) / 3f);
-            float ch = (VH - top - 14f - gap) * 0.5f;
-            float x0 = vw * 0.5f - (cw * 3f + gap * 2f) * 0.5f;
-            if (classSkillLines == null || classSkillLines.Length != Database.Classes.Count)
+        void OpenClassPick()
+        {
+            SetMode(Mode.ClassPick);
+            pickIdx = Mathf.Clamp(pickIdx, 0, Database.Classes.Count - 1);
+            pickPrev = -1;
+            pickT = 1f;
+            pickTime = 0f;
+        }
+
+        static float PickStat(ClassDef c, int k)
+        {
+            switch (k)
             {
-                classSkillLines = new string[Database.Classes.Count];
-                for (int i = 0; i < classSkillLines.Length; i++)
+                case 0: return c.hp;
+                case 1: return c.atk;
+                case 2: return c.def;
+                default: return c.mp;       // Magie = PM de base
+            }
+        }
+
+        /// Prépare une fois ce que l'écran affiche pour chaque classe : barres comparées entre les classes
+        /// (la plus faible à 20 %, la plus forte à 100 %), valeurs en chiffres, taille du nom, image.
+        void BuildPickData()
+        {
+            int n = Database.Classes.Count;
+            pickBar = new float[n * PickStats];
+            pickNum = new string[n * PickStats];
+            pickNameSize = new int[n];
+            pickTex = new Texture2D[n];
+            pickMed = new float[n];
+            for (int k = 0; k < PickStats; k++)
+            {
+                float min = float.MaxValue, max = float.MinValue;
+                for (int i = 0; i < n; i++)
                 {
-                    string line = "";
-                    foreach (var k in Database.Classes[i].skills) line += (line.Length > 0 ? " · " : "") + k.name;
-                    classSkillLines[i] = line;
+                    float v = PickStat(Database.Classes[i], k);
+                    min = Mathf.Min(min, v);
+                    max = Mathf.Max(max, v);
+                }
+                for (int i = 0; i < n; i++)
+                {
+                    float v = PickStat(Database.Classes[i], k);
+                    float t = max - min > 0.001f ? (v - min) / (max - min) : 1f;
+                    pickBar[i * PickStats + k] = PickBarFloor + (1f - PickBarFloor) * t;
+                    pickNum[i * PickStats + k] = Mathf.RoundToInt(v).ToString();
                 }
             }
-            for (int i = 0; i < Database.Classes.Count; i++)
+            for (int i = 0; i < n; i++)
             {
                 var c = Database.Classes[i];
-                var r = new Rect(x0 + (i % 3) * (cw + gap), top + (i / 3) * (ch + gap), cw, ch);
-                // Toute la carte est le bouton : plus facile à viser au pouce.
-                bool pick = Btn(r, "", sCard);
-                Panel(new Rect(r.x + 12, r.y + 6, r.width - 24, 5), c.color);
-                var portrait = new Rect(r.x + 12, r.y + 18, 112, 112);
-                var tex = Art.Texture("heros_" + c.id);
-                if (tex != null) GUI.DrawTextureWithTexCoords(portrait, tex, FaceFull);
-                else Tint(texDisc, portrait, c.color);
-                GUI.Label(new Rect(r.x + 134, r.y + 16, r.width - 144, 62), c.name, sTextMid);
-                var old = GUI.color;
-                GUI.color = Gold;
-                GUI.Label(new Rect(r.x + 134, r.y + 80, r.width - 144, 48), c.role, sSmall);
-                GUI.color = old;
-                GUI.Label(new Rect(r.x + 14, r.y + 136, r.width - 28, 70), c.pitch, sSmall);
-                GUI.Label(new Rect(r.x + 14, r.yMax - 88, r.width - 28, 26), classSkillLines[i], sTiny);
-                Box(new Rect(r.x + 14, r.yMax - 54, r.width - 28, 42), bxFake);
-                GUI.Label(new Rect(r.x + 14, r.yMax - 54, r.width - 28, 42), "Choisir", sCenter);
-                if (pick) g.NewGame(c);
+                pickNameSize[i] = c.name.Length <= 12 ? 40 : 30;      // « Chasseur de l'ombre » doit tenir sur une ligne
+                pickTex[i] = Art.Texture("heros_" + c.id);
             }
+        }
+
+        /// Passe au héros « i » (la liste boucle). « dir » : +1 si le nouveau arrive par la droite, -1 par la gauche.
+        void PickClass(int i, int dir)
+        {
+            int n = Database.Classes.Count;
+            i = ((i % n) + n) % n;
+            if (i == pickIdx) return;
+            pickPrev = pickIdx;
+            pickPrevTime = pickTime;        // le héros qui sort garde sa pose
+            pickIdx = i;
+            pickDir = dir;
+            pickT = 0f;
+            pickTime = 0f;
+        }
+
+        /// Animations de l'écran (appelé à chaque image par Tick, hors du dessin).
+        void AnimateClassPick()
+        {
+            if (pickMed == null || pickMed.Length != Database.Classes.Count) BuildPickData();
+            pickIdx = Mathf.Clamp(pickIdx, 0, pickMed.Length - 1);
+            float dt = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
+            pickTime += dt;
+            pickT = Mathf.MoveTowards(pickT, 1f, dt / PickSwapTime);
+            for (int i = 0; i < pickMed.Length; i++)
+                pickMed[i] = Mathf.MoveTowards(pickMed[i], i == pickIdx ? 1f : 0f, dt / PickMedTime);
+            // Carte floutée : fabriquée ici et non pendant le dessin (elle se calcule sur la carte graphique).
+            texPickBg = Art.Blurred("carte_brumeval");
+        }
+
+        /// Glissement du doigt et clavier (flèches, Entrée, Échap). Les boutons et médaillons se lisent au dessin.
+        void ClassPickInput()
+        {
+            if (pressEpoch == epoch && (uiDown || uiReleased))
+            {
+                float dx = uiPos.x - uiStart.x, dy = uiPos.y - uiStart.y;
+                if (Mathf.Abs(dx) > PickSwipe && Mathf.Abs(dx) > Mathf.Abs(dy) * 1.5f)
+                {
+                    dragMoved = true;       // ce toucher est un glissement : il ne cliquera aucun bouton en se relevant
+                    if (uiReleased)
+                    {
+                        // Doigt vers la gauche : héros suivant, qui arrive par la droite.
+                        int dir = dx < 0f ? 1 : -1;
+                        g.Sfx("ui");
+                        PickClass(pickIdx + dir, dir);
+                    }
+                }
+            }
+            if (InputBridge.Down(GKey.Right)) { g.Sfx("ui"); PickClass(pickIdx + 1, 1); }
+            if (InputBridge.Down(GKey.Left)) { g.Sfx("ui"); PickClass(pickIdx - 1, -1); }
+            if (InputBridge.Down(GKey.Interact)) { g.Sfx("ui"); g.NewGame(Database.Classes[pickIdx]); }
+            else if (InputBridge.Down(GKey.Menu)) SetMode(Mode.Title);
+        }
+
+        void DrawClassPick()
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            if (pickMed == null || pickMed.Length != Database.Classes.Count) BuildPickData();
+            int n = pickMed.Length;
+            pickIdx = Mathf.Clamp(pickIdx, 0, n - 1);
+            var c = Database.Classes[pickIdx];
+            bool swapping = pickT < 1f && pickPrev >= 0 && pickPrev < n;
+            float e = EaseOut(pickT);
+            var old = GUI.color;
+
+            DrawBackdrop(texPickBg != null ? texPickBg : texTitle, PickDark);
+
+            // --- Mise en page : panneau à droite, scène du héros à gauche, médaillons sous la scène.
+            const float m = 16f;
+            float pw = Mathf.Clamp(vw * 0.40f, 420f, 560f);
+            var panel = new Rect(vw - m - pw, 14f, pw, VH - 28f);
+            float sx0 = m, sx1 = panel.x - m;
+            float sw = Mathf.Max(120f, sx1 - sx0), scx = sx0 + sw * 0.5f;
+            float hs = Mathf.Min(PickHeroSize, sw - 8f);
+            float feetY = VH - 152f;                      // bas de l'image du héros
+            var heart = new Vector2(scx, feetY - hs * 0.5f);
+
+            // --- Halo derrière le héros : lumière chaude, puis lueur à la couleur de la classe.
+            Color glow = swapping ? Color.Lerp(Database.Classes[pickPrev].color, c.color, e) : c.color;
+            float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 1.3f);
+            Tint(texGlow, Around(heart, hs * 2.1f), new Color(1f, 0.93f, 0.78f, 0.20f + 0.06f * pulse));
+            Tint(texGlow, Around(heart, hs * 1.45f), new Color(glow.r, glow.g, glow.b, 0.40f + 0.08f * pulse));
+
+            // Poussières de lumière qui montent lentement (positions tirées de l'heure : rien à retenir).
+            for (int i = 0; i < PickMotes; i++)
+            {
+                float seed = i * 0.618034f;
+                float life = Mathf.Repeat(Time.unscaledTime * (0.05f + 0.03f * Mathf.Repeat(seed * 7f, 1f)) + seed, 1f);
+                float px = scx + (Mathf.Repeat(seed * 13f, 1f) - 0.5f) * hs * 1.3f + Mathf.Sin(Time.unscaledTime * 0.7f + i) * 10f;
+                float py = feetY - life * hs * 1.05f;
+                float size = 6f + 8f * Mathf.Repeat(seed * 29f, 1f);
+                Tint(texGlow, Around(new Vector2(px, py), size), new Color(1f, 0.92f, 0.7f, Mathf.Sin(life * Mathf.PI) * 0.55f));
+            }
+
+            // --- Socle : ombre, lueur et anneau aplatis sous les pieds.
+            float sy = feetY - hs * 0.055f;
+            Tint(texGlow, new Rect(scx - hs * 0.42f, sy - hs * 0.085f, hs * 0.84f, hs * 0.17f), new Color(0f, 0f, 0f, 0.85f));
+            Tint(texGlow, new Rect(scx - hs * 0.36f, sy - hs * 0.06f, hs * 0.72f, hs * 0.12f), new Color(glow.r, glow.g, glow.b, 0.45f));
+            Tint(texRing, new Rect(scx - hs * 0.34f, sy - hs * 0.075f, hs * 0.68f, hs * 0.15f), new Color(glow.r, glow.g, glow.b, 0.85f));
+
+            // --- Le héros en grand. Pendant un passage : l'ancien sort d'un côté, le nouveau entre de l'autre.
+            if (swapping) DrawPickHero(pickPrev, scx - pickDir * PickSlide * e, feetY, hs, 1f - e, pickPrevTime);
+            DrawPickHero(pickIdx, scx + (swapping ? pickDir * PickSlide * (1f - e) : 0f), feetY, hs, swapping ? e : 1f, pickTime);
+
+            // --- Flèches de chaque côté du héros
+            float ay = feetY - hs * 0.45f - 32f;
+            if (RoundArrow(new Rect(sx0 + 2f, ay, 64f, 64f), Art.ArrowSteps / 2)) PickClass(pickIdx - 1, -1);
+            if (RoundArrow(new Rect(sx1 - 66f, ay, 64f, 64f), 0)) PickClass(pickIdx + 1, 1);
+
+            // --- Médaillons : un par classe, le choisi plus grand et doré.
+            float pitch = Mathf.Min(PickMedPitch, sw / (n + 0.3f));
+            float mx0 = scx - pitch * n * 0.5f, my = VH - 70f;
+            for (int i = 0; i < n; i++)
+            {
+                var cc = Database.Classes[i];
+                float k = pickMed[i];
+                k = k * k * (3f - 2f * k);
+                var hit = new Rect(mx0 + pitch * i, my - pitch * 0.62f, pitch, pitch * 1.24f);
+                float size = pitch * Mathf.Lerp(0.76f, 0.98f, k) * (Over(hit) && uiDown ? 0.93f : 1f);
+                var r = Around(new Vector2(mx0 + pitch * (i + 0.5f), my - 8f * k), size);
+                if (k > 0.01f) Tint(texGlow, Scaled(r, 1.7f), new Color(Gold.r, Gold.g, Gold.b, 0.55f * k));
+                Tint(texDisc, r, new Color(cc.color.r * 0.22f + 0.03f, cc.color.g * 0.22f + 0.03f, cc.color.b * 0.22f + 0.05f, 0.96f));
+                if (pickTex[i] != null)
+                {
+                    // Le visage tient dans le rond : rien ne dépasse du contour.
+                    float shade = Mathf.Lerp(0.7f, 1f, k);
+                    GUI.color = new Color(shade, shade, shade, 1f);
+                    GUI.DrawTextureWithTexCoords(Scaled(r, 0.78f), pickTex[i], FaceCrop);
+                    GUI.color = old;
+                }
+                else Tint(texDisc, Scaled(r, 0.6f), cc.color);
+                Tint(texRing, r, Color.Lerp(cc.color, Gold, k));
+                if (k > 0.01f) Tint(texRing, Scaled(r, 1.09f), new Color(Gold.r, Gold.g, Gold.b, k));
+                if (Tap(hit) && i != pickIdx) PickClass(i, i > pickIdx ? 1 : -1);
+            }
+
+            // --- Haut de l'écran
+            // Sur un écran étroit (4:3), le titre passe en plus petit pour tenir sur une ligne.
+            float titleW = Mathf.Max(60f, sx1 - 176f);
+            Shadow(new Rect(176f, 10f, titleW, 64f), "Choisis ton héros", titleW < 400f ? sCenter : sBig);
+            if (!Application.isMobilePlatform)
+                GUI.Label(new Rect(176f, 72f, titleW, 24f), "Flèches : changer · Entrée : commencer", sCenterSmall);
+
+            DrawPickPanel(panel, c, swapping ? e : 1f, swapping ? pickDir * 14f * (1f - e) : 0f);
+
+            if (Btn(new Rect(16, 14, 150, 60), "Retour")) SetMode(Mode.Title);
+        }
+
+        /// Le héros en grand : il respire, et pivote tout seul toutes les deux secondes (petit écrasement au pivot).
+        /// « time » = temps écoulé depuis son arrivée à l'écran.
+        void DrawPickHero(int idx, float cx, float feetY, float size, float alpha, float time)
+        {
+            float turn = Mathf.Max(0f, time) / PickTurnEvery;
+            int step = (int)turn;
+            float since = (turn - step) * PickTurnEvery;
+            float squash = step == 0 ? 1f : 1f - 0.22f * (1f - Mathf.Clamp01(since / PickTurnSquash));
+            float breath = Mathf.Sin(time * 2.4f);
+            float w = size * squash, h = size * (1f + 0.012f * breath);
+            var r = new Rect(cx - w * 0.5f, feetY - h - 2f - 2f * breath, w, h);
+            var tex = pickTex[idx];
+            if (tex != null)
+            {
+                var old = GUI.color;
+                GUI.color = new Color(1f, 1f, 1f, alpha);
+                GUI.DrawTextureWithTexCoords(r, tex, PickCells[step % PickCells.Length]);
+                GUI.color = old;
+            }
+            else
+            {
+                // Image absente : un disque à la couleur de la classe tient la place.
+                var cc = Database.Classes[idx].color;
+                Tint(texDisc, Scaled(r, 0.55f), new Color(cc.r, cc.g, cc.b, alpha));
+            }
+        }
+
+        /// Flèche ronde (héros précédent ou suivant). « step » : sens de la flèche (0 = droite, moitié du tour = gauche).
+        bool RoundArrow(Rect r, int step)
+        {
+            var hit = Grow(r, 10f);
+            bool held = Over(hit) && uiDown;
+            var d = held ? Scaled(r, 0.92f) : r;
+            Tint(texDisc, d, held ? new Color(0.36f, 0.41f, 0.54f, 0.95f) : new Color(0.07f, 0.08f, 0.13f, 0.82f));
+            Tint(texRing, d, new Color(Gold.r, Gold.g, Gold.b, 0.9f));
+            Tint(texArrows[step], Scaled(d, 0.5f), Color.white);
+            return Tap(hit);
+        }
+
+        /// Panneau de droite : nom, rôle, phrase d'accroche, 4 barres, 3 compétences, bouton de départ.
+        /// « a » et « shift » : fondu et léger glissement du contenu quand on change de héros.
+        void DrawPickPanel(Rect panel, ClassDef c, float a, float shift)
+        {
+            var old = GUI.color;
+            Box(panel, bxDark);
+            Panel(new Rect(panel.x + 14f, panel.y + 8f, panel.width - 28f, 4f), c.color);
+
+            float x = panel.x + 22f + shift, w = panel.width - 44f;
+            // Hauteurs fixes : nom 52, rôle 26, trait 2, accroche 56, barres 4 x 30, compétences 3 x 64, bouton 76.
+            const float fixedH = 52f + 26f + 2f + 56f + 120f + 192f + 76f;
+            float gap = Mathf.Clamp((panel.height - 36f - fixedH) / 4f, 4f, 26f);
+            float y = panel.y + 18f;
+            var white = new Color(1f, 1f, 1f, a);
+
+            GUI.color = white;
+            sPickName.fontSize = pickNameSize[pickIdx];
+            Shadow(new Rect(x, y, w, 52f), c.name, sPickName);
+            y += 52f;
+            GUI.color = new Color(Gold.r, Gold.g, Gold.b, a);
+            GUI.Label(new Rect(x, y, w, 26f), c.role, sLine);
+            y += 26f + gap * 0.5f;
+            Panel(new Rect(x, y, w, 2f), new Color(Gold.r, Gold.g, Gold.b, 0.35f * a));
+            y += 2f + gap * 0.5f;
+            GUI.color = white;
+            GUI.Label(new Rect(x, y, w, 56f), c.pitch, sSmall);
+            y += 56f + gap;
+
+            // Barres : elles se remplissent l'une après l'autre à l'arrivée du héros.
+            Color fill = Color.Lerp(c.color, Color.white, 0.25f);
+            fill.a = a;
+            for (int k = 0; k < PickStats; k++)
+            {
+                GUI.color = white;
+                GUI.Label(new Rect(x, y, 96f, 28f), PickStatNames[k], sLine);
+                GUI.Label(new Rect(x + w - 48f, y, 48f, 28f), pickNum[pickIdx * PickStats + k], sPickNum);
+                var br = new Rect(x + 100f, y + 8f, Mathf.Max(20f, w - 100f - 56f), 12f);
+                float grow = EaseOut((pickTime - k * PickBarStagger) / PickBarFill);
+                float fw = br.width * pickBar[pickIdx * PickStats + k] * grow;
+                Panel(br, new Color(0f, 0f, 0f, 0.6f * a));
+                Panel(new Rect(br.x, br.y, fw, br.height), fill);
+                if (fw > 3f) Panel(new Rect(br.x + fw - 3f, br.y, 3f, br.height), new Color(1f, 1f, 1f, 0.75f * a));
+                y += 30f;
+            }
+            y += gap;
+
+            // Compétences : nom et une courte description.
+            for (int i = 0; i < 3 && i < c.skills.Length; i++)
+            {
+                var sk = c.skills[i];
+                Tint(texDisc, new Rect(x, y + 4f, 16f, 16f), new Color(c.color.r, c.color.g, c.color.b, a));
+                GUI.color = white;
+                GUI.Label(new Rect(x + 26f, y, w - 26f, 24f), sk.name, sPickSkill);
+                GUI.Label(new Rect(x + 26f, y + 24f, w - 26f, 38f), sk.desc, sPickDesc);
+                y += 64f;
+            }
+            GUI.color = old;
+
+            // Gros bouton, toujours au même endroit : en bas du panneau, sous le pouce droit.
+            var start = new Rect(panel.x + 22f, panel.yMax - 18f - 76f, w, 76f);
+            bool go = Btn(start, "Commencer l'aventure", sBtnBig);
+            GUI.color = new Color(1f, 1f, 1f, 0.65f + 0.35f * Mathf.Sin(Time.unscaledTime * 3f));
+            Box(start, bxGold);
+            GUI.color = old;
+            if (go) g.NewGame(c);
         }
 
         // ------------------------------------------------------------------ écran de jeu

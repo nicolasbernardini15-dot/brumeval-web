@@ -14,6 +14,12 @@
 | ux-mobile | Commandes tactiles, interface, lisibilité iPhone |
 | testeur-qa | Tests avant publication, rapports de bugs |
 
+## Fait — bêta 0.5 « Héros, marche, sons par classe » (19 déc. 2026) — code écrit, à compiler et tester sur le Mac
+Retours de Nicolas sur la 0.4. Uniquement du code : aucune image ni son généré, le jeu marche avec ou sans les nouveaux fichiers.
+- **Choix du héros** : vrai écran de jeu à la place de la grille de cartes. Carte peinte floutée et assombrie, héros en grand (60 % de la hauteur) qui respire et pivote tout seul toutes les 2 s, halo à la couleur de la classe, socle, rangée de 6 médaillons (le choisi plus grand et doré), flèches de chaque côté, glissement du doigt, clavier (flèches, Entrée, Échap). Panneau à droite : nom, rôle, accroche, 4 barres animées (Vie, Attaque, Défense, Magie, comparées entre les 6 classes), 3 compétences, bouton « Commencer l'aventure ». Passage d'un héros à l'autre en 0,25 s.
+- **Marche** : le code lit des feuilles optionnelles `heros_<classe>_marche1.png` et `heros_<classe>_marche2.png` (même format, même échelle et même cadrage que `heros_<classe>.png`). Cycle repos → marche1 → repos → marche2, environ 8 images par seconde selon la vitesse. Une seule feuille : repos ↔ marche. Aucune : rebond comme avant. Les 12 feuilles de marche sont arrivées dans `Assets/Resources/Sprites` le 19 déc. (1024 px, cadrage vérifié par mesure : têtes alignées à 2 px près sur les feuilles de repos) ; à valider à l'écran.
+- **Sons par classe** : `attaque_<classe>` au départ du coup ou du tir, `impact_<classe>` quand un projectile touche, `comp_<compétence>` au lancement, `comp_piege_explosion`. Repli sur les sons génériques tant qu'un fichier manque. Légère variation de hauteur sur les sons de combat, compagnons à 55 % du volume, un même son ne s'empile plus plusieurs fois dans le même instant. Liste des 26 fichiers à produire : `specs/sons-classes.md`.
+
 ## Fait — bêta 0.4 « Chapitre 1, finition » (18 déc. 2026) — code écrit, à compiler et tester sur le Mac
 Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : uniquement du code et des données.
 - **Démarrage et fin** : écran titre sur la carte peinte (Continuer / Nouvelle partie / Options, « Bêta 0.4 »), choix de classe en cartes avec illustration et phrase de rôle, carton « Chapitre 1 — La lanterne éteinte », fondus au noir (carte, chargement, défaite), écran de fin de chapitre avec temps de jeu, niveau, monstres vaincus et quêtes. Temps de jeu et monstres vaincus sauvegardés (anciennes sauvegardes compatibles).
@@ -37,8 +43,9 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Combats et boss jamais joués de bout en bout : les réglages du Cerf (charge, 2e anneau, rythme en phase 2) et des loups sont des premières valeurs, à équilibrer (`MonsterDef` dans `Database.cs`).
 - Flash blanc des monstres : il réutilise le shader des textes. À vérifier à l'écran ; si un rectangle blanc apparaît autour du monstre, le remplacer.
 - Zone sûre : dans Safari, Unity peut ne pas signaler l'encoche ; la page web actuelle laisse déjà les marges, à confirmer sur l'iPhone.
-- Aucun bruitage (les fichiers manquent, le code est prêt).
-- Personnages sans animation de marche (image fixe par direction, petit rebond).
+- Bêta 0.5 : écrite sans compilateur, pas encore compilée ni vue à l'écran. À regarder en premier : l'écran de choix du héros en 16:9, 19,5:9 et 4:3 (visages dans les médaillons, texte du panneau, fond flouté), et le volume des combats à trois.
+- Sons par classe : les 26 fichiers manquent (le code est prêt, repli sur les 11 sons génériques).
+- Animation de marche : jamais vue à l'écran (rythme, saut d'image entre repos et marche). Chaque feuille de 1024 px pèse environ 4 Mo en mémoire sur l'iPhone ; seules celles des héros du groupe sont chargées (6 feuilles de plus pour un groupe de 3). Si Safari recharge la page, les réduire à 512 px.
 - Interface dessinée par code (formes simples) : pas encore de cadres illustrés.
 - Le boss peut être attiré loin de son coin : il abandonne alors le combat et se soigne (comportement de la 0.3, non revu).
 - Une sauvegarde faite hors de l'auberge reprend toujours au centre du village.
@@ -47,8 +54,8 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Emblème d'éveil sans effet.
 - Pas de message « Tourne ton téléphone » pendant le chargement de la page (à faire dans le modèle de page web, car le build écrase `docs/`).
 
-## Prochaine étape proposée — valider la 0.4
-1. Compiler sur le Mac, corriger les erreurs éventuelles, test rapide puis test complet (testeur-qa).
+## Prochaine étape proposée — valider la 0.5
+1. Compiler sur le Mac, corriger les erreurs éventuelles, test rapide puis test complet (testeur-qa). 26 sons par classe (sound-designer), après chiffrage et accord.
 2. Première partie de Nicolas sur iPhone : retours sur la manette, la taille des boutons, la lisibilité (ux-mobile).
 3. Équilibrage chiffré de la Lisière et du Cerf (game-designer, combat-designer).
 4. Bruitages de base, après chiffrage (sound-designer).
@@ -57,7 +64,7 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 ## Plus tard
 - Suite de la refonte hack'n'slash : combos, annonces pour tous les monstres, rôles variés (combat-designer).
 - Marais des Lanternes, Crypte du Guetteur (3 étages), boss final, prologue.
-- Animations de marche et d'attaque.
+- Animations d'attaque.
 - Emblèmes d'éveil, fusion à la forge, portails.
 - Interface illustrée.
 - Version iPhone native.

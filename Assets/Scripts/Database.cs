@@ -15,6 +15,9 @@ namespace Brumeval
         // Nom mis en forme pour le bouton rond (coupé aux espaces) et taille de police : calculés par l'interface.
         public string hudLabel;
         public int hudSize;
+        // Bruitage joué au lancement : « comp_<id> » (Assets/Resources/Sfx). Préparé une fois, pour ne pas
+        // refabriquer le nom à chaque utilisation.
+        public string sfx;
     }
 
     public class ClassDef
@@ -25,6 +28,9 @@ namespace Brumeval
         public float hp, mp, atk, def, hpLv, mpLv, atkLv, defLv, range, interval, speed = 3.6f, crit;
         public bool ranged;
         public SkillDef[] skills;
+        // Bruitages de l'attaque de base : « attaque_<id> » au départ du coup ou du tir,
+        // « impact_<id> » quand un projectile touche. Remplis au démarrage (voir BuildClasses).
+        public string sfxAttack, sfxImpact;
     }
 
     public class MonsterDef
@@ -100,7 +106,7 @@ namespace Brumeval
         public static readonly string[] Shop = { "potion_soin", "potion_mana", "arme_fer", "armure_cuir" };
 
         // --- Chapitre en cours et textes d'habillage
-        public const string Version = "Bêta 0.4";
+        public const string Version = "Bêta 0.5";
         public const string GameTitle = "Les Veilleurs de Brumeval";
         public const string GameSubtitle = "Quand la lanterne s'éteint, quelque chose remonte de la crypte.";
         public const string ChapterLabel = "Chapitre 1";
@@ -108,6 +114,10 @@ namespace Brumeval
         public const string ChapterEndQuest = "q_cerf";
         public const string ChapterTeaser = "Le Marais des Lanternes vous attend… (chapitre 2 en préparation)";
         public const float ChapterCardTime = 2.5f;
+
+        // --- Bruitages génériques (fichiers dans Assets/Resources/Sfx). Liste des sons par classe : specs/sons-classes.md
+        public const string SfxHit = "coup", SfxCrit = "critique", SfxHeal = "soin", SfxKill = "mort_monstre";
+        public const string SfxTrapBoom = "comp_piege_explosion";
 
         // --- Astuces de première fois (une seule fois chacune). Même ordre dans les trois tableaux.
         public const int TipAttack = 0, TipSkill = 1, TipTalk = 2;
@@ -146,7 +156,7 @@ namespace Brumeval
 
         static SkillDef S(string id, string name, SkillKind kind, float mp, float cd, float power, string desc)
         {
-            return new SkillDef { id = id, name = name, kind = kind, mp = mp, cooldown = cd, power = power, desc = desc };
+            return new SkillDef { id = id, name = name, kind = kind, mp = mp, cooldown = cd, power = power, desc = desc, sfx = "comp_" + id };
         }
 
         static Database()
@@ -239,6 +249,13 @@ namespace Brumeval
                 hp = 80, mp = 80, atk = 13, def = 2, hpLv = 9, mpLv = 8, atkLv = 2.8f, defLv = 0.6f,
                 range = 5f, interval = 1.3f, crit = 0.06f, ranged = true, skills = new[] { feu, givre, bouclier }
             });
+
+            // Noms des bruitages d'attaque, préparés une fois pour toutes.
+            foreach (var c in Classes)
+            {
+                c.sfxAttack = "attaque_" + c.id;
+                c.sfxImpact = "impact_" + c.id;
+            }
         }
 
         static void BuildMonsters()

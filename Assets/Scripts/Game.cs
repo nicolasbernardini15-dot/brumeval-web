@@ -108,6 +108,10 @@ namespace Brumeval
         float exitLock, nextSlowTick;
         int session;                        // change à chaque nouvelle partie, chargement ou retour au titre
         readonly Dictionary<string, AudioClip> sfxCache = new Dictionary<string, AudioClip>();
+        // Sons de combat : quelques pistes à tour de rôle, pour varier la hauteur d'un son sans toucher aux autres.
+        readonly AudioSource[] combatSrc = new AudioSource[CombatVoices];
+        int combatNext;
+        readonly Dictionary<string, float> sfxLast = new Dictionary<string, float>();   // dernier départ de chaque son de combat
         readonly bool[] tipSeen = new bool[Database.TipIds.Length];
 
         const int MercenaryPrice = 60;
@@ -120,6 +124,10 @@ namespace Brumeval
         const float HitStop = 0.045f, HitStopCrit = 0.09f;
         const float CamOverLeft = 1.5f, CamOverRight = 3f, CamOverBottom = 2f;   // dépassement de la caméra, en cases
         const float WipeDelay = 1.4f;       // temps laissé au message de défaite avant le fondu
+        const int CombatVoices = 3;         // pistes des sons de combat
+        const float PitchMin = 0.93f, PitchMax = 1.07f;   // variation de hauteur des sons de combat
+        const float CompanionSfx = 0.55f;   // volume des sons des compagnons (non contrôlés), pour ne pas saturer
+        const float SfxRepeatGap = 0.05f;   // un même son de combat ne repart pas deux fois dans cet intervalle
 
         public Camera Cam { get { return cam; } }
 
@@ -190,6 +198,11 @@ namespace Brumeval
             musicCur.volume = musicOld.volume = 0f;
             sfx = gameObject.AddComponent<AudioSource>();
             sfx.playOnAwake = false;
+            for (int i = 0; i < combatSrc.Length; i++)
+            {
+                combatSrc[i] = gameObject.AddComponent<AudioSource>();
+                combatSrc[i].playOnAwake = false;
+            }
 
             hud = gameObject.AddComponent<Hud>();
             PlayMusic("titre");
@@ -497,7 +510,8 @@ namespace Brumeval
 
         // ------------------------------------------------------------------ combat
 
-        public void Damage(Actor src, Actor tgt, float mult)
+        /// « hitSfx » : bruitage de l'impact (par défaut le coup générique). Un critique a toujours son propre son.
+        public void Damage(Actor src, Actor tgt, float mult, string hitSfx = Database.SfxHit)
         {
             if (src == null || tgt == null || tgt.dead) return;
             float a = src.atk * mult;
@@ -515,7 +529,7 @@ namespace Brumeval
             float d = Mathf.Max(1f, a * Random.Range(0.9f, 1.1f) - tgt.def * 0.6f);
             if (!tgt.TakeDamage(d, src, crit)) return;          // esquivé : aucun effet d'impact
 
-            Sfx(crit ? "critique" : "coup");
+            CombatSfx(crit ? Database.SfxCrit : hitSfx, Database.SfxHit, src);
 
             // Sensation d'impact : arrêt sur image et secousse pour les coups du héros contrôlé, recul des monstres.
             if (src.team == Team.Party)
@@ -565,7 +579,7 @@ namespace Brumeval
         {
             var md = m.mob;
             kills++;
-            Sfx("mort_monstre");
+            CombatSfx(Database.SfxKill, null, null);
             int g = Random.Range(md.goldMin, md.goldMax + 1);
             gold += g;
             if (g > 0)
@@ -1150,19 +1164,62 @@ namespace Brumeval
             if (clip != null) sfx.PlayOneShot(clip, MusicBase * Settings.music);
         }
 
-        /// Bruitage : joue Assets/Resources/Sfx/<id> s'il existe, ne fait rien sinon. Il suffira donc d'ajouter
-        /// les fichiers plus tard. Identifiants utilisés : coup, critique, esquive, mort_monstre, soin, niveau,
-        /// quete, ui, pietinement, charge, boss_phase.
-        public void Sfx(string id)
+        /// Cherche un bruitage dans Assets/Resources/Sfx/<id>. Null s'il n'existe pas (ou si « id » est vide).
+        /// On retient aussi les absents, pour ne pas chercher à chaque coup.
+        AudioClip SfxClip(string id)
         {
-            if (Settings.sfx <= 0.001f || sfx == null) return;
+            if (string.IsNullOrEmpty(id)) return null;
             AudioClip clip;
             if (!sfxCache.TryGetValue(id, out clip))
             {
                 clip = Resources.Load<AudioClip>("Sfx/" + id);
-                sfxCache[id] = clip;            // on retient aussi les absents, pour ne pas chercher à chaque coup
+                sfxCache[id] = clip;
             }
+            return clip;
+        }
+
+        /// Bruitage simple (interface, quête, niveau, boss) : joue Sfx/<id> s'il existe, ne fait rien sinon.
+        /// Identifiants génériques : coup, critique, esquive, mort_monstre, soin, niveau, quete, ui, pietinement,
+        /// charge, boss_phase. Sons par classe et par compétence : voir specs/sons-classes.md.
+        public void Sfx(string id) { Sfx(id, null); }
+
+        /// Même chose avec un son de repli : si Sfx/<id> n'existe pas encore, on joue Sfx/<fallback>.
+        public void Sfx(string id, string fallback)
+        {
+            if (Settings.sfx <= 0.001f || sfx == null) return;
+            var clip = SfxClip(id);
+            if (clip == null) clip = SfxClip(fallback);
             if (clip != null) sfx.PlayOneShot(clip, Settings.sfx);
+        }
+
+        /// Son de combat (attaque, impact, compétence) : comme Sfx avec repli, plus une légère variation de hauteur
+        /// pour que deux coups de suite ne sonnent pas pareil. « src » = celui qui agit : un compagnon que l'on
+        /// ne contrôle pas joue moins fort. Un même son ne repart pas deux fois dans le même instant
+        /// (tourbillon sur cinq monstres = un seul impact, pas cinq empilés).
+        public void CombatSfx(string id, string fallback, Actor src)
+        {
+            if (Settings.sfx <= 0.001f || combatSrc[0] == null) return;
+            string played = id;
+            var clip = SfxClip(id);
+            if (clip == null)
+            {
+                played = fallback;
+                clip = SfxClip(fallback);
+            }
+            if (clip == null) return;
+
+            float now = Time.unscaledTime, last;
+            if (sfxLast.TryGetValue(played, out last) && now - last < SfxRepeatGap) return;
+            sfxLast[played] = now;
+
+            float vol = Settings.sfx;
+            if (src != null && src.team == Team.Party && src != Leader) vol *= CompanionSfx;
+            // La hauteur se règle par piste : en changer sur une piste modifie aussi le son qu'elle joue encore.
+            // Avec trois pistes à tour de rôle, ce son-là est presque toujours terminé.
+            var a = combatSrc[combatNext];
+            combatNext = (combatNext + 1) % combatSrc.Length;
+            a.pitch = Random.Range(PitchMin, PitchMax);
+            a.PlayOneShot(clip, vol);
         }
 
         void UpdateMusic()

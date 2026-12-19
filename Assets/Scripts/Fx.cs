@@ -180,8 +180,9 @@ namespace Brumeval
     {
         Actor src, tgt;
         float mult, explode, slow;
+        string hitSfx;                  // bruitage de l'impact (celui de la classe du tireur)
 
-        public static void Spawn(Actor src, Actor tgt, float mult, Color color, float explode = 0f, float slow = 0f)
+        public static void Spawn(Actor src, Actor tgt, float mult, Color color, float explode = 0f, float slow = 0f, string hitSfx = Database.SfxHit)
         {
             var go = new GameObject("projectile");
             go.transform.position = src.Pos;
@@ -191,7 +192,7 @@ namespace Brumeval
             sr.color = color;
             sr.sortingOrder = 5500;
             var p = go.AddComponent<Projectile>();
-            p.src = src; p.tgt = tgt; p.mult = mult; p.explode = explode; p.slow = slow;
+            p.src = src; p.tgt = tgt; p.mult = mult; p.explode = explode; p.slow = slow; p.hitSfx = hitSfx;
         }
 
         void Update()
@@ -205,7 +206,7 @@ namespace Brumeval
             if (to.magnitude <= step + 0.2f)
             {
                 Vector2 hit = tgt.Pos;
-                g.Damage(src, tgt, mult);
+                g.Damage(src, tgt, mult, hitSfx);
                 if (slow > 0f) tgt.slowUntil = Time.time + slow;
                 if (explode > 0f)
                 {
@@ -251,6 +252,7 @@ namespace Brumeval
             for (int i = 0; i < foes.Count; i++)
                 if (!foes[i].dead && (foes[i].Pos - pos).magnitude <= 0.9f) { triggered = true; break; }
             if (!triggered) return;
+            g.CombatSfx(Database.SfxTrapBoom, null, src);
             for (int i = 0; i < foes.Count; i++)
             {
                 var f = foes[i];

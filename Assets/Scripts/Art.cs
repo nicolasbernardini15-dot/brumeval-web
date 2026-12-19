@@ -220,6 +220,64 @@ namespace Brumeval
             }
         }
 
+        /// Halo blanc très doux, plein au centre et transparent au bord (lueur derrière un héros, ombre au sol,
+        /// éclat d'un médaillon). On le teinte et on l'étire au moment du dessin.
+        public static Texture2D UiGlow
+        {
+            get
+            {
+                return UiTex("ui_halo", 128, (x, y) =>
+                {
+                    float d = Mathf.Sqrt((x - 64f) * (x - 64f) + (y - 64f) * (y - 64f)) / 64f;
+                    float a = Mathf.Clamp01(1f - d);
+                    return new Color(1f, 1f, 1f, a * a);
+                });
+            }
+        }
+
+        // ------------------------------------------------------------------ fond flouté
+        // Copie floue d'une image (carte peinte derrière le choix du héros). L'image est réduite par étapes
+        // jusqu'à une toute petite taille ; l'écran l'agrandit ensuite en la lissant, ce qui donne le flou.
+        // Fait une seule fois par image, hors du dessin de l'interface (voir Hud.Tick).
+
+        const int BlurW = 192, BlurH = 108;
+        static readonly Dictionary<string, RenderTexture> blurs = new Dictionary<string, RenderTexture>();
+
+        /// Version floue de l'image « id ». Renvoie l'image d'origine si le flou n'a pas pu être fabriqué,
+        /// et null si l'image n'existe pas.
+        public static Texture Blurred(string id)
+        {
+            var src = Tex(id);
+            if (src == null) return null;
+            RenderTexture rt;
+            blurs.TryGetValue(id, out rt);
+            if (rt != null && rt.IsCreated()) return rt;
+
+            if (rt == null)
+            {
+                rt = new RenderTexture(BlurW, BlurH, 0);
+                rt.filterMode = FilterMode.Bilinear;
+                rt.wrapMode = TextureWrapMode.Clamp;
+                rt.name = id + "_flou";
+                blurs[id] = rt;
+            }
+            // Le navigateur peut vider cette image (onglet en arrière-plan) : on la refabrique alors ici.
+            if (!rt.Create()) return src;
+
+            var before = RenderTexture.active;
+            var a = RenderTexture.GetTemporary(BlurW * 4, BlurH * 4, 0);
+            var b = RenderTexture.GetTemporary(BlurW * 2, BlurH * 2, 0);
+            a.filterMode = FilterMode.Bilinear;
+            b.filterMode = FilterMode.Bilinear;
+            Graphics.Blit(src, a);
+            Graphics.Blit(a, b);
+            Graphics.Blit(b, rt);
+            RenderTexture.ReleaseTemporary(a);
+            RenderTexture.ReleaseTemporary(b);
+            RenderTexture.active = before;
+            return rt;
+        }
+
         public const int ArrowSteps = 24;       // une flèche tous les 15 degrés
 
         /// Triangle blanc déjà tourné (flèche d'objectif, flèche de dialogue). « step » va de 0 à ArrowSteps - 1 :

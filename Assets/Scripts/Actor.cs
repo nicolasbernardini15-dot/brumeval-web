@@ -17,6 +17,14 @@ namespace Brumeval
         const float LungeTime = 0.12f, LungeSpeed = 7.5f, WindupBackSpeed = 1.6f;   // morsure annoncée (loups)
         const float SlamRecover = 0.35f, ChargeRecover = 0.6f;                      // récupération du boss après une attaque
         const float BodyRadius = 0.28f;
+        // --- Marche des héros. Feuilles optionnelles heros_<classe>_marche1.png et _marche2.png (même format que la
+        // feuille de repos). Cycle : repos, marche1, repos, marche2.
+        const float HeroUnits = 1.7f;               // taille d'une case de feuille de héros, en unités du monde
+        const float WalkFps = 8f;                   // images par seconde à la vitesse de référence
+        const float WalkRefSpeed = 3.6f;            // vitesse de marche normale d'un héros (cases par seconde)
+        const float WalkRateMin = 0.6f, WalkRateMax = 1.5f;   // le cycle suit la vitesse réelle, dans ces limites
+        const float WalkHold = 0.08f;               // un arrêt plus court que cela ne coupe pas le cycle (arrêt sur image)
+        const float BobPlain = 0.06f, BobAnimated = 0.02f;    // rebond de marche, réduit quand de vraies images existent
 
         static readonly Color HeroHurt = new Color(1f, 0.45f, 0.45f);
         static readonly Color WindupTint = new Color(1f, 0.85f, 0.55f);
@@ -42,6 +50,9 @@ namespace Brumeval
 
         SpriteRenderer sr, ring, flash;
         Sprite[] dirSprites;          // bas, haut, gauche, droite
+        Sprite[] walk1, walk2;        // images de marche (même ordre), null si les fichiers n'existent pas
+        float stepT, lastMoveAt = -10f;
+        bool wasMoving;
         bool flipWhenRight;           // monstres dessinés tournés vers la gauche
         Vector2 facing = Vector2.down;
         float halfH = 0.45f;
@@ -117,8 +128,16 @@ namespace Brumeval
             var a = Create(name, Team.Party, c.color, 0.9f, "heros_" + c.id);
             a.cls = c;
             a.face = Art.Texture("heros_" + c.id);
-            var sheet = Art.Sheet("heros_" + c.id, 1.7f);
-            if (sheet != null) a.UseArt(sheet, null, 0.62f);
+            var sheet = Art.Sheet("heros_" + c.id, HeroUnits);
+            if (sheet != null)
+            {
+                a.UseArt(sheet, null, 0.62f);
+                // Images de marche : chargées seulement pour les héros du groupe (mémoire de l'iPhone).
+                a.walk1 = Art.Sheet("heros_" + c.id + "_marche1", HeroUnits);
+                a.walk2 = Art.Sheet("heros_" + c.id + "_marche2", HeroUnits);
+                // Une seule des deux existe : on alterne simplement repos et cette image.
+                if (a.walk1 == null) { a.walk1 = a.walk2; a.walk2 = null; }
+            }
             int n = c.skills.Length;
             a.skillLv = new int[n];
             a.aiMode = new int[n];
@@ -289,9 +308,11 @@ namespace Brumeval
             else if (!dead)
             {
                 // Petite vie dans les sprites : rebond de marche et à-coup d'attaque.
-                bool moving = (Pos - lastPos).sqrMagnitude > 0.000004f;
+                float moved = (Pos - lastPos).magnitude;
+                bool moving = moved > 0.002f;
                 if (moving) walkT += Time.deltaTime * 13f;
-                float bob = moving ? Mathf.Abs(Mathf.Sin(walkT)) * 0.06f : 0f;
+                float bob = moving ? Mathf.Abs(Mathf.Sin(walkT)) * (walk1 != null ? BobAnimated : BobPlain) : 0f;
+                if (walk1 != null) StepWalk(moving, moved);
                 punch = Mathf.MoveTowards(punch, 0f, Time.deltaTime * 1.2f);
                 transform.localScale = new Vector3(baseScale * (1f + punch * 0.5f), baseScale * (1f + bob + punch), 1f);
             }
@@ -302,7 +323,7 @@ namespace Brumeval
             if (dirSprites != null)
             {
                 int d = Mathf.Abs(facing.x) > Mathf.Abs(facing.y) ? (facing.x < 0 ? 2 : 3) : (facing.y > 0 ? 1 : 0);
-                sr.sprite = dirSprites[d];
+                sr.sprite = WalkSheet()[d];
             }
             else if (flipWhenRight) sr.flipX = facing.x > 0.05f;
 
@@ -337,6 +358,35 @@ namespace Brumeval
             bool isTarget = L != null && L.target == this;
             ring.enabled = !dead && (isLeader || isTarget);
             ring.color = isLeader ? new Color(0.4f, 1f, 0.5f, 0.9f) : new Color(1f, 0.35f, 0.3f, 0.9f);
+        }
+
+        /// Fait avancer le cycle de marche d'un héros. « moved » = distance parcourue pendant cette image.
+        void StepWalk(bool moving, float moved)
+        {
+            if (moving) lastMoveAt = Time.time;
+            bool walking = Time.time - lastMoveAt < WalkHold;
+            if (!walking)
+            {
+                wasMoving = false;
+                stepT = 0f;                         // à l'arrêt : image de repos
+                return;
+            }
+            // Premier pas : on commence tout de suite par une image de marche, pour que les jambes bougent dès le départ.
+            if (!wasMoving) { wasMoving = true; stepT = 1f; }
+            if (!moving || Time.deltaTime <= 0f) return;
+            float rate = Mathf.Clamp(moved / Time.deltaTime / WalkRefSpeed, WalkRateMin, WalkRateMax);
+            stepT += Time.deltaTime * WalkFps * rate;
+            if (stepT >= 4f) stepT -= 4f * Mathf.Floor(stepT / 4f);
+        }
+
+        /// Feuille à afficher maintenant : repos, ou une image de marche si le héros se déplace.
+        Sprite[] WalkSheet()
+        {
+            if (walk1 == null || !wasMoving || dead) return dirSprites;
+            int f = (int)stepT;                     // 0 repos, 1 marche1, 2 repos, 3 marche2
+            if (f == 1) return walk1;
+            if (f == 3) return walk2 != null ? walk2 : walk1;
+            return dirSprites;
         }
 
         public void Move(Vector2 dir, float mult = 1f)
@@ -674,8 +724,12 @@ namespace Brumeval
             if ((t.Pos - Pos).magnitude > range + 0.25f) return;
             nextAttack = Time.time + interval;
             punch = 0.12f;
-            if (cls != null && cls.ranged) Projectile.Spawn(this, t, 1f, cls.color);
-            else Game.I.Damage(this, t, 1f);
+            var g = Game.I;
+            // Son propre à la classe au départ du coup ou du tir. Tant que le fichier manque : rien de plus
+            // qu'avant (l'impact générique se joue toujours quand le coup porte).
+            if (cls != null) g.CombatSfx(cls.sfxAttack, null, this);
+            if (cls != null && cls.ranged) Projectile.Spawn(this, t, 1f, cls.color, 0f, 0f, cls.sfxImpact);
+            else g.Damage(this, t, 1f);
         }
 
         public bool UseSkill(int i)
@@ -699,6 +753,10 @@ namespace Brumeval
                 return false;
             }
 
+            // Son de la compétence au lancement. Repli : le son de soin pour les soins (comme avant), rien pour les
+            // autres, dont l'impact générique se joue toujours quand le coup porte.
+            g.CombatSfx(s.sfx, s.kind == SkillKind.Heal ? Database.SfxHeal : null, this);
+
             var foes = g.Foes(this);
             switch (s.kind)
             {
@@ -713,7 +771,7 @@ namespace Brumeval
                     Fx.Ring(Pos, s.radius, new Color(1f, 0.8f, 0.5f, 0.5f), 0.3f);
                     break;
                 case SkillKind.Projectile:
-                    Projectile.Spawn(this, t, power, Color.Lerp(cls.color, Color.white, 0.4f), s.radius, s.slow);
+                    Projectile.Spawn(this, t, power, Color.Lerp(cls.color, Color.white, 0.4f), s.radius, s.slow, cls.sfxImpact);
                     break;
                 case SkillKind.AreaAtTarget:
                     Vector2 c = t.Pos;
@@ -733,7 +791,6 @@ namespace Brumeval
                     w.hp = Mathf.Min(w.maxHp, w.hp + amount);
                     Fx.Text(w.Pos, "+" + Mathf.RoundToInt(amount), new Color(0.5f, 1f, 0.6f));
                     Fx.Ring(w.Pos, 0.9f, new Color(0.5f, 1f, 0.6f, 0.5f), 0.4f);
-                    g.Sfx("soin");
                     break;
                 case SkillKind.BuffAtk:
                     foreach (var p in g.party) if (!p.dead) p.atkBuffUntil = Time.time + s.duration;
