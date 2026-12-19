@@ -43,7 +43,14 @@ namespace Brumeval
         public const int RankPlain = 0, RankElite = 1, RankNamed = 2, RankBoss = 3;
         public static readonly string[] RankNames = { "Monstre ordinaire", "Élite", "Élite nommée", "Boss" };
         // Nom des attaques annoncées, par forme (ordre de Database.Sk…) : cône, anneau, invocation, ruée, plongée, pluie.
-        public static readonly string[] EncSkillNames = { "Coup en cône", "Onde en anneau", "Invocation", "Ruée en ligne", "Plongée", "Pluie de cercles" };
+        public static readonly string[] EncSkillNames = { "Coup en cône", "Onde en anneau", "Invocation", "Ruée en ligne", "Plongée", "Pluie de cercles", "Mouchage" };
+        // Chapitre 1 : en-tête du filtre de famille du Bestiaire (chapitre1-textes.md § 7.1.3), dans l'ordre de FamilyNames.
+        public static readonly string[] FamilyText =
+        {
+            "Les bêtes de la forêt et du marais. La brume les affole, mais elles ne parlent pas : elles fuient, ou elles mordent.",
+            "Ce que la brume fait marcher. Des restes d'habits, un signe de lumière sur la poitrine, et des lueurs que personne ne lit. On dit qu'ils répètent nos mots sans les comprendre, comme un écho.",
+            "Nées de la brume elle-même : follets, suie, yeux. Ni voix ni signe. Elles ont faim de lumière."
+        };
         public static readonly string[] EncBasicNames = { "Coup annoncé", "Coup en ligne", "Tir en cloche", "Tir lent", "Coup en cône" };
 
         public static readonly List<EncMob> EncMobs = new List<EncMob>();
@@ -483,12 +490,12 @@ namespace Brumeval
                 "Le pieu dans son dos vient d'une balise. Personne ne sait s'il l'a arraché, ou si c'est la balise qui l'a fait naître.",
                 "Écrasement : « Il lève les deux bras et un cône rouge s'étend devant lui : passe sur son flanc. »",
                 "Poing de tourbe : « Son poing s'annonce à peine : un héros fragile reste à distance. »");
-            MobText("lanternier", "Un ancien allumeur de lanternes, trempé, sa perche à la main. Sa lanterne brûle violet.",
+            MobText("lanternier", "Un ancien allumeur, trempé, sa perche à la main. Sa lanterne brûle violet ; un signe luit sur sa poitrine.",
                 "« Vise celui qui porte la lanterne. Les petites flammes s'éteignent avec lui. »", "Oriane",
                 "Ils allumaient les trente-deux balises du marais. Ils font encore leur tournée chaque nuit, sans voir que leur flamme a changé de couleur.",
                 "Appel des follets : « Cercle violet à ses pieds : des follets arrivent. Abats-le, ils s'éteignent tous. »",
                 "Lueur froide : « La lueur avance lentement : un pas de côté suffit. »");
-            MobText("sonneur", "Un géant noyé qui traîne une cloche fêlée au bout d'une chaîne. Il s'en sert comme d'une masse.",
+            MobText("sonneur", "Un géant noyé qui traîne une cloche fêlée au bout d'une chaîne. Un signe de lumière bat sur son torse.",
                 "« On disait que sous la cloche, c'était le seul endroit où on n'entendait pas le glas. »", "Gaël",
                 "Il sonnait la Veille du haut de la chapelle. Sa cloche s'est tue l'hiver où le dernier Veilleur est descendu ; elle ne sonne plus que pour ceux qui approchent de l'escalier.",
                 "Glas (phase 1) : « Sa cloche s'allume au-dessus de sa tête : colle-toi à lui, dans le disque bleu. »",
@@ -521,6 +528,7 @@ namespace Brumeval
             MapText("marais", "Eau noire, îlots de tourbe et passerelles pourries. Trente-deux balises le jalonnaient ; trois tiennent encore debout.");
             MapText("chapelle", "La chapelle de la Veille, à moitié sous l'eau. Sa cloche est tombée à travers le toit et bouche la nef.");
             MapText("crypte", "Une salle ronde sous l'autel, quatre bassins qui luisent. Dans le mur est, une porte scellée, tiède au toucher.");
+            BuildEncTextsChapter1();
 
             NpcText("maelle", "Doyenne du village", "La doyenne de Brumeval. Elle parle de la brume comme d'une voisine qu'on connaît trop bien.");
             NpcText("orso", "Gardien du phare", "Vingt ans qu'il garde le phare-lanterne, à la porte de l'est. Il n'avait jamais vu la flamme s'éteindre.");
@@ -536,6 +544,61 @@ namespace Brumeval
             NpcText("pecheur", "Pêcheur", "Il connaît les histoires qu'on ne raconte plus. Ses poissons restent au fond, tournés vers le nord.");
             NpcText("oriane", "Cueilleuse de joncs", "Elle vit sur pilotis à l'entrée du marais et compte tout : les planches, les balises, les jours. Elle a connu Ancel.");
         }
+        /// Chapitre 1 (chapitre1-textes.md § 7) : 4 monstres, 2 boss, 2 élites, 3 lieux, Ancel. Les textes ne disent
+        /// jamais que le Veilleur sans visage est Ancel, ni que le Passeur est Joris : c'est la version de Brumeval.
+        static void BuildEncTextsChapter1()
+        {
+            MobText("eteignoir", "Une boule de suie aux ailes de phalène, une mèche tordue sur la tête. Il cherche les flammes pour les moucher.",
+                "« Ils volent droit sur les lanternes. Mets-toi entre eux et la lumière. »", "Orso",
+                "Les anciens disaient qu'ils naissent des mèches soufflées avec la bouche. On éteignait les lanternes avec deux doigts mouillés.",
+                "Morsure (coup de base) : « Il recule d'un coup d'aile avant de mordre : un pas de côté, il mord le vide. »");
+            MobText("armure_veille", "L'armure d'un ancien Veilleur, debout. De la brume sort du heaume, et un signe luit derrière la visière.",
+                "« Mon père les forgeait. De face, elles encaissent tout. Prends-les de côté. »", "Bram",
+                "Chaque Veilleur était couché dans la sienne, à la Galerie. Le poinçon sous l'épaule dit qui l'a forgée.",
+                "Coup d'écu : « Il ramène l'écu contre lui, cône rouge devant : passe dans son dos. »",
+                "Coup de base : « Son coup s'annonce longtemps : les héros fragiles ont le temps de reculer. »");
+            MobText("cirier", "Une silhouette couverte de cire, un cierge bleu à la main. Sous les coulures, un signe de lumière.",
+                "« La cire froide colle aux bottes. Ne reste pas dans les flaques. »", "Mahaut",
+                "Ceux qui gardaient les cierges de la Galerie ne sont jamais partis. La cire a coulé sur eux, hiver après hiver.",
+                "Jet de cire (coup de base) : « Sors du cercle avant qu'il soit plein ; la flaque ralentit 3 s. »",
+                "En plus (saut en arrière) : « Il recule d'un bond quand on l'approche, puis doit attendre : frappe juste après. »");
+            MobText("oeil_brume", "Un œil qui flotte dans un anneau de brume et de vieilles chaînes. Il ne bouge pas. Il regarde.",
+                "« Une pierre qui regarde, j'en ai vu une, une fois. Ne te mets jamais dans l'axe. »", "Aubin",
+                "Le sceau de la porte était gravé d'un œil. Ceux-là s'en sont détachés, et gardent les passages comme ils gardaient la porte.",
+                "Rayon (coup de base) : « Une ligne rouge part de lui pendant presque une seconde : sors-en par le côté, puis frappe-le. »");
+            MobText("passeur", "Un passeur trempé, debout sur une barque qui n'existe plus. Un signe de lumière bat sous sa cape.",
+                "« Il a toujours fini ses traversées. Ne reste pas sur son chemin. »", "Gaël",
+                "Il faisait traverser le marais aux Veilleurs, de nuit, sans rien demander. Un hiver, il est reparti seul chercher quelqu'un.",
+                "La barque : « Il se ramasse, un long rectangle rougit : sors-en par le côté, il traverse toute la place. »",
+                "Pluie de lanternes (phase 2) : « Six cercles tombent : sors de celui qui est sous toi. »",
+                "Gaffe (coup de base) : « La gaffe balaie un cône devant lui et repousse : recule ou passe derrière. »",
+                "En plus (renforts) : « Quand ses lanternes s'ouvrent, des Éteignoirs en sortent : protège ton soigneur. »");
+            MobText("ancel", "Une silhouette en cape de Veilleur, une lanterne au bout d'une chaîne. Sous la capuche, rien que de la brume.",
+                "« Ce qui vit dans la brume n'aime pas la lumière. Garde les feux allumés. »", "Maëlle",
+                "La brume le tient comme on tient une marionnette. Mais ses coups hésitent, parfois, comme s'il retenait son bras.",
+                "Mouchage : « Il se tourne vers le brasier le plus proche de lui et le souffle : rallume-le, chaque brasier allumé l'affaiblit. »",
+                "Jaillissement (phase 2) : « Il se fond dans la brume ; le cercle te suit puis se fige : bouge à ce moment-là. »",
+                "Pluie de cire froide (phase 2) : « Six cercles : sors de celui qui est sous toi. »",
+                "Appel des gardiens (phase 2) : « Une armure se relève : qu'un héros l'occupe pendant que les autres frappent. »",
+                "Course d'ombre : « Une ligne de 7 cases rougit : sors-en par le côté. »",
+                "Fléau-lanterne (coup de base) : « Sa lanterne balaie un large cône devant lui : reste sur son flanc. »",
+                "En plus : « Dans le noir complet, il frappe plus vite. Sous un quart de ses PV, il hésite parfois 2 s : tout donner. »",
+                "En plus : « Seul avec un Templier et un Prêtre ? Engage une troisième lame à l'auberge. »");
+
+            EliteText("armure_veille:Le Porte-Bannière", "Plus haute que les autres, elle tient encore la bannière à la lanterne. Elle garde la dernière statue.",
+                "« Celui qui porte la bannière ne recule pour rien au monde. Ne compte pas le repousser. »", "Bram",
+                "La bannière est celle de la première Veille. Il garde la statue dont le nom est le plus récent.");
+            EliteText("oeil_brume:L'Œil-Sentinelle", "Plus grand, plus vieux que les autres yeux. Il regarde dans trois directions à la fois.",
+                "« Trois rayons en éventail. Le plus sûr, c'est d'être collé à lui. »", "",
+                "C'était la pupille du sceau. Même quand tu es devant lui, il regarde vers la porte.");
+
+            MapText("brumeval_nuit", "Volets clos, lanternes soufflées. Seul le phare brûle, d'une lumière bleue qui attire la brume.");
+            MapText("galerie", "L'ossuaire des anciens Veilleurs, derrière la porte du sceau. Des statues, des lanternes mortes, et une stèle gravée deux fois.");
+            MapText("oeil", "Une salle ronde, quatre brasiers, un œil immense gravé au mur du fond. Au-delà, une brume qui vient du nord.");
+
+            NpcText("ancel", "Veilleur disparu", "Le Veilleur descendu dans la crypte il y a vingt ans. Sa lanterne est revenue sans lui.");
+        }
+
         // ------------------------------------------------------------------ index
 
         static int CompareEncMobs(EncMob a, EncMob b)

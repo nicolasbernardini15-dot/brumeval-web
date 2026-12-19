@@ -864,7 +864,9 @@ namespace Brumeval
             GUI.Label(new Rect(x, by - 54f, w, 48f), no.Length > 0 ? no
                 : (baseDef != null ? Database.LegendName(baseDef, chosen) : d.name) + " : " + Database.AspectValueText(chosen, Database.AspectValue(chosen, printQ)) + " (qualité " + printQ + ")", sWSmall);
             GUI.color = old;
-            if (no.Length == 0 && WBtn(new Rect(x, by, w, 48f), "Imprimer (" + price + " or · " + Database.ImprintShards + " fragments)"))
+            // Chapitre 1 : avec le Jeton d'Aubin, l'impression est offerte.
+            string label = g.FreeImprint ? "Imprimer (offert : Jeton d'Aubin)" : "Imprimer (" + price + " or · " + Database.ImprintShards + " fragments)";
+            if (no.Length == 0 && WBtn(new Rect(x, by, w, 48f), label))
             {
                 if (g.Imprint(d.id, chosen.id)) shopAsp = "";
             }

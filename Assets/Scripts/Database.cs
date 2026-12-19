@@ -173,6 +173,24 @@ namespace Brumeval
         // Bêta 0.14 : boss seulement. Légendaire nommé qu'on ne trouve que sur lui (id d'objet, posé par
         // Database.Signature dans Aspects.cs) ; sa chance par victoire est Database.BossSignatureChance.
         public string signature = "";
+        // --- Chapitre 1 (specs/chapitre1-equilibrage.md, chapitre1-textes.md § 10). Tous facultatifs : la valeur
+        // par défaut ne change rien aux monstres d'avant.
+        public int family;                      // famille du bestiaire : Database.FamFaune (0), FamEcho (1), FamChose (2)
+        // Phrases des Échos (ids de Database.Phrases) : cri d'engagement, cri d'alerte, phase 2, résistance, chute, mouchage.
+        public string echoCry = "", echoAlert = "", echoPhase2 = "", echoPhase3 = "", echoDeath = "", echoSnuff = "";
+        public bool alertBasic;                 // le cri d'alerte part avant le coup de base (Cirier) ; sinon avant les attaques « alert »
+        public bool wakeOnClear;                // boss absent de la carte tant que toutes ses meutes ne sont pas vaincues (Passeur)
+        public char onlyFrom;                   // boss qui ne revient que si l'on arrive par cette case ('\0' = toujours) : l'Avaleuse
+        public float resistAt, resistTime;      // résistance (Ancel) : sous cette part de PV, ou au bout de ce temps de combat
+        public float signatureChance;           // chance de son légendaire propre (0 = Database.BossSignatureChance)
+        public string crustText = "Carapace de vase";   // texte de la garde d'une élite « Enracinée »
+        public string music = "", musicAlt = "";        // musique de son combat ("" = « boss ») et repli
+        public string wakeMsg = "", deathMsg = "";      // messages à l'éveil et à la chute (boss)
+        public string stirMsg = "";             // boss « wakeOnClear » : message quand la dernière meute tombe (l'étang bouillonne)
+        public string refightMsg = "", refightEndMsg = ""; // combat refait (règle de la 0.14) : début et fin
+        public string firstKillMsg = "", firstKillPhrase = "";  // première victoire seulement (lanterne du Cerf)
+        public string phase2Fx = "";            // image posée sur la carte à la phase 2 (l'œil du mur), facultative
+        public int[] phase2FxCell;              // sa case (colonne, ligne)
 
         // --- Réglages des boss (ignorés pour les monstres ordinaires)
         public float slamRadius = 2.4f, slamDelay = 0.9f, slamMult = 1.7f;                              // piétinement
@@ -205,6 +223,7 @@ namespace Brumeval
         public int count = 2, max = 3;          // nombre par appel, nombre vivant au plus
         public int[] cells;                     // cases d'apparition (sinon : autour du monstre)
         public string sfx = "";
+        public bool alert;                      // chapitre 1 : un Écho lance son cri d'alerte avant cette attaque
     }
 
     public class ItemDef
@@ -256,6 +275,8 @@ namespace Brumeval
         public string aspectName = "";          // « Aspect du Vertige »
         public string aspectText = "";          // texte de l'aspect, valeur comprise
         public string aspectRange = "";         // fourchette « [0,8 – 1,4] »
+        // Chapitre 1 : glyphes des Échos gravés sur l'objet (« ten kel »), montrés sur sa fiche avec leur sens s'il est connu.
+        public string glyphs = "";
     }
 
     /// Butin : « chance » (0 à 1) de lâcher « item » à la mort du monstre « mob ».
@@ -280,6 +301,19 @@ namespace Brumeval
         public float dropChance;
         // Étapes affichées dans le suivi : le texte de la première condition pas encore remplie (voir Game.Cond).
         public string[] stepConds, stepTexts;
+        // --- Chapitre 1 (specs/chapitre1-textes.md § 5 et § 9)
+        public string rewardItem2 = "";         // seconde récompense (la page 1 de Lison, l'Anneau de tourbe)
+        public int rewardCount2 = 1;
+        public string offerCond = "";           // proposée seulement si cette condition est remplie (Game.Cond)
+        public string turnInCond = "";          // rendue seulement si cette condition est remplie
+        public string dropMsg = "";             // collecte : message au premier objet tombé (sinon le compteur)
+        public float dropElite;                 // collecte : chance quand le monstre tué est une élite nommée (0 = dropChance)
+        public string teachWord = "";           // mot des Échos appris au rendu
+        public string[] items;                  // « à faire » : progression = nombre de ces objets possédés (les pages d'Ancel)
+        public int rewardWeaponLv;              // une arme rare identifiée de ce niveau, pour la classe du héros contrôlé (0 = non)
+        public int rewardShards;                // fragments de récupération donnés au rendu
+        public string[] readAfter;              // texte lu juste après le rendu (la page 1 du journal)
+        public string readWho = "";
     }
 
     /// Réplique d'un PNJ dite une seule fois, quand une condition est remplie (« item:page_ancel »…).
@@ -287,6 +321,7 @@ namespace Brumeval
     {
         public string cond = "", flag = "";
         public string[] lines;
+        public string teachWord = "";           // chapitre 1 : mot des Échos appris à la fin de la réplique (s'il ne l'est pas déjà)
     }
 
     public class NpcDef
@@ -334,6 +369,14 @@ namespace Brumeval
         public string sfx = "";
         public bool blue;                       // lueur bleue (la lanterne du secret)
         public string flag = "";                // « prop_<id> », préparé une fois
+        // --- Chapitre 1
+        public string group = "";               // balise ou lanterne : groupe à rallumer en entier (Database.GroupNeed)
+        public string altCond = "";             // texte en deux états : si cette condition est remplie, on lit « altLines »
+        public string[] altLines;
+        public string[] lines2;                 // relecture (déjà lu) : ces lignes à la place de « lines »
+        public string words = "";               // mots des Échos appris à la première lecture (Pierre d'Écho), séparés par des espaces
+        public string replayMap = "";           // lanterne qui fait refaire un combat : carte chargée après confirmation
+        public string confirm = "";             // question posée avant (« Allumer la lanterne du Passeur ? … »)
     }
 
     /// Meute : des monstres du même type placés tout près les uns des autres. Ils passent à l'attaque ensemble.
@@ -345,6 +388,8 @@ namespace Brumeval
         public bool elite;
         public int trait;           // Database.Trait… (0 = tiré au hasard)
         public string eliteName = "";
+        // Chapitre 1 : drapeau levé et message quand toute la meute est vaincue (la nuit bleue : « La place est dégagée. »).
+        public string clearFlag = "", clearMsg = "";
     }
 
     public class MapDef
@@ -368,6 +413,10 @@ namespace Brumeval
         public string ambience = "";                // boucle d'ambiance (Assets/Resources/Sfx)
         // Donjon : après une défaite, le groupe revient sur « restMap » si le drapeau « restFlag » est levé (feu de veille).
         public string restFlag = "", restMap = "";
+        // Chapitre 1 : message à la première visite ; après une défaite au feu de cette même carte, les meutes déjà
+        // vaincues ne reviennent pas (Salle de l'Œil : on ne relève que le boss).
+        public string enterMsg = "";
+        public bool keepCleared;
 
         public static int CellKey(int x, int row) { return x + row * 1000; }
 
@@ -392,10 +441,37 @@ namespace Brumeval
         // --- Marais : façons de se battre, formes du coup de base, attaques spéciales, objets à toucher
         public const int AiMelee = 0, AiRanged = 1, AiKamikaze = 2;
         public const int BasicBite = 0, BasicLine = 1, BasicLob = 2, BasicBolt = 3, BasicCone = 4;
-        public const int SkCone = 0, SkRing = 1, SkSummon = 2, SkRush = 3, SkDive = 4, SkRain = 5;
-        public const int PropBeacon = 0, PropFire = 1, PropChest = 2, PropNote = 3;
+        // Chapitre 1 : SkSnuff = mouchage d'Ancel (il souffle le brasier allumé le plus proche de lui).
+        public const int SkCone = 0, SkRing = 1, SkSummon = 2, SkRush = 3, SkDive = 4, SkRain = 5, SkSnuff = 6;
+        // Chapitre 1 : PropBrazier = brasier de la Salle de l'Œil (allumé à chaque chargement, jamais sauvegardé),
+        // PropEcho = Pierre d'Écho (apprend des mots), PropReplay = lanterne qui fait refaire un combat (Passeur).
+        public const int PropBeacon = 0, PropFire = 1, PropChest = 2, PropNote = 3, PropBrazier = 4, PropEcho = 5, PropReplay = 6;
         public const string FlagBeacons = "balises";        // les 3 balises du Marais sont allumées
         public const int BeaconsNeeded = 3;
+        // Groupes de balises et de lanternes à rallumer en entier (PropDef.group) : drapeau levé -> nombre voulu.
+        public const string FlagLanterns = "lanternes_galerie";     // les 4 lanternes de Veilleurs de la Galerie
+        public static readonly Dictionary<string, int> GroupNeed = new Dictionary<string, int> { { FlagBeacons, BeaconsNeeded }, { FlagLanterns, 4 } };
+        // --- Chapitre 1 : réglages des combats (specs/chapitre1-equilibrage.md § 6 et § 12)
+        public const int FamFaune = 0, FamEcho = 1, FamChose = 2;
+        public static readonly string[] FamilyNames = { "Faune troublée", "Écho", "Chose de brume" };
+        public static readonly string[] FamilyPlural = { "Faune troublée", "Échos", "Choses de brume" };
+        public const float BrazierBonus = 0.15f;            // Ancel subit +15 % de dégâts par brasier allumé
+        public const float DarkHaste = 1.25f;               // noir complet : ses attaques reviennent 25 % plus vite
+        public const float ResistHesitate = 2f;             // résistance : il hésite 2 s…
+        public const int ResistEvery = 3;                   // …une attaque spéciale sur trois
+        public const float BrazierRange = 1.2f;             // en plein combat, le gros bouton devient « Allumer » à 1,2 case d'un brasier éteint
+        public const int SignatureGuard = 8;                // la 8e victoire de suite sans son légendaire propre le donne
+        public const float ReplayWake = 3f;                 // combat refait : le Passeur sort de l'étang 3 s après l'arrivée
+        public const string ResistMsg = "Le Veilleur résiste !";            // phase 3 (décision : nom affiché du boss)
+        public const string RelightMsg = "Les brasiers se rallument seuls.";
+        public const string SfxResist = "ancel_phase3";
+        public const string NightMap = "brumeval_nuit";     // le village pendant la nuit bleue
+        public const string FlagBlueLight = "phare_bleu";   // la flamme mère est revenue bleue (rendu de « Ce que boit la brume »)
+        public const string FlagDawn = "aube_nuit";         // la nuit bleue est finie (Passeur vaincu, berceuse chantée)
+        public const string FlagLullaby = "berceuse";       // la berceuse de Maëlle a été entendue (Carnet des Échos)
+        public const string FlagReveal = "revelation";      // la scène d'Ancel a été jouée (Carnet, lanterne d'Ancel)
+        public const string SfxAlarm = "alarme_village", SfxBrazierOut = "brasier_eteint", SfxSealDoor = "porte_sceau";
+        public const string SfxBlueLight = "phare_bleu", SfxGoldLight = "phare_dore", SfxPagePick = "page_ramassee";
         public const float CrustTime = 3f, CrustGuard = 0.5f;       // Grand Tourbier : carapace de vase à chaque quart de PV perdu
         public const float SkillGap = 1.4f;                 // un monstre laisse ce temps entre deux attaques spéciales
         public const float AddsBubble = 1.5f;               // l'eau bouillonne avant l'arrivée des renforts
@@ -477,16 +553,19 @@ namespace Brumeval
         public const float PortalSafeRange = 7f;
 
         // --- Chapitre en cours et textes d'habillage
-        public const string Version = "Bêta 0.14";
+        public const string Version = "Bêta 0.15";
         public const string GameTitle = "Les Veilleurs de Brumeval";
         public const string GameSubtitle = "Quand la lanterne s'éteint, quelque chose remonte de la crypte.";
         public const string ChapterLabel = "Chapitre 1";
         public const string ChapterName = "La lanterne éteinte";
-        // La démo s'arrête quand la flamme mère est rapportée à Orso : le phare se rallume, en bleu.
-        public const string ChapterEndQuest = "q_avaleuse";
-        public const string EndTitle = "Fin de la démo";
-        public const string EndCardBig = "Chapitre 2 : la Crypte du Guetteur";
-        public const string ChapterTeaser = "La flamme brûle, mais elle ne chauffe pas. Derrière la porte scellée, quelqu'un attend…\nÀ suivre — Chapitre 2 : la Crypte du Guetteur.";
+        // Chapitre 1 complet : la fin est « Rallumer la Veille » (le phare redevient doré, une lumière bleue répond
+        // au nord). « Ce que boit la brume » ne finit plus le jeu : elle lève le drapeau du phare bleu.
+        public const string ChapterEndQuest = "q_rallumer";
+        public const string EndTitle = "Fin du chapitre 1";
+        public const string EndCardBig = "La lanterne éteinte";
+        public const string EndCard2Small = "À suivre", EndCard2Big = "Chapitre 2 : Les Feux du Nord";
+        public const string ChapterTeaser = "Le phare de Brumeval brûle de nouveau, doré et chaud.\nTrès loin au nord, une autre lumière lui a répondu. Bleue.";
+        public const string EndPicture = "fin_chapitre1";   // illustration de l'écran de fin (Sprites), facultative
         public const float EndCardTime = 4f;
         public const float ChapterCardTime = 1.8f;            // carton bref : on veut jouer
 
@@ -561,22 +640,31 @@ namespace Brumeval
         public const float CritMult = 1.8f;
 
         // --- Astuces de première fois (une seule fois chacune). Même ordre dans les trois tableaux.
-        public const int TipAttack = 0, TipSkill = 1, TipTalk = 2, TipLoot = 3;
+        // Chapitre 1 : premier glyphe vu, premier mot appris, première Pierre d'Écho, premier combat contre le Veilleur.
+        public const int TipAttack = 0, TipSkill = 1, TipTalk = 2, TipLoot = 3, TipGlyph = 4, TipWord = 5, TipStone = 6, TipBrazier = 7;
         public const string TipUnid = "Objet non identifié : Aubin le joaillier le révèle, ou un parchemin d'identification";
-        public static readonly string[] TipIds = { "attaque", "competence", "parler", "butin" };
+        public static readonly string[] TipIds = { "attaque", "competence", "parler", "butin", "glyphe", "mot", "pierre_echo", "brasiers" };
         public static readonly string[] TipsTouch =
         {
             "Maintiens Attaque : ton héros va au contact",
             "Nouvelle compétence : icône Compétences, en haut à droite",
             "Touche Parler pour discuter",
-            "Objet au sol : hors combat, le bouton Attaque devient Ramasser. L'or se ramasse tout seul"
+            "Objet au sol : hors combat, le bouton Attaque devient Ramasser. L'or se ramasse tout seul",
+            "Les Échos parlent en signes de lumière. Chaque mot appris s'affichera sous son signe.",
+            "Mot appris. Retrouve-le dans le Carnet des Échos, onglet Quêtes.",
+            "Une Pierre d'Écho : le même texte, en signes et en lettres. Il y en a d'autres.",
+            "Chaque brasier allumé l'affaiblit. Rallume ceux qu'il souffle : le bouton devient « Allumer » tout près."
         };
         public static readonly string[] TipsKeys =
         {
             "Maintiens Espace : ton héros va au contact",
             "Nouvelle compétence : touche K",
             "Appuie sur E pour parler",
-            "Objet au sol : appuie sur E (ou Espace hors combat) pour le ramasser. L'or se ramasse tout seul"
+            "Objet au sol : appuie sur E (ou Espace hors combat) pour le ramasser. L'or se ramasse tout seul",
+            "Les Échos parlent en signes de lumière. Chaque mot appris s'affichera sous son signe.",
+            "Mot appris. Retrouve-le dans le Carnet des Échos, onglet Quêtes.",
+            "Une Pierre d'Écho : le même texte, en signes et en lettres. Il y en a d'autres.",
+            "Chaque brasier allumé l'affaiblit. Rallume ceux qu'il souffle : E (ou Espace) tout près d'un brasier éteint."
         };
 
         public static ClassDef Class(string id)
@@ -735,7 +823,8 @@ namespace Brumeval
             BuildProps();
             BuildMaps();
             BuildLootData();            // bases d'objets générés, uniques, compétences à dégâts (Loot.cs)
-            BuildAspects();             // bêta 0.13 : les 32 aspects, légendaires nommés (Aspects.cs)
+            BuildAspects();             // bêta 0.13 : les 32 aspects, légendaires nommés (Aspects.cs) ; chapitre 1 : 34
+            BuildLangue();              // chapitre 1 : les 40 mots et les phrases des Échos (Langue.cs)
             BuildEncyclopedia();        // bêta 0.13 : textes et index de l'encyclopédie (Encyclopedie.cs)
         }
 
@@ -1071,12 +1160,113 @@ namespace Brumeval
                 keyItem = "flamme_mere", keyMsg = "Une flamme dorée tombe au sol : la Flamme mère.",
                 weight = 0f, matter = Feel.MatBrume, squash = 0.4f, flash = new Color(1f, 0.6f, 0.6f), flashAlpha = 0.7f, death = DeathStyle.Dissolution
             };
+            BuildMonstersChapter1();
             // Noms des bruitages de chaque monstre, préparés une fois (replis dans Game : « mort_monstre », rien).
             foreach (var kv in Monsters)
             {
                 kv.Value.sfxDeath = "mort_" + kv.Key;
-                kv.Value.sfxAnnounce = "annonce_" + kv.Key;
+                if (kv.Value.sfxAnnounce == null) kv.Value.sfxAnnounce = "annonce_" + kv.Key;
             }
+        }
+
+        /// Chapitre 1 (specs/chapitre1-equilibrage.md § 2, 5, 6 ; chapitre1-textes.md § 10) : familles et voix des
+        /// monstres existants, puis les 4 monstres de l'acte III, le Passeur noyé et le Veilleur sans visage.
+        static void BuildMonstersChapter1()
+        {
+            // --- Familles (bestiaire) et voix des Échos déjà là. La faune et les choses de brume ne parlent pas.
+            Monsters["follet"].family = FamChose;
+            Monsters["avaleuse"].family = FamChose;
+            Monsters["avaleuse"].onlyFrom = '<';        // elle ne revient que si l'on arrive par l'escalier de la chapelle
+            var lan = Monsters["lanternier"];
+            lan.family = FamEcho; lan.echoCry = "lanternier_cri"; lan.echoAlert = "lanternier_alerte";
+            lan.skills[0].alert = true;                 // il compte avant d'appeler ses follets
+            var son = Monsters["sonneur"];
+            son.family = FamEcho; son.echoCry = "sonneur_cri"; son.echoAlert = "sonneur_alerte"; son.echoPhase2 = "sonneur_phase2";
+            son.skills[0].alert = true;
+            son.skills[1].alert = true;                 // « Oun oun ! » avant le glas : l'abri est sous la cloche
+            // Première victoire sur le Cerf : le premier glyphe du jeu, sur sa lanterne brisée.
+            Monsters["cerf"].firstKillMsg = "Sur la lanterne brisée, un signe de lumière tremble, puis s'éteint.";
+            Monsters["cerf"].firstKillPhrase = "cerf_lanterne";
+
+            // --- Éteignoir : essaim rapide de la nuit et de la Galerie (meutes de 4 ou 5).
+            Monsters["eteignoir"] = new MonsterDef
+            {
+                id = "eteignoir", level = 10, name = "Éteignoir", color = new Color(0.22f, 0.20f, 0.24f), hp = 120, atk = 34, def = 2, speed = 3.8f, range = 1f, interval = 1f, aggro = 5f, xp = 16, goldMin = 2, goldMax = 5, scale = 0.7f,
+                windup = 0.25f, windBack = 1.2f, lunge = 1f, windSx = 1.1f, windSy = 0.9f,
+                weight = 0.5f, matter = Feel.MatBrume, death = DeathStyle.Pouf, family = FamChose, sfxAnnounce = "eteignoir_attaque"
+            };
+            // --- Armure en veille : tank à bouclier, coup d'écu en cône toutes les 7 s. Elle crie le poinçon de Bram.
+            Monsters["armure_veille"] = new MonsterDef
+            {
+                id = "armure_veille", level = 10, name = "Armure en veille", fem = true, color = new Color(0.55f, 0.58f, 0.65f), hp = 520, atk = 40, def = 14, speed = 1.5f, range = 1.5f, interval = 1.6f, aggro = 4f, xp = 70, goldMin = 10, goldMax = 18, scale = 1.2f,
+                windup = 0.45f, lunge = 0.3f, windSx = 1.08f, windSy = 0.92f,
+                skills = new[] { new MobSkill { kind = SkCone, every = 7f, first = 3f, delay = 1f, radius = 2.2f, angle = 100f, mult = 1.6f, knock = 1.2f, reach = 2f, sfx = "armure_ecu" } },
+                weight = 3f, matter = Feel.MatOs, death = DeathStyle.Pouf, family = FamEcho, echoCry = "armure_cri", echoDeath = "armure_mort",
+                crustText = "Garde de fer"
+            };
+            // --- Cirier pâle : tireur, jet de cire en cloche qui ralentit, saut en arrière.
+            Monsters["cirier"] = new MonsterDef
+            {
+                id = "cirier", level = 11, name = "Cirier pâle", color = new Color(0.90f, 0.88f, 0.82f), hp = 200, atk = 38, def = 4, speed = 1.6f, range = 5.5f, interval = 2.2f, aggro = 6f, xp = 40, goldMin = 5, goldMax = 11, scale = 0.95f,
+                ai = AiRanged, basic = BasicLob, windup = 0.6f, shotDelay = 0.8f, shotRadius = 1.1f, slowTime = 2f, slowK = 0.6f, puddleTime = 3f,
+                hopAt = 2f, hopDist = 2f, hopEvery = 5f, windSx = 1.08f, windSy = 1.1f,
+                weight = 1f, matter = Feel.MatGelee, death = DeathStyle.Fondu, sfxBasic = "cirier_jet", sfxImpact = "cirier_impact",
+                family = FamEcho, echoCry = "cirier_cri", echoAlert = "cirier_alerte", alertBasic = true
+            };
+            // --- Œil de brume : sentinelle immobile (vitesse 0, poids 0), rayon annoncé 0,9 s sur 6 cases.
+            Monsters["oeil_brume"] = new MonsterDef
+            {
+                id = "oeil_brume", level = 11, name = "Œil de brume", color = new Color(0.62f, 0.45f, 0.85f), hp = 260, atk = 46, def = 6, speed = 0f, range = 6f, interval = 2.6f, aggro = 6f, xp = 45, goldMin = 6, goldMax = 12, scale = 0.9f,
+                ai = AiRanged, basic = BasicLine, windup = 0.9f, shotLen = 6f, lunge = 0f, eliteShots = 3, eliteSpread = 25f, windSx = 1.1f, windSy = 1.1f,
+                weight = 0f, matter = Feel.MatBrume, death = DeathStyle.Fondu, sfxBasic = "oeil_rayon", sfxAnnounce = "oeil_charge", family = FamChose
+            };
+            // --- Le Passeur noyé (mini-boss du village de nuit) : il sort de l'étang quand les 3 meutes sont vaincues.
+            // Gaffe en cône, traversée en barque (ruée), sous 50 % pluie de lanternes de noyés et Éteignoirs.
+            Monsters["passeur"] = new MonsterDef
+            {
+                id = "passeur", level = 10, name = "Le Passeur noyé", color = new Color(0.40f, 0.52f, 0.60f), hp = 9000, atk = 42, def = 9, speed = 2.4f, range = 2f, interval = 2.4f, aggro = 8f, xp = 420, goldMin = 120, goldMax = 160, boss = true, scale = 1.8f,
+                basic = BasicCone,
+                basicSkill = new MobSkill { kind = SkCone, delay = 0.8f, radius = 2.4f, angle = 100f, mult = 1.4f, knock = 1f, sfx = "passeur_gaffe" },
+                skills = new[]
+                {
+                    new MobSkill { kind = SkRush, every = 9f, everyP2 = 7f, first = 4f, delay = 0.9f, length = 8f, width = 1.4f, mult = 1.8f, minReach = 2.5f, reach = 9f, sfx = "passeur_barque", alert = true },
+                    new MobSkill { kind = SkRain, phase = 2, every = 8f, first = 2f, delay = 1f, radius = 1.1f, count = 6, mult = 1f, sfx = "avaleuse_pluie" }
+                },
+                phase2At = 0.5f, phase2Speed = 1.15f, phase2Msg = "Ses lanternes de noyés s'ouvrent !", sfxPhase2 = "passeur_phase2", sfxWake = "passeur_eveil",
+                addsAt = new[] { 0.5f, 0.25f }, addsMob = "eteignoir", addsCount = 3, addsCells = new[] { 21, 9, 23, 10, 25, 11 }, addsMsg = "Des Éteignoirs s'échappent de ses lanternes !",
+                weight = 0f, matter = Feel.MatChair, squash = 0.4f, death = DeathStyle.Dissolution, wakeOnClear = true, signatureChance = 0.15f,
+                family = FamEcho, echoCry = "passeur_cri", echoAlert = "passeur_alerte", echoPhase2 = "passeur_phase2", echoDeath = "passeur_mort",
+                stirMsg = "L'étang de Gaël bouillonne.",
+                wakeMsg = "Une barque remonte du fond. Quelqu'un est debout à la proue.",
+                deathMsg = "La barque sombre. Sa lanterne roule sur les pavés et s'éteint.",
+                refightEndMsg = "La barque sombre. L'aube revient, comme si de rien n'était.",
+                music = "boss"
+            };
+            // --- Le Veilleur sans visage (Ancel), boss final de la Salle de l'Œil. La lumière l'affaiblit : chaque
+            // brasier allumé +15 % de dégâts subis (Game.Damage) ; il en souffle un régulièrement (mouchage) ; dans le
+            // noir complet il s'emballe ; sous 25 % ou au bout de 100 s, il résiste (une attaque sur trois annulée).
+            Monsters["ancel"] = new MonsterDef
+            {
+                id = "ancel", level = 12, name = "Le Veilleur sans visage", color = new Color(0.45f, 0.55f, 0.75f), hp = 21000, atk = 46, def = 11, speed = 2.9f, range = 2.4f, interval = 2.2f, aggro = 20f, xp = 800, goldMin = 250, goldMax = 350, boss = true, scale = 1.8f,
+                basic = BasicCone, wakeX = 16,
+                basicSkill = new MobSkill { kind = SkCone, delay = 0.8f, radius = 2.6f, angle = 120f, mult = 1.5f, knock = 0.8f, sfx = "ancel_fleau" },
+                skills = new[]
+                {
+                    new MobSkill { kind = SkSnuff, every = 10f, everyP2 = 8f, first = 6f, delay = 1.2f, sfx = "ancel_mouchage" },
+                    new MobSkill { kind = SkDive, phase = 2, every = 12f, first = 3f, delay = 1.2f, radius = 2f, mult = 1.9f, sfx = "ancel_plongee" },
+                    new MobSkill { kind = SkRain, phase = 2, every = 9f, first = 5f, delay = 1f, radius = 1f, count = 6, mult = 1f, sfx = "avaleuse_pluie" },
+                    new MobSkill { kind = SkSummon, phase = 2, every = 20f, first = 2f, delay = 1.2f, summon = "armure_veille", count = 1, max = 2, cells = new[] { 17, 4, 27, 4, 17, 13, 27, 13 }, sfx = "lanternier_invocation" },
+                    new MobSkill { kind = SkRush, every = 7f, everyP2 = 9f, first = 3f, delay = 0.9f, length = 7f, width = 1.3f, mult = 1.8f, minReach = 2.4f, reach = 7.5f, sfx = "ancel_fleau", alert = true }
+                },
+                phase2At = 0.6f, phase2Speed = 1.1f, phase2Msg = "L'œil s'ouvre !", sfxPhase2 = "ancel_phase2", sfxWake = "ancel_eveil",
+                phase2Fx = "fx_oeil_ouvert", phase2FxCell = new[] { 30, 8 },
+                resistAt = 0.25f, resistTime = 100f, signatureChance = 0.18f,
+                weight = 0f, matter = Feel.MatOs, squash = 0.4f, death = DeathStyle.Dissolution,
+                family = FamEcho, echoCry = "ancel_cri", echoAlert = "ancel_alerte", echoPhase2 = "ancel_phase2", echoPhase3 = "ancel_resiste", echoSnuff = "ancel_mouchage",
+                wakeMsg = "La silhouette lève sa lanterne. Sous la capuche, rien que de la brume.",
+                refightMsg = "La brume reforme le Veilleur…", refightEndMsg = "La brume relâche le Veilleur… pour cette nuit.",
+                music = "boss_final", musicAlt = "boss"
+            };
         }
 
         static void BuildItems()
@@ -1139,6 +1329,28 @@ namespace Brumeval
             Items["medaillon_passeur"] = new ItemDef { id = "medaillon_passeur", name = "Médaillon de passeur", desc = "Les passeurs le serraient en traversant de nuit.", kind = ItemKind.Amulette, price = 180, mp = 15, crit = 0.03f, rarity = 1, fixedDrop = true };
             Items["battant_sonneur"] = new ItemDef { id = "battant_sonneur", name = "Battant du Sonneur", desc = "Il résonne encore quand on le pose.", kind = ItemKind.Arme, price = 220, atk = 11, rarity = 1, fixedDrop = true };
             Items["croc_avaleuse"] = new ItemDef { id = "croc_avaleuse", name = "Croc de l'Avaleuse", desc = "Pâle, presque transparent. Une lueur y tourne encore.", kind = ItemKind.Arme, price = 300, atk = 14, crit = 0.05f, rarity = 3, fixedDrop = true };
+            // --- Chapitre 1 (specs/chapitre1-equilibrage.md § 10, textes : chapitre1-textes.md § 7.5). La page de la
+            // chapelle garde son id « page_ancel » (sauvegardes) : c'est la page 3.
+            Items["page_ancel"].name = "Journal d'Ancel, page 3";
+            Items["arme_veilleur"].glyphs = "ten";
+            Items["embleme"].desc = "Un signe y est gravé. Il éveillera une compétence cachée.";
+            Items["embleme"].glyphs = "ile";
+            Items["lanterne_papier"] = new ItemDef { id = "lanterne_papier", name = "Lanterne de papier", desc = "La lanterne de Lison. Quelqu'un l'a recollée avec soin, avec une page écrite.", kind = ItemKind.Quest };
+            Items["ruban_lison"] = new ItemDef { id = "ruban_lison", name = "Ruban de Lison", desc = "Un ruban rouge noué en anneau. Il porte chance, mais seulement si on revient.", kind = ItemKind.Anneau, price = 120, hp = 25, crit = 0.04f, rarity = 1, fixedDrop = true };
+            Items["coeur_tourbe"] = new ItemDef { id = "coeur_tourbe", name = "Cœur de tourbe", desc = "Un nœud de racines qui bat encore, lentement. Pour Mahaut.", kind = ItemKind.Quest };
+            Items["anneau_tourbe"] = new ItemDef { id = "anneau_tourbe", name = "Anneau de tourbe", desc = "Une racine durcie, polie par Mahaut. On ne fait plus de mauvais rêves. Presque.", kind = ItemKind.Anneau, price = 200, hp = 45, atk = 5, lifeHit = 4, rarity = 1, fixedDrop = true };
+            Items["fer_veille"] = new ItemDef { id = "fer_veille", name = "Fer de veille", desc = "Un morceau d'armure de Veilleur. Sous l'épaule, le poinçon : une lanterne et un trait.", kind = ItemKind.Quest, glyphs = "ten kel" };
+            Items["eclat_sceau"] = new ItemDef { id = "eclat_sceau", name = "Éclat de sceau", desc = "Un éclat de pierre violette. L'iris gravé dessus bouge quand on ne le regarde pas.", kind = ItemKind.Quest, glyphs = "vi" };
+            Items["insigne_veille"] = new ItemDef { id = "insigne_veille", name = "Insigne de la Veille", desc = "Une lanterne de fer sur un cordon usé. Vingt ans sur la rambarde du phare. Un signe au dos.", kind = ItemKind.Amulette, price = 300, hp = 60, def = 6, mp = 20, cdr = 0.06f, rarity = 1, fixedDrop = true, glyphs = "oun" };
+            // Légendaires propres au Passeur noyé et au Veilleur sans visage (aspects inédits, Aspects.cs). Le nom du
+            // fléau ne dit pas « Ancel » : sa fiche dit où il tombe, elle révélerait la fin dès le début.
+            Items["obole_passeur"] = new ItemDef { id = "obole_passeur", name = "Obole du Passeur", desc = "Une pièce percée, usée par les doigts des passeurs. On la donnait pour traverser ; on la gardait pour revenir.", kind = ItemKind.Amulette, price = 340, hp = 45, def = 4, mp = 20, rarity = 3, fixedDrop = true, glyphs = "sil" };
+            Items["fleau_ancel"] = new ItemDef { id = "fleau_ancel", name = "Fléau des Vingt Hivers", desc = "Une lanterne de Veilleur au bout d'une chaîne. Elle éclaire par à-coups, comme un cœur qui bat.", kind = ItemKind.Arme, price = 420, atk = 20, crit = 0.04f, aspd = 0.06f, rarity = 3, fixedDrop = true, glyphs = "aul" };
+            Items["lanterne_ancel"] = new ItemDef { id = "lanterne_ancel", name = "Lanterne d'Ancel", desc = "Une lanterne de Veilleur cabossée. Au fond dort une braise dorée, chaude comme au premier soir.", kind = ItemKind.Key };
+            Items["jeton_aubin"] = new ItemDef { id = "jeton_aubin", name = "Jeton d'Aubin", desc = "Un jeton de laiton. Aubin imprime un pouvoir, une fois, à qui le lui rend.", kind = ItemKind.Key, glyphs = "mael", iconId = "obole_passeur" };
+            Items["page_ancel_1"] = new ItemDef { id = "page_ancel_1", name = "Journal d'Ancel, page 1", desc = "« La flamme penche vers le nord. Pas un souffle de vent… Je descends demain. Seul : il faut quelqu'un en haut. »", kind = ItemKind.Key, iconId = "page_ancel" };
+            Items["page_ancel_2"] = new ItemDef { id = "page_ancel_2", name = "Journal d'Ancel, page 2", desc = "« Joris reviendra me chercher dans trois nuits. Il a promis. Je n'aurais pas dû le laisser promettre. »", kind = ItemKind.Key, iconId = "page_ancel" };
+            Items["page_ancel_4"] = new ItemDef { id = "page_ancel_4", name = "Journal d'Ancel, page 4", desc = "Encre fraîche. « Il ne vit pas en bas. Il attend un signal. Si quelqu'un lit ceci : n'allume rien de bleu. »", kind = ItemKind.Key, iconId = "page_ancel" };
 
             // Textes et noms d'image préparés une fois pour toutes.
             foreach (var kv in Items)
@@ -1218,6 +1430,72 @@ namespace Brumeval
                 lines = new[] { "Je ne sais pas ce qu'il y a dans mes sacs. C'est ce qui fait leur prix.", "Je passe quand la lanterne faiblit. Ne me demande pas par où." }
             };
             Npcs["oriane"] = new NpcDef { id = "oriane", name = "Oriane, cueilleuse de joncs", role = "shop", shop = ShopOriane, shopTitle = "Cabane d'Oriane", color = new Color(0.50f, 0.62f, 0.45f), lines = new[] { "Trente-deux balises, autrefois. Il en reste trois debout. Je les compte chaque soir.", "Ne marche jamais là où la lumière ne va pas." } };
+            // Chapitre 1 : Ancel n'est placé sur aucune carte (il apparaît dans la scène de la révélation) ; sa fiche
+            // d'encyclopédie existe dès le début.
+            Npcs["ancel"] = new NpcDef { id = "ancel", name = "Ancel", color = new Color(0.62f, 0.58f, 0.50f), lines = new[] { "…" } };
+            BuildNpcTalksChapter1();
+        }
+
+        static NpcTalk T(string cond, string flag, params string[] lines) { return new NpcTalk { cond = cond, flag = flag, lines = lines }; }
+
+        /// Répliques dites une fois (chapitre1-textes.md § 3, § 4.2, § 4.7). Dans chaque liste, la première dont la
+        /// condition est remplie et pas encore dite passe : le matin de la nuit bleue avant l'épilogue.
+        static void BuildNpcTalksChapter1()
+        {
+            Npcs["orso"].extras = new[]
+            {
+                T("quest:q_cerf", "vu_orso_binome", "Maëlle m'a parlé de la lanterne, aux bois du Cerf.", "On avait la même, Ancel et moi. Cet hiver-là, c'est avec lui que j'ai fait ma Veille.", "Il est descendu. Moi, je suis resté là-haut. Il me l'avait demandé."),
+                T("encours:q_oeil", "vu_orso_oeil", "Sibre t'ouvre le chemin. Moi, je garde la flamme. Même bleue."),
+                T("quest:q_rallumer", "fin_orso", "Elle chauffe. Vingt ans que je n'avais pas eu chaud aux mains.")
+            };
+            Npcs["enfant"].extras = new[]
+            {
+                T("quest:q_balises", "vu_lison_marais", "Tu reviens du marais ! Tu l'as vu, toi aussi ?", "Celui qui n'a pas de visage ?"),
+                T("quest:q_nuit&quest:q_lison", "matin_lison", "Les bêtes de suie ont soufflé toutes les lanternes de la rue. Pas la mienne. Elle était sous mon lit."),
+                T("quest:q_nuit", "matin_lison", "Les bêtes de suie ont soufflé toutes les lanternes de la rue. Toutes."),
+                T("quest:q_oeil", "fin_lison", "Il avait un visage, alors ? …Il était gentil, son visage ?")
+            };
+            Npcs["oriane"].extras = new[]
+            {
+                T("item:page_ancel_2", "vu_oriane_joris", "Joris ? Il faisait traverser les Veilleurs. Il n'a jamais refusé personne.", "La troisième nuit, il est reparti chercher Ancel. Je compte tout. Sa barque, je ne l'ai jamais recomptée."),
+                T("quest:q_oeil", "fin_oriane", "Trente-deux. Je les comptais pour lui. Pour qu'il les retrouve en remontant.")
+            };
+            var gaelMatin = T("quest:q_nuit", "matin_gael", "C'était Joris, sur la barque. Je l'ai reconnu à sa façon de pousser la gaffe.", "Et il criait « ess ». Trois. Le compte des passeurs.", "Il a toujours fini ses traversées. Même celle-là.");
+            gaelMatin.teachWord = "ess";            // repli : « ess » s'il n'a pas été appris chez Oriane
+            Npcs["pecheur"].extras = new[]
+            {
+                T("item:page_ancel_2", "vu_gael_joris", "Joris… Ne dis pas ce nom au bord de l'eau, petit. Elle écoute."),
+                T("quest:q_balises", "vu_gael_mour", "Tu les as entendus, au marais ? Ils soufflent tous le même mot. « Mour ».", "Mourir, petit. Pas besoin de savoir lire pour comprendre ça."),
+                gaelMatin,
+                T("quest:q_oeil", "fin_gael", "Les balises gardaient le nord. Et mes poissons montaient la garde avec.", "Ce soir, je pêche. Pour Joris.")
+            };
+            Npcs["portails"].extras = new[]
+            {
+                T("boss:avaleuse", "vu_sibre_crypte", "Tu as vu la crypte. Pas ce qu'il y a derrière. Pas encore."),
+                T("word:han", "vu_sibre_han", "Tu regardes mes arches ? Ce signe, en haut… tu sais le lire, toi ?", "« Porte ». Évidemment. Elles ont toujours su ce qu'elles étaient."),
+                T("quest:q_oeil", "fin_sibre", "Au fond de cette salle, il y a un portail que je n'entends pas respirer. Celui-là retient son souffle.")
+            };
+            Npcs["maelle"].extras = new[]
+            {
+                T("quest:q_nuit", "matin_maelle", "La brume a frappé aux volets, cette nuit. Elle n'avait jamais osé.", "Sibre te cherche. Lui non plus n'a pas dormi."),
+                T("quest:q_oeil", "fin_maelle", "Ancel… C'est moi qui l'avais choisi pour la Veille, cet hiver-là.", "Cette année, c'est toi que j'ai choisi. Je ne choisis jamais au hasard, petit.", "Il t'a laissé des mots, en partant ? Garde-les. Un jour, tu les liras.", "Garde l'emblème. Au nord, il servira."),
+                T("quest:q_oeil&flag:prop_pierre_galerie", "vu_maelle_pierre", "Tu as lu une pierre, en bas ? Alors tu en sais plus que moi sur ma propre berceuse.")
+            };
+            Npcs["forgeron"].extras = new[]
+            {
+                T("item:page_ancel", "vu_page_bram", "Montre… C'est l'écriture d'Ancel.", "La cotte que je t'ai donnée… c'était pour lui."),
+                T("quest:q_fer&phrase:armure_cri", "vu_bram_kel", "Elles le disent, en bas ? « Tiens fermé » ?", "Mon père le gravait sur chacune. Je ne savais pas qu'on pouvait le dire."),
+                T("quest:q_oeil", "fin_bram", "Il est vivant ? Alors prends soin de sa cotte. Il voudra peut-être la récupérer.")
+            };
+            Npcs["joaillier"].extras = new[]
+            {
+                T("flag:prop_pierre_galerie", "vu_aubin_pierre", "Une pierre d'Écho ? On les appelle comme ça parce que tout y est dit deux fois.", "Ma grand-mère disait qu'on les gravait pour parler à la brume. Pour qu'elle nous laisse.", "Moi, je me demande pourquoi la brume aurait besoin qu'on lui traduise.")
+            };
+            Npcs["marchande"].extras = new[] { T("quest:q_nuit", "matin_ysolde", "Un de ces machins de suie m'a volé un bougeoir. Un bougeoir ! Qu'est-ce qu'il veut en faire ?") };
+            Npcs["apothicaire"].extras = new[] { T("quest:q_nuit", "matin_mahaut", "J'ai vendu toutes mes fioles de sommeil hier soir. Personne n'a dormi quand même.") };
+            Npcs["armuriere"].extras = new[] { T("quest:q_nuit", "matin_solenn", "Les armures de la Galerie, ma mère en doublait l'intérieur. Du lin, pour qu'elles ne grincent pas la nuit.") };
+            Npcs["aubergiste"].extras = new[] { T("quest:q_nuit", "matin_corentin", "Pas de questions, j'ai dit. Mais le lit est gratuit, ce matin.") };
+            Npcs["colporteur"].extras = new[] { T("quest:q_nuit", "matin_colporteur", "Je passe quand la lanterne faiblit. Elle n'avait jamais autant faibli.") };
         }
 
         static void BuildQuests()
@@ -1280,11 +1558,23 @@ namespace Brumeval
             {
                 id = "q_balises", title = "Les balises éteintes", main = true, type = QuestType.Do, target = "balise", count = 3,
                 giver = "oriane", turnIn = "oriane", prereq = "q_chemin", xp = 180, gold = 60, rewardItem = "potion_soin", rewardCount = 2,
-                giveItem = "braise_veille",
+                giveItem = "braise_veille", teachWord = "ess",
                 summary = "Rallumer les 3 balises du Marais avec la Braise de Veille (îlot sud, îlot est, îlot nord).",
-                offer = new[] { "Trois balises tiennent encore debout. Sud, est, nord.", "Prends cette braise. Rallume-les, et la porte de la chapelle te laissera passer.", "Une balise allumée, c'est un endroit sûr. Souffle là, pas ailleurs." },
+                offer = new[]
+                {
+                    "Trois balises tiennent encore debout. Sud, est, nord.",
+                    "Prends cette braise. Rallume-les, et la porte de la chapelle te laissera passer.",
+                    "Une balise allumée, c'est un endroit sûr. Souffle là, pas ailleurs.",
+                    "Si une lueur te parle, ne réponds pas. Les Échos répètent tout ce qu'on dit."
+                },
                 progress = new[] { "Trois balises. Je les compte chaque soir, je saurai." },
-                done = new[] { "Tu l'as entendue ? Il n'y a plus de cloche là-haut depuis vingt ans.", "Quelque chose t'attend là-dedans. Et il veut que tu le saches." }
+                done = new[]
+                {
+                    "Trois. « Ess », comme comptaient les passeurs.",
+                    "(Du bout de sa perche, elle trace trois points dans la vase.)",
+                    "Tu l'as entendue ? Il n'y a plus de cloche là-haut depuis vingt ans.",
+                    "Quelque chose t'attend là-dedans. Et il veut que tu le saches."
+                }
             });
             Quests.Add(new QuestDef
             {
@@ -1295,7 +1585,15 @@ namespace Brumeval
                 stepTexts = new[] { "Entrer dans la Chapelle engloutie, au nord-est du Marais.", "Vaincre le Sonneur noyé, dans le chœur de la chapelle.", "Descendre sous la chapelle, derrière l'autel.", "Rapporter la flamme mère à Orso, au village." },
                 offer = new[] { "La flamme mère brûlait sous la chapelle. Ancel y descendait chaque hiver.", "Si elle est éteinte, ton phare ne se rallumera jamais.", "Descends. Et ne te fie pas aux lumières, en bas." },
                 progress = new[] { "Sous la chapelle. Derrière l'autel. Vas-y avant que je change d'avis." },
-                done = new[] { "C'est elle. Je reconnaîtrais cette flamme entre mille.", "Regarde… le phare se rallume.", "…Elle est bleue. Elle brûle. Mais elle ne chauffe pas." }
+                // Chapitre 1 : le rendu ne finit plus le jeu. Le phare se rallume en bleu, puis Orso propose « La nuit bleue ».
+                done = new[]
+                {
+                    "C'est elle. Je reconnaîtrais cette flamme entre mille.",
+                    "Regarde… le phare se rallume.",
+                    "…Elle est bleue. Elle brûle, mais elle ne chauffe pas.",
+                    "(Orso souffle sur la flamme. Une fois. Deux fois. Elle ne bouge pas.)",
+                    "Elle ne s'éteint pas. Une flamme, ça s'éteint toujours. Toujours."
+                }
             });
             Quests.Add(new QuestDef
             {
@@ -1306,6 +1604,202 @@ namespace Brumeval
                 offer = new[] { "Les crapauds du marais pêchent avec une lanterne sur la tête.", "Rapporte-m'en quatre. Je veux voir ce que mes poissons regardent." },
                 progress = new[] { "Quatre leurres. Attention, ça crache." },
                 done = new[] { "Pose-les là… Tiens. Ils se tournent tout seuls. Vers le nord.", "…Comme mes poissons. Garde tes parchemins, petit. Moi, je ne pêche pas ce soir." }
+            });
+            BuildQuestsChapter1();
+        }
+
+        /// Chapitre 1 : 3 quêtes principales de l'acte III et 5 secondaires (chapitre1-textes.md § 5 ; chiffres :
+        /// chapitre1-equilibrage.md § 8). Une ligne qui commence par « ( » ou « # » se lit sans nom (récit) ;
+        /// « {e:id} » est une phrase des Échos, en glyphes (Langue.cs).
+        static void BuildQuestsChapter1()
+        {
+            Quests.Add(new QuestDef
+            {
+                id = "q_lison", title = "La lanterne de papier", type = QuestType.Collect, target = "lanterne_papier", count = 1,
+                giver = "enfant", turnIn = "enfant", prereq = "q_cerf", xp = 40, gold = 15, rewardItem = "ruban_lison", rewardCount = 1,
+                rewardItem2 = "page_ancel_1",
+                summary = "Retrouver la lanterne de papier de Lison, près des pierres levées de la Lisière.",
+                offer = new[]
+                {
+                    "Le vent a pris ma lanterne de papier, hier soir. Jusqu'aux grosses pierres de la forêt.",
+                    "Maman veut pas que j'y aille. Toi, t'as le droit.",
+                    "Une fois, je l'avais déjà perdue. C'est l'homme sans visage qui me l'a rendue."
+                },
+                progress = new[] { "Près des grosses pierres. Elle est rouge, avec un chat dessus." },
+                done = new[]
+                {
+                    "Ma lanterne ! …Hé. C'est pas mon papier. Mon chat a disparu.",
+                    "Il l'a encore réparée. Tu vois que j'ai pas rêvé.",
+                    "Garde la feuille écrite, moi je redessinerai un chat. Et prends mon ruban.",
+                    "Il porte chance. Mais seulement si on revient."
+                },
+                readWho = "Journal d'Ancel, page 1",
+                readAfter = new[] { "« La flamme penche vers le nord. Pas un souffle de vent. Orso dit que c'est la fatigue. »", "« Je descends demain. Seul : il faut quelqu'un en haut. — A. »" }
+            });
+            Quests.Add(new QuestDef
+            {
+                id = "q_tourbe", title = "Cœurs de tourbe", type = QuestType.Collect, target = "coeur_tourbe", count = 3,
+                giver = "apothicaire", turnIn = "apothicaire", prereq = "q_chemin", xp = 100, gold = 50,
+                rewardItem = "potion_soin_grande", rewardCount = 3, rewardItem2 = "anneau_tourbe",
+                dropMob = "tourbier", dropChance = 0.75f, dropMsg = "Le cœur de tourbe bat encore dans ta main.",
+                summary = "Rapporter à Mahaut 3 cœurs de tourbe, pris sur les tourbiers.",
+                offer = new[]
+                {
+                    "J'ai une fiole pour chaque mal. Presque. Il me manque celle des mauvais rêves.",
+                    "Depuis que la lanterne est morte, la moitié du village fait le même. Moi comprise.",
+                    "Il me faut des cœurs de tourbe. Pris sur un tourbier, et qui battent encore."
+                },
+                progress = new[] { "Trois cœurs. Ils le portent à gauche, comme nous." },
+                done = new[]
+                {
+                    "Pose-les là. …Tu entends ? Ils battent ensemble.",
+                    "Pas au rythme de ton cœur. À un autre, plus lent. Plus loin.",
+                    "Le rêve, c'est une lumière au nord. Elle attend qu'on lui réponde.",
+                    "Tiens, tes fioles. Le remède, je le garde pour moi."
+                }
+            });
+            // Le journal : proposé par Orso dès qu'on a une page, rendu seulement après « L'œil s'ouvre ». La
+            // progression se compte sur les pages possédées (la page 3 a pu être ramassée avant la quête).
+            Quests.Add(new QuestDef
+            {
+                id = "q_pages", title = "Le journal d'Ancel", type = QuestType.Do, target = "page", count = 4,
+                items = new[] { "page_ancel_1", "page_ancel_2", "page_ancel", "page_ancel_4" },
+                giver = "orso", turnIn = "orso", xp = 200, gold = 0, rewardItem = "insigne_veille", rewardCount = 1,
+                offerCond = "item:page_ancel_1|item:page_ancel_2|item:page_ancel|item:page_ancel_4", turnInCond = "quest:q_oeil",
+                summary = "Retrouver les 4 pages du journal d'Ancel et les rapporter à Orso.",
+                offer = new[]
+                {
+                    "Montre. …C'est son écriture. Il écrivait petit, pour ne pas gâcher le papier.",
+                    "Il avait un carnet entier, cet hiver-là. Ramène-moi les pages que tu trouves.",
+                    "Toutes. Même celles que je n'aurai pas envie de lire."
+                },
+                progress = new[] { "Il écrivait partout. Dans les doublures, sous les pierres. Cherche." },
+                done = new[]
+                {
+                    "Quatre pages. La dernière, l'encre est encore fraîche.",
+                    "Cette nuit-là, on était deux là-haut. Il m'a laissé la lanterne du phare et il a pris la sienne.",
+                    "J'avais dix-sept ans. J'ai attendu trois nuits, comme Joris. Puis plus personne n'a attendu.",
+                    "Celui qui ne remonte pas, on l'appelle le Veilleur disparu. Celui qui reste en haut, on ne l'appelle pas.",
+                    "Son insigne. Il l'avait posé sur la rambarde. Je n'ai jamais osé le porter. Toi, tu peux."
+                }
+            });
+            // La nuit bleue : acceptée, elle fait tomber la nuit (Game.NightFalls) ; les étapes sont les meutes du
+            // village de nuit (PackDef.clearFlag), puis le Passeur.
+            Quests.Add(new QuestDef
+            {
+                id = "q_nuit", title = "La nuit bleue", main = true, type = QuestType.Kill, target = "passeur", count = 1,
+                giver = "orso", turnIn = "orso", prereq = "q_avaleuse", xp = 200, gold = 100,
+                rewardItem = "potion_soin_grande", rewardCount = 2,
+                summary = "Tenir Brumeval jusqu'à l'aube.",
+                stepConds = new[] { "flag:nuit_place", "flag:nuit_forge", "flag:nuit_auberge", "boss:passeur" },
+                stepTexts = new[] { "Chasser les Éteignoirs de la place.", "Dégager la forge de Bram.", "Dégager le seuil de l'auberge.", "Vaincre ce qui sort de l'étang de Gaël.", "Retrouver Orso à la porte de l'est." },
+                offer = new[]
+                {
+                    "Tu entends ? Plus un chien n'aboie.",
+                    "La brume monte du marais. Elle vient droit sur la lumière.",
+                    "Les volets se ferment. Toi, reste dehors avec moi."
+                },
+                progress = new[] { "Ils soufflent les lanternes une à une. Ne leur laisse pas la rue." },
+                done = new[]
+                {
+                    "L'aube. Elle a pris son temps.",
+                    "Ce passeur… C'est lui qui a fait traverser Ancel, cet hiver-là.",
+                    "Sibre a frappé chez moi avant le jour. Il ne frappe jamais. Va le voir."
+                }
+            });
+            Quests.Add(new QuestDef
+            {
+                id = "q_oeil", title = "L'œil s'ouvre", main = true, type = QuestType.Kill, target = "ancel", count = 1,
+                giver = "portails", turnIn = "orso", prereq = "q_nuit", xp = 450, gold = 150,
+                giveItem = "braise_veille",         // redonnée seulement si le groupe ne l'a plus (vieille sauvegarde)
+                summary = "Franchir la porte du Guetteur, sous la chapelle.",
+                stepConds = new[] { "flag:vu_galerie", "flag:prop_pierre_galerie", "flag:" + FlagLanterns, "boss:ancel" },
+                stepTexts = new[] { "Passer le portail de Sibre, vers la Galerie des Veilleurs.", "Déchiffrer la Pierre d'Écho de la Galerie.", "Rallumer les 4 lanternes de la Galerie des Veilleurs.", "Affronter le Veilleur sans visage, dans la Salle de l'Œil.", "Rapporter la lanterne d'Ancel à Orso." },
+                offer = new[]
+                {
+                    "Tu as vu la crypte. Je t'avais dit qu'on causerait.",
+                    "Cette nuit, tous mes portails se sont réveillés. La lumière bleue leur parle.",
+                    "Un nouveau respire sous la chapelle, derrière la pierre tiède. Je t'ouvre le chemin jusqu'à la porte.",
+                    "Après, c'est la porte du Guetteur. Elle est ouverte."
+                },
+                progress = new[] { "Le portail respire encore. Il te mènera à la porte du sceau." },
+                done = new[]
+                {
+                    "Cette lanterne… Je l'ai vue partir, il y a vingt ans.",
+                    "Il est vivant ? Il t'a dit quelque chose ? Pour moi ?",
+                    "…Il a tenu sa Veille. Évidemment. C'est tout lui.",
+                    "En partant, il m'avait dit : « Si un jour elle brûle bleu, souffle-la. »",
+                    "J'ai soufflé. Elle n'a pas voulu. Vingt ans à attendre, et je n'ai pas su faire ça."
+                }
+            });
+            Quests.Add(new QuestDef
+            {
+                id = "q_fer", title = "Du fer de Veilleur", type = QuestType.Collect, target = "fer_veille", count = 3,
+                giver = "forgeron", turnIn = "forgeron", prereq = "q_nuit", xp = 150, gold = 60,
+                dropMob = "armure_veille", dropChance = 0.75f, teachWord = "kel", rewardShards = 30, rewardWeaponLv = 12,
+                summary = "Rapporter à Bram 3 fers de veille, pris sur les armures de la Galerie.",
+                offer = new[]
+                {
+                    "Les armures de la Galerie… C'est mon père qui les forgeait. Une par Veilleur, pour la tombe.",
+                    "Sibre dit qu'elles marchent. Rapporte-moi leur fer. Trois morceaux.",
+                    "Je veux voir son poinçon. Savoir ce qu'il forgeait vraiment."
+                },
+                progress = new[] { "Trois fers. Il signait sous l'épaule gauche, toujours." },
+                done = new[]
+                {
+                    "C'est bien sa marque. Une lanterne, et un trait dessous.",
+                    "Ce trait, les vieux l'appelaient « kel ». Fermé. Forgé pour tenir fermé.",
+                    "Pas pour protéger celui qui est dedans. Pour garder dedans ce qu'il portait.",
+                    "Les Veilleurs prenaient la brume sur eux, toute une vie. Il leur forgeait de quoi la garder.",
+                    "Tiens. Je l'ai forgée cette nuit. Sans trait dessous."
+                }
+            });
+            Quests.Add(new QuestDef
+            {
+                id = "q_sceau", title = "Ce que voit la pierre", type = QuestType.Collect, target = "eclat_sceau", count = 3,
+                giver = "joaillier", turnIn = "joaillier", prereq = "q_nuit", xp = 150, gold = 80, rewardItem = "jeton_aubin", rewardCount = 1,
+                dropMob = "oeil_brume", dropChance = 0.6f, dropElite = 1f, offerCond = "flag:prop_sceau_guetteur",
+                summary = "Rapporter à Aubin 3 éclats de sceau, pris sur les yeux de brume de la Galerie.",
+                offer = new[]
+                {
+                    "Tu as posé la main sur le sceau du Guetteur. Je le vois à tes ongles.",
+                    "Toute ma vie, j'ai refusé d'ouvrir certaines pierres. Celle-là, je veux l'ouvrir.",
+                    "Les yeux qui gardent la Galerie en sont taillés. Rapporte-m'en trois éclats."
+                },
+                progress = new[] { "Trois éclats. Ne les regarde pas trop longtemps. Eux, si." },
+                done = new[]
+                {
+                    "Pose-les sur le velours. Ne les retourne pas.",
+                    "…On voit à travers. Pas mon établi. De la neige, très loin. Et des feux sur des tours.",
+                    "Je les enferme. Personne n'ouvrira cette boîte. Pas même moi.",
+                    "Pour la peine, je t'imprime un pouvoir. Gratuitement. Une fois."
+                }
+            });
+            // Fin du chapitre (ChapterEndQuest) : rendue à la conversation suivante. Pendant le rendu, le phare passe
+            // au doré (2e ligne) et une lumière bleue s'allume au nord (5e ligne) : voir Game.FinaleLine.
+            Quests.Add(new QuestDef
+            {
+                id = "q_rallumer", title = "Rallumer la Veille", main = true, type = QuestType.Talk,
+                giver = "orso", turnIn = "orso", prereq = "q_oeil", xp = 300, gold = 200, takeItem = "lanterne_ancel",
+                summary = "Rallumer le phare avec Orso, avec la braise d'Ancel.",
+                offer = new[]
+                {
+                    "La braise est chaude. Vingt ans dans une lanterne, et elle est chaude.",
+                    "On va remplacer le bleu. Toi et moi, comme une vraie Veille.",
+                    "Va voir qui tu veux voir avant. Je t'attends ici."
+                },
+                progress = new[] { "Quand tu veux. La flamme bleue ne bougera pas d'ici." },
+                done = new[]
+                {
+                    "Tiens la lanterne droite. Doucement.",
+                    "(La braise touche la mèche. Le bleu recule, se tord, puis s'éteint d'un coup.)",
+                    "…Elle chauffe. Tu sens ? Elle chauffe.",
+                    "Attends. Là-bas, au nord. Tu le vois, toi aussi ?",
+                    "(Très loin, au-dessus de la brume, une lumière bleue vient de s'allumer.)",
+                    "Quelqu'un nous répond.",
+                    "(Au pied du phare, dans la brume, des lueurs s'allument une à une.)",
+                    "{e:ancel_fin}"
+                }
             });
         }
 
@@ -1319,9 +1813,9 @@ namespace Brumeval
         static void BuildProps()
         {
             string cold = "La balise est froide et éteinte. Il faudrait une flamme pour la rallumer.";
-            AddProp(new PropDef { id = "balise_sud", name = "Balise du sud", verb = "Allumer", kind = PropBeacon, need = "braise_veille", needMsg = cold, heal = 0.5f, quest = "balise", sfx = "balise_allumee" });
-            AddProp(new PropDef { id = "balise_est", name = "Balise de l'est", verb = "Allumer", kind = PropBeacon, need = "braise_veille", needMsg = cold, heal = 0.5f, quest = "balise", sfx = "balise_allumee" });
-            AddProp(new PropDef { id = "balise_nord", name = "Balise du nord", verb = "Allumer", kind = PropBeacon, need = "braise_veille", needMsg = cold, heal = 0.5f, quest = "balise", sfx = "balise_allumee" });
+            AddProp(new PropDef { id = "balise_sud", name = "Balise du sud", verb = "Allumer", kind = PropBeacon, need = "braise_veille", needMsg = cold, heal = 0.5f, quest = "balise", sfx = "balise_allumee", group = FlagBeacons });
+            AddProp(new PropDef { id = "balise_est", name = "Balise de l'est", verb = "Allumer", kind = PropBeacon, need = "braise_veille", needMsg = cold, heal = 0.5f, quest = "balise", sfx = "balise_allumee", group = FlagBeacons });
+            AddProp(new PropDef { id = "balise_nord", name = "Balise du nord", verb = "Allumer", kind = PropBeacon, need = "braise_veille", needMsg = cold, heal = 0.5f, quest = "balise", sfx = "balise_allumee", group = FlagBeacons });
             AddProp(new PropDef { id = "coffre_nord", name = "Coffre", verb = "Ouvrir", kind = PropChest, item = "bottes_echassier", gold = 40, sfx = "coffre" });
             AddProp(new PropDef { id = "coffre_secret", name = "Coffre du passeur", verb = "Ouvrir", kind = PropChest, item = "medaillon_passeur", item2 = "parchemin_portail", count2 = 2, sfx = "coffre", blue = true });
             AddProp(new PropDef { id = "coffre_chapelle", name = "Coffre", verb = "Ouvrir", kind = PropChest, item = "potion_soin", count = 3, item2 = "potion_mana", count2 = 1, gold = 60, sfx = "coffre" });
@@ -1334,9 +1828,102 @@ namespace Brumeval
             AddProp(new PropDef
             {
                 id = "sceau_guetteur", name = "Porte scellée", verb = "Examiner", kind = PropNote,
-                lines = new[] { "Un œil gravé dans une lanterne.", "La pierre est tiède… comme si quelqu'un, derrière, venait d'y poser la main." }
+                lines = new[] { "Un œil gravé dans une lanterne.", "La pierre est tiède… comme si quelqu'un, derrière, venait d'y poser la main." },
+                // Chapitre 1 : une fois la nuit bleue finie, la porte est entrouverte (sortie 2 du Puits).
+                altCond = "quest:q_nuit",
+                altLines = new[] { "L'œil gravé est ouvert.", "La pierre est froide, maintenant.", "{e:sceau}" }
             });
             AddProp(new PropDef { id = "coffre_boss", name = "Coffre de l'Avaleuse", verb = "Ouvrir", kind = PropChest, cond = "boss:avaleuse", item = "croc_avaleuse", gold = 150, sfx = "coffre" });
+            BuildPropsChapter1();
+        }
+
+        /// Chapitre 1 : objets à toucher de la Lisière, du Marais, du village, de la Galerie et de la Salle de l'Œil
+        /// (chapitre1-textes.md § 3, § 4, § 6 ; cases : chapitre1-cartes.md et tools/maps.py).
+        static void BuildPropsChapter1()
+        {
+            // --- Lisière : la lanterne de Lison, seulement pendant sa quête.
+            AddProp(new PropDef
+            {
+                id = "lanterne_lison", name = "Lanterne de papier", verb = "Ramasser", kind = PropNote, item = "lanterne_papier", cond = "encours:q_lison",
+                lines = new[] { "Une lanterne de papier, coincée entre deux pierres levées. Elle n'a pas pris l'eau.", "Le papier déchiré a été remplacé par une page pliée, couverte d'une écriture serrée.", "On y lit le mot « nord ». Le reste est trop serré pour le lire ici." }
+            });
+            // --- Marais : la cape de l'îlot secret et la page 2.
+            AddProp(new PropDef
+            {
+                id = "cape_ilot", name = "Cape de Veilleur", verb = "Examiner", kind = PropNote, item = "page_ancel_2", sfx = SfxPagePick,
+                lines = new[]
+                {
+                    "Une vieille cape de Veilleur, pliée sur la pierre. Elle est sèche, au milieu de l'eau.",
+                    "Une page est glissée dans la doublure.",
+                    "« Joris m'a fait traverser sans un mot. Il reviendra me chercher dans trois nuits. »",
+                    "« Il a compté sur ses doigts, à la façon des passeurs : ess. »",
+                    "« Il a promis. Je n'aurais pas dû le laisser promettre. — A. »"
+                }
+            });
+            // --- Village : la lanterne du Passeur (refaire le combat de la nuit), une fois la nuit bleue finie.
+            AddProp(new PropDef
+            {
+                id = "lanterne_passeur", name = "Lanterne du Passeur", verb = "Allumer", kind = PropReplay, cond = "quest:q_nuit", replayMap = NightMap,
+                confirm = "Allumer la lanterne du Passeur ? La nuit retombera sur Brumeval.", sfx = "balise_allumee"
+            });
+            // --- Galerie des Veilleurs : 4 lanternes de Veilleurs (comme les balises), la Pierre d'Écho, le socle
+            // effacé, la page 4, le coffre. La 1re lanterne (Aude, au vestibule) sert de feu de veille.
+            string cold = "La lanterne est froide. Il faudrait une flamme.";
+            AddProp(new PropDef { id = "statue_aude", name = "Lanterne de Veilleur", verb = "Allumer", kind = PropBeacon, need = "braise_veille", needMsg = cold, heal = 0.5f, sfx = "balise_allumee", group = FlagLanterns,
+                lines = new[] { "Sur le socle : « Aude. La première Veille. Elle a allumé la flamme mère. »" } });
+            AddProp(new PropDef { id = "statue_mathurin", name = "Lanterne de Veilleur", verb = "Allumer", kind = PropBeacon, need = "braise_veille", needMsg = cold, heal = 0.5f, sfx = "balise_allumee", group = FlagLanterns,
+                lines = new[] { "Sur le socle : « Mathurin. Onze hivers sans dormir. »" } });
+            AddProp(new PropDef { id = "statue_helis", name = "Lanterne de Veilleur", verb = "Allumer", kind = PropBeacon, need = "braise_veille", needMsg = cold, heal = 0.5f, sfx = "balise_allumee", group = FlagLanterns,
+                lines = new[] { "Sur le socle : « Hélis. Elle a planté les trente-deux balises. »" } });
+            AddProp(new PropDef { id = "statue_ancel", name = "Lanterne de Veilleur", verb = "Allumer", kind = PropBeacon, need = "braise_veille", needMsg = cold, heal = 0.5f, sfx = "balise_allumee", group = FlagLanterns,
+                lines = new[] { "Sur le socle : « Ancel. » Pas de nombre d'hivers. Le nom est gratté au couteau, récemment." } });
+            AddProp(new PropDef
+            {
+                id = "pierre_galerie", name = "Pierre d'Écho", verb = "Déchiffrer", kind = PropEcho, words = "aul ten han", sfx = "pierre_echo",
+                lines = new[]
+                {
+                    "Une stèle fendue. En haut, des signes de lumière. En bas, des lettres anciennes, rongées par l'eau.",
+                    "Les lettres disent : « …ci dorment les Veil… Ils ont tenu la flamme. Ils gardent la porte. »",
+                    "Le même texte, deux fois. Sous chaque mot lisible, un signe lui répond.",
+                    "{e:pierre_galerie}",
+                    "Trois signes se laissent relier. Le début est brisé.",
+                    "Sur la tranche, une flèche gravée pointe vers le nord."
+                },
+                lines2 = new[]
+                {
+                    "Les lettres disent : « …ci dorment les Veil… Ils ont tenu la flamme. Ils gardent la porte. »",
+                    "{e:pierre_galerie}",
+                    "Sur la tranche, une flèche gravée pointe vers le nord."
+                }
+            });
+            AddProp(new PropDef
+            {
+                id = "socle_efface", name = "Socle sans statue", verb = "Examiner", kind = PropNote,
+                lines = new[] { "À côté de la statue d'Aude, un socle vide. Le nom a été effacé au burin.", "Il reste un signe, que le burin n'a pas pu entamer.", "{e:socle}", "Le même œil que sur la porte du Puits." }
+            });
+            AddProp(new PropDef
+            {
+                id = "page_galerie", name = "Main de statue", verb = "Lire", kind = PropNote, item = "page_ancel_4", sfx = SfxPagePick,
+                lines = new[]
+                {
+                    "Une page glissée entre des doigts de pierre. L'encre est fraîche. Les lettres tremblent.",
+                    "« Je ne sais plus compter les hivers. Je pousse, la porte tient. »",
+                    "« Ils écrivent avec de la lumière. Ces mots-là, je les ai déjà entendus. Enfant. »",
+                    "« Il ne vit pas en bas. Il regarde de très loin, et il attend un signal. »",
+                    "« Si quelqu'un lit ceci : n'allume rien de bleu. — A. »"
+                }
+            });
+            AddProp(new PropDef { id = "coffre_galerie", name = "Coffre de la Galerie", verb = "Ouvrir", kind = PropChest, item = "potion_soin_grande", count = 2, item2 = "parchemin_portail", count2 = 1, gold = 120, sfx = "coffre" });
+            // --- Salle de l'Œil : feu de l'antichambre (point de retour), mur gravé, 4 brasiers (jamais sauvegardés :
+            // tous allumés à chaque chargement de la carte).
+            AddProp(new PropDef { id = "feu_oeil", name = "Feu de veille", verb = "Allumer", kind = PropFire, heal = 1f, sfx = "balise_allumee" });
+            AddProp(new PropDef
+            {
+                id = "mur_compte", name = "Mur gravé", verb = "Examiner", kind = PropNote,
+                lines = new[] { "Des traits gravés par paquets de cinq. Des centaines. Des milliers.", "Les derniers paquets ne sont pas finis. Quelqu'un a cessé de compter." }
+            });
+            foreach (var b in new[] { "brasier_no", "brasier_ne", "brasier_so", "brasier_se" })
+                AddProp(new PropDef { id = b, name = "Brasier", verb = "Allumer", kind = PropBrazier, need = "braise_veille", needMsg = "Il faut la Braise de Veille.", sfx = "balise_allumee" });
         }
 
         static void BuildMaps()
@@ -1348,6 +1935,8 @@ namespace Brumeval
             // Bêta 0.11 : Solenn devant la maison de l'ouest (voisine de la forge), Aubin sur l'herbe en face de la
             // maison de l'est, Mahaut au coin de la place près du puits, le Colporteur sous la lanterne du carrefour sud.
             v.npcs['u'] = "armuriere"; v.npcs['k'] = "joaillier"; v.npcs['h'] = "apothicaire"; v.npcs['v'] = "colporteur";
+            // Chapitre 1 : la lanterne du Passeur, sur la rive sud de l'étang, une fois la nuit bleue finie.
+            v.PropAt(21, 15, "lanterne_passeur");
             Maps[v.id] = v;
 
             var l = new MapDef { id = "lisiere", name = "Lisière des Saules", level = 2, rows = MapLisiere };
@@ -1376,6 +1965,8 @@ namespace Brumeval
                 new PackDef { mob = "slime", cells = new[] { 13, 11, 13, 12, 14, 12, 13, 13, 14, 13 } },
                 new PackDef { mob = "slime", cells = new[] { 19, 14, 20, 14, 21, 14, 22, 14 } }
             };
+            // Chapitre 1 : la lanterne de papier de Lison, au pied de la pierre levée du sud-est (pendant sa quête).
+            l.PropAt(26, 13, "lanterne_lison");
             Maps[l.id] = l;
 
             // --- Marais des Lanternes (specs/marais.md § 3). Route éclairée par le sud (échassiers, crapauds qui
@@ -1393,6 +1984,7 @@ namespace Brumeval
             m.props['y'] = "balise_sud"; m.props['q'] = "balise_est"; m.props['j'] = "balise_nord";
             m.PropAt(9, 2, "coffre_nord");
             m.PropAt(17, 8, "coffre_secret");
+            m.PropAt(15, 8, "cape_ilot");       // chapitre 1 : la cape de Veilleur et la page 2, à côté du coffre du passeur
             m.packs = new[]
             {
                 new PackDef { mob = "echassier", cells = new[] { 9, 12, 10, 13, 9, 14 } },
@@ -1430,6 +2022,13 @@ namespace Brumeval
             // derrière), puis la salle ronde de l'Avaleuse, qui ne s'éveille que quand un héros y entre.
             var k = new MapDef { id = "crypte", name = "Puits des Lueurs", level = 8, rows = MapCrypte, music = "crypte", ambience = "ambiance_crypte", restFlag = "prop_feu_veille", restMap = "crypte" };
             k.exits['1'] = new ExitDef { map = "chapelle", spawn = '>' };
+            // Chapitre 1 : la porte du sceau (mur est), entrouverte une fois la nuit bleue finie.
+            k.exits['2'] = new ExitDef
+            {
+                map = "galerie", spawn = '<', cond = "quest:q_nuit",
+                lockMsg = "La porte scellée ne bouge pas. Elle est tiède.",
+                openMsg = "Le sceau s'est fendu : la porte est entrouverte."
+            };
             k.mobs['x'] = "avaleuse";
             k.props['j'] = "feu_veille"; k.props['g'] = "sceau_guetteur"; k.props['z'] = "coffre_boss";
             k.packs = new[]
@@ -1438,6 +2037,77 @@ namespace Brumeval
                 new PackDef { mob = "lanternier", cells = new[] { 12, 8, 13, 10 } }
             };
             Maps[k.id] = k;
+
+            // --- Brumeval de nuit (acte III). Même image que le village, de nuit ; même grille (MapBrumevalNuit est
+            // fabriquée à partir de MapBrumeval par tools/maps.py). Choisie à la place du village tant que « La nuit
+            // bleue » est en cours (Game.ResolveMap), et pour refaire le Passeur (lanterne du Passeur). Les meutes
+            // s'enchaînent en s'éloignant d'Orso ; le Passeur sort de l'étang quand elles sont toutes vaincues.
+            var vn = new MapDef { id = "brumeval_nuit", name = "Brumeval, la nuit", level = 10, rows = MapBrumevalNuit, music = "nuit_bleue", musicAlt = "mystere", ambience = "ambiance_nuit" };
+            vn.exits['1'] = new ExitDef
+            {
+                map = "lisiere", spawn = '<', cond = "quest:q_nuit",
+                lockMsg = "La brume a pris la route de la Lisière. Pas cette nuit."
+            };
+            vn.npcs['o'] = "orso";
+            vn.mobs['x'] = "passeur";
+            vn.packs = new[]
+            {
+                new PackDef { mob = "eteignoir", cells = new[] { 21, 8, 22, 8, 22, 9, 23, 9, 23, 10 }, clearFlag = "nuit_place", clearMsg = "La place est dégagée." },
+                new PackDef { mob = "eteignoir", cells = new[] { 11, 5, 12, 5, 13, 6, 14, 5, 15, 6 }, clearFlag = "nuit_auberge", clearMsg = "Le seuil de l'auberge est dégagé." },
+                new PackDef { mob = "cirier", cells = new[] { 7, 9, 4, 10, 10, 10 }, clearFlag = "nuit_forge", clearMsg = "La forge est dégagée." }
+            };
+            Maps[vn.id] = vn;
+
+            // --- Galerie des Veilleurs (acte III). Trois lacets : allée basse de l'ossuaire, nef des statues, allée des
+            // bannières. 4 lanternes de Veilleurs à rallumer avec la Braise de Veille ; elles lèvent la grille du fond.
+            // La 1re lanterne (Aude, au vestibule) est le point de retour après une défaite.
+            var gv = new MapDef { id = "galerie", name = "Galerie des Veilleurs", level = 10, rows = MapGalerie, music = "galerie", musicAlt = "crypte", ambience = "ambiance_crypte", restFlag = "prop_statue_aude", restMap = "galerie",
+                enterMsg = "Des statues, alignées dans le noir. Chacune tient une lanterne morte." };
+            gv.exits['1'] = new ExitDef { map = "crypte", spawn = '>' };
+            gv.exits['2'] = new ExitDef
+            {
+                map = "oeil", spawn = '<', cond = "flag:" + FlagLanterns,
+                lockMsg = "Une grille de fer ferme le fond. Quatre lanternes éteintes la regardent.",
+                openMsg = "La grille remonte dans un grincement de chaînes."
+            };
+            gv.props['j'] = "statue_aude"; gv.props['q'] = "statue_mathurin"; gv.props['y'] = "statue_helis"; gv.props['n'] = "statue_ancel";
+            gv.props['g'] = "page_galerie"; gv.props['z'] = "coffre_galerie";
+            gv.PropAt(3, 15, "pierre_galerie");
+            gv.PropAt(2, 12, "socle_efface");
+            gv.packs = new[]
+            {
+                new PackDef { mob = "eteignoir", cells = new[] { 9, 13, 10, 14, 9, 15, 11, 13 } },
+                new PackDef { mob = "armure_veille", cells = new[] { 16, 13, 17, 15 } },
+                new PackDef { mob = "oeil_brume", cells = new[] { 25, 15, 27, 13 } },
+                new PackDef { mob = "cirier", cells = new[] { 17, 8, 16, 10, 18, 10 } },
+                new PackDef { mob = "eteignoir", cells = new[] { 8, 8, 9, 9, 7, 10, 9, 10 } },
+                new PackDef { mob = "armure_veille", cells = new[] { 13, 3 } },
+                new PackDef { mob = "oeil_brume", cells = new[] { 2, 2 }, elite = true, trait = TraitElder, eliteName = "L'Œil-Sentinelle" },
+                new PackDef { mob = "armure_veille", cells = new[] { 19, 3 }, elite = true, trait = TraitRooted, eliteName = "Le Porte-Bannière" },
+                new PackDef { mob = "cirier", cells = new[] { 22, 2, 22, 4 } }
+            };
+            Maps[gv.id] = gv;
+
+            // --- Salle de l'Œil (arène finale). Antichambre et feu de veille à l'ouest, arène ronde à l'est (entrée par
+            // l'ouest seulement, Ancel s'éveille à la colonne 16), 4 brasiers dans les pans coupés, l'œil au mur du
+            // fond, passage du nord fermé (chapitre 2 : la carte « nord » n'existe pas encore, aucun repère n'est posé).
+            // Après une défaite, on revient au feu et seul le boss est relevé (keepCleared).
+            var so = new MapDef { id = "oeil", name = "Salle de l'Œil", level = 11, rows = MapOeil, music = "galerie", musicAlt = "crypte", ambience = "ambiance_crypte", restFlag = "prop_feu_oeil", restMap = "oeil", keepCleared = true };
+            so.exits['1'] = new ExitDef { map = "galerie", spawn = '>' };
+            so.exits['2'] = new ExitDef
+            {
+                map = "nord", spawn = '<', cond = "flag:chapitre2",
+                lockMsg = "Une brume froide, qui sent la neige. Pas encore."
+            };
+            so.mobs['x'] = "ancel";
+            so.props['j'] = "feu_oeil";
+            so.props['a'] = "brasier_no"; so.props['b'] = "brasier_ne"; so.props['c'] = "brasier_so"; so.props['d'] = "brasier_se";
+            so.PropAt(1, 11, "mur_compte");
+            so.packs = new[]
+            {
+                new PackDef { mob = "eteignoir", cells = new[] { 9, 8, 10, 9, 9, 10, 11, 8, 11, 10 } }
+            };
+            Maps[so.id] = so;
         }
     }
 }

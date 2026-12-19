@@ -23,6 +23,9 @@ namespace Brumeval
         public string tip = "";                 // « le bon moment » (fiche du recueil)
         public string icon = "";                // « aspect_offensif »… (Assets/Resources/Icons), facultative
         public int order;                       // rang dans le catalogue
+        // Chapitre 1 : aspect de boss. Il ne tombe que sur son légendaire nommé (Obole du Passeur, Fléau des Vingt
+        // Hivers), jamais dans un tirage ordinaire ; une fois démonté, il s'imprime comme les autres.
+        public bool bossOnly;
     }
 
     /// Bêta 0.13 « Les légendaires » : raretés, catalogue des 32 aspects, générateur de légendaires, qualité,
@@ -127,6 +130,11 @@ namespace Brumeval
         public const int RicochetCount = 2;
         public const float RicochetMin = 0.8f, RicochetMax = 3.5f, RicochetAir = 0.22f;
         public const float ChainSpeed = 14f;                // vitesse d'un tir qui rebondit (écu, Prisme), en cases par seconde
+        // Chapitre 1 (specs/chapitre1-equilibrage.md § 11) : aspects de boss.
+        public const float PassageRange = 6f, PassageCd = 90f, PassageGuard = 1f;  // Dernier passage : 6 cases, une fois / 90 s pour le groupe, intouchable 1 s
+        public const float LanterneEvery = 6f, LanterneRadius = 2f, LanterneShake = 2f;    // Lanterne sourde : toutes les 6 s, onde de 2 cases, ébranlés 2 s
+        public const string SfxPassage = "relever", SfxLanterne = "lanterne_sourde";
+        public const string ImprintToken = "jeton_aubin";   // Jeton d'Aubin : une impression offerte (or et fragments), repris à la première impression
 
         // --- Catalogue
         public static readonly List<AspectDef> Aspects = new List<AspectDef>();
@@ -141,12 +149,12 @@ namespace Brumeval
             return aspectById.TryGetValue(id, out a) ? a : null;
         }
 
-        static void A(string id, string name, string suffix, AspectCat cat, string cls, string skill, float min, float max, AspectUnit unit, string text, string tip)
+        static void A(string id, string name, string suffix, AspectCat cat, string cls, string skill, float min, float max, AspectUnit unit, string text, string tip, bool bossOnly = false)
         {
             var a = new AspectDef
             {
                 id = id, name = name, suffix = suffix, cat = cat, cls = cls, skill = skill, min = min, max = max, unit = unit,
-                text = text, tip = tip, icon = AspectCatIcons[(int)cat], order = Aspects.Count
+                text = text, tip = tip, icon = AspectCatIcons[(int)cat], order = Aspects.Count, bossOnly = bossOnly
             };
             Aspects.Add(a);
             aspectById[id] = a;
@@ -226,6 +234,13 @@ namespace Brumeval
                 "Après une mobilité, +{v} de vitesse de déplacement pendant 2 s, et le coup de base suivant fait +50 % de dégâts.", "Héros de mêlée qui entre et sort.");
             A("asp_braises", "Aspect des Braises de sentier", "des Braises", AspectCat.Mobilite, "", "", 0.3f, 0.5f, AspectUnit.Pct,
                 "Une mobilité laisse une traînée de braises de 2 s : {v} de l'attaque par seconde aux ennemis dessus.", "Barbare et ses 3 Bonds, Voleur.");
+            // --- Chapitre 1 : aspects de boss (seulement sur l'Obole du Passeur et le Fléau des Vingt Hivers)
+            A("asp_dernier_passage", "Aspect du Dernier passage", "du Dernier passage", AspectCat.Defensif, "", "", 0.25f, 0.40f, AspectUnit.Pct,
+                "Quand un héros du groupe tombe à moins de 6 cases du porteur (le porteur compris), il se relève aussitôt avec {v} de ses PV. Une fois toutes les 90 s pour tout le groupe.",
+                "Boss longs, groupe dont le soigneur tombe souvent.", true);
+            A("asp_lanterne_sourde", "Aspect de la Lanterne sourde", "de la Lanterne sourde", AspectCat.Offensif, "", "", 0.8f, 1.2f, AspectUnit.Pct,
+                "Toutes les 6 s, le coup de base suivant libère une onde de lumière là où il touche : {v} de l'attaque aux ennemis à 2 cases, ébranlés 2 s.",
+                "Meutes serrées et boss : l'ébranlement fait frapper tout le groupe plus fort.", true);
 
             // --- Les anciens uniques deviennent des légendaires nommés : aspect fixe, même id, mêmes chiffres.
             Named("arme_veilleur", "asp_meche", VeilleurQ);
@@ -241,6 +256,19 @@ namespace Brumeval
             Signature("cerf", "amulette_brume");
             Signature("sonneur", "chainon_sonneur");
             Signature("avaleuse", "lueur_avalee");
+            // Chapitre 1 : les deux boss du chapitre et leur légendaire propre.
+            Named("obole_passeur", "asp_dernier_passage", 100);
+            Named("fleau_ancel", "asp_lanterne_sourde", 100);
+            Signature("passeur", "obole_passeur");
+            Signature("ancel", "fleau_ancel");
+        }
+
+        /// Chance du légendaire propre d'un boss à chaque victoire : la sienne (Passeur 15 %, Veilleur 18 %), sinon
+        /// la chance commune. Lue par le butin et par l'encyclopédie.
+        public static float SigChance(MonsterDef m)
+        {
+            if (m == null) return 0f;
+            return m.signatureChance > 0f ? m.signatureChance : BossSignatureChance;
         }
 
         /// Le légendaire nommé « itemId » ne se trouve que sur le boss « mobId » (chance : BossSignatureChance).
@@ -423,6 +451,7 @@ namespace Brumeval
             for (int i = 0; i < Aspects.Count; i++)
             {
                 var a = Aspects[i];
+                if (a.bossOnly) continue;       // aspect de boss : seulement sur son légendaire nommé
                 if (wantCls != null ? a.cls != wantCls : (a.cls.Length > 0 && !PartyHas(party, a.cls))) continue;
                 bool room = false;
                 var slots = AspectSlots[(int)a.cat];
@@ -554,6 +583,7 @@ namespace Brumeval
         /// Garde-chance (« la lueur patiente ») : objets d'élite ou de boss tombés depuis le dernier légendaire.
         public int legPity;
         float graceAt = -10f, graceGiven;           // Grâce partagée : PM rendus dans la seconde en cours
+        float passageReadyAt;                       // Dernier passage : recharge commune au groupe (temps de jeu, non sauvegardé)
 
         /// Oublie le recueil et la garde-chance (nouvelle partie).
         void ResetLegends()
@@ -562,6 +592,7 @@ namespace Brumeval
             legPity = 0;
             graceAt = -10f;
             graceGiven = 0f;
+            passageReadyAt = 0f;
         }
 
         /// Qualité de l'aspect « id » au recueil, ou -1 s'il n'y est pas.
@@ -749,11 +780,20 @@ namespace Brumeval
             if (q < 0) a = null;
             string no = ImprintRefusal(d, a);
             if (no.Length > 0) { Refuse(no); return false; }
-            if (shards < Database.ImprintShards) { Refuse("Il faut " + Database.ImprintShards + " fragments (démonte un objet chez Bram)"); return false; }
-            int price = Database.ImprintPrice(d);
-            if (gold < price) { Refuse("Pas assez d'or"); return false; }
-            gold -= price;
-            shards -= Database.ImprintShards;
+            if (FreeImprint)
+            {
+                // Jeton d'Aubin (« Ce que voit la pierre ») : or et fragments offerts, le jeton est repris.
+                RemoveItem(Database.ImprintToken, 1);
+                hud.Toast("Aubin reprend son jeton.");
+            }
+            else
+            {
+                if (shards < Database.ImprintShards) { Refuse("Il faut " + Database.ImprintShards + " fragments (démonte un objet chez Bram)"); return false; }
+                int price = Database.ImprintPrice(d);
+                if (gold < price) { Refuse("Pas assez d'or"); return false; }
+                gold -= price;
+                shards -= Database.ImprintShards;
+            }
             // L'aspect remplacé n'est jamais perdu : il entre au recueil.
             if (Database.IsLegend(d)) CodexAdd(Database.Aspect(d.aspectId), d.aspectQ);
             var done = Database.Imprinted(d, a, Database.ImprintQuality(q));
@@ -764,7 +804,36 @@ namespace Brumeval
             return true;
         }
 
+        /// Le groupe a un Jeton d'Aubin : la prochaine impression est offerte.
+        public bool FreeImprint { get { return Count(Database.ImprintToken) > 0; } }
+
         // ------------------------------------------------------------------ aspects qui passent par Game
+
+        /// Dernier passage : « h » allait tomber. Un héros debout (ou « h » lui-même) qui porte l'aspect à 6 cases
+        /// au plus le relève aussitôt (la plus forte valeur s'ils sont deux). Recharge commune au groupe : 90 s.
+        /// Vrai si le héros reste debout (le coup est encaissé, pas de pierre tombale).
+        public bool AspPassage(Actor h)
+        {
+            if (h == null || h.cls == null || Time.time < passageReadyAt) return false;
+            Actor best = null;
+            for (int i = 0; i < party.Count; i++)
+            {
+                var p = party[i];
+                if (p == null || !p.Asp("asp_dernier_passage")) continue;
+                if (p != h && p.dead) continue;
+                if ((p.Pos - h.Pos).sqrMagnitude > Database.PassageRange * Database.PassageRange) continue;
+                if (best == null || p.aspV > best.aspV) best = p;
+            }
+            if (best == null) return false;
+            passageReadyAt = Time.time + Database.PassageCd;
+            h.hp = Mathf.Max(1f, h.maxHp * best.aspV);
+            h.mistUntil = Mathf.Max(h.mistUntil, Time.time + Database.PassageGuard);     // intouchable 1 s (à demi transparent)
+            Fx.Ring(h.Pos, 1.2f, new Color(0.55f, 0.75f, 1f, 0.75f), 0.5f);
+            Fx.Ring(h.Pos, 0.8f, new Color(1f, 0.85f, 0.45f, 0.75f), 0.4f);
+            Fx.Text(h.Pos + Vector2.up * 0.6f, "Dernier passage", new Color(1f, 0.9f, 0.6f), Feel.TextSmall);
+            CombatSfx(Database.SfxPassage, "soin", h);
+            return true;
+        }
 
         /// Multiplicateur de dégâts dû aux aspects : cible gelée (+20 %) ou ébranlée (+10 %), Coup de grâce de la
         /// source contre un ennemi sous contrôle.

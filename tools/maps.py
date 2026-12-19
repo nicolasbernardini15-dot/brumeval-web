@@ -289,10 +289,11 @@ MAPS = {"Brumeval": VILLAGE, "BrumevalNuit": VILLAGE_NUIT, "Lisiere": LISIERE, "
 # « exits » : lettre -> (carte, case d'arrivée). Le code C# à reporter est dans specs/chapitre1-cartes.md.
 PLANNED = {
     "lisiere": {
-        "prop_cells": [(14, 3, "page_ancel_1"), (26, 13, "lanterne_lison")],
+        # La page 1 n'est plus posée à la Lisière (chapitre1-textes.md V2 § 6 : elle est dans la lanterne de Lison).
+        "prop_cells": [(26, 13, "lanterne_lison")],
     },
     "marais": {
-        "prop_cells": [(15, 8, "page_ancel_2")],
+        "prop_cells": [(15, 8, "cape_ilot")],
     },
     "crypte": {
         "exits": {"2": ("galerie", "<")},
