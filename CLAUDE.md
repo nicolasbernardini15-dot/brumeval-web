@@ -9,7 +9,7 @@ Bêta web : https://nicolasbernardini15-dot.github.io/brumeval-web/ (jouée sur 
 - Rien d'envoyé, publié, acheté ou supprimé sans son accord explicite.
 - Avant toute génération IA (image, musique, voix) : demander la qualité si elle manque, chiffrer tous les modèles, attendre son accord.
 - Corriger soi-même les défauts repérés avant de livrer.
-- Le code du jeu s'écrit avec le modèle Fable.
+- Le code du jeu s'écrit avec le modèle Opus, effort élevé (choix de Nicolas le 19 déc. 2026, pour ménager sa consommation ; avant : Fable).
 
 ## Architecture
 - `Assets/Scripts` : tout le jeu. Il se construit seul au lancement (`Game.Boot`), aucune scène à préparer.
