@@ -297,21 +297,26 @@ PLANNED = {
     "crypte": {
         "exits": {"2": ("galerie", "<")},
     },
+    "brumeval": {
+        "prop_cells": [(21, 15, "lanterne_passeur")],      # lanterne du Passeur, rive sud de l'étang (refaire le Passeur)
+    },
     "brumeval_nuit": {
         "npcs": {"o": "orso"},
         "mobs": {"x": "passeur"},
         "exits": {"1": ("lisiere", "<")},
+        # Cases du level-designer, monstres de l'équilibrage (chapitre1-equilibrage.md § 4 : les monstres du Marais
+        # ne feraient plus que 1 à 4 dégâts au niveau 10) : Éteignoirs sur la place et devant l'auberge, Ciriers à la forge.
         "packs": [
             ("eteignoir", [(21, 8), (22, 8), (22, 9), (23, 9), (23, 10)], "place du puits"),
-            ("eteignoir", [(11, 5), (12, 5), (13, 6)], "auberge"),
-            ("echassier", [(14, 5), (15, 6)], "auberge, noyés"),
-            ("tourbier", [(7, 9)], "forge"),
-            ("crapaud", [(4, 10), (10, 10)], "forge"),
+            ("eteignoir", [(11, 5), (12, 5), (13, 6), (14, 5), (15, 6)], "auberge"),
+            ("cirier", [(7, 9), (4, 10), (10, 10)], "forge"),
         ],
     },
     "galerie": {
-        "props": {"j": "lanterne_vestibule", "q": "lanterne_ossuaire", "y": "lanterne_nef",
-                  "n": "lanterne_bannieres", "g": "page_ancel_4", "z": "coffre_galerie"},
+        "props": {"j": "statue_aude", "q": "statue_mathurin", "y": "statue_helis",
+                  "n": "statue_ancel", "g": "page_galerie", "z": "coffre_galerie"},
+        # Pierre d'Écho : dans le vestibule, bien en vue, à 6 cases de la 1re meute ; socle effacé à côté d'Aude.
+        "prop_cells": [(3, 15, "pierre_galerie"), (2, 12, "socle_efface")],
         "exits": {"1": ("crypte", ">"), "2": ("oeil", "<")},
         "packs": [
             ("eteignoir", [(9, 13), (10, 14), (9, 15), (11, 13)], "allée basse"),
@@ -327,6 +332,7 @@ PLANNED = {
     },
     "oeil": {
         "props": {"j": "feu_oeil", "a": "brasier_no", "b": "brasier_ne", "c": "brasier_so", "d": "brasier_se"},
+        "prop_cells": [(1, 11, "mur_compte")],              # mur gravé, coin sud-ouest de l'antichambre
         "mobs": {"x": "ancel"},
         "exits": {"1": ("galerie", ">"), "2": ("nord", "<")},   # « 2 » : vers le nord, chapitre 2 (carte à venir, fermée)
         "packs": [
