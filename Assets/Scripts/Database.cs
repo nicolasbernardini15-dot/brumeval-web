@@ -4,7 +4,16 @@ using UnityEngine;
 namespace Brumeval
 {
     // Whirl = toupie (plusieurs coups autour de soi en se déplaçant), Leap = bond de mobilité à charges.
-    public enum SkillKind { MeleeSingle, MeleeArea, Projectile, AreaAtTarget, Heal, BuffAtk, BuffCrit, Taunt, Dash, Debuff, Trap, Shield, Passive, Whirl, Leap }
+    // Basic = attaque de base, Dodge = roulade, SelfBuff = bonus sur soi (Colosse), Dome = zone posée (Rempart),
+    // MultiStrike = frappes en série (Mille entailles), LineShot = tir en ligne (Tir de lanterne),
+    // HealAll = soin de tout le groupe (Aube), Meteor = impact de zone annoncé (Chute d'étoile).
+    public enum SkillKind
+    {
+        MeleeSingle, MeleeArea, Projectile, AreaAtTarget, Heal, BuffAtk, BuffCrit, Taunt, Dash, Debuff, Trap, Shield, Passive, Whirl, Leap,
+        Basic, Dodge, SelfBuff, Dome, MultiStrike, LineShot, HealAll, Meteor
+    }
+    /// Catégorie d'une compétence : elle décide de l'emplacement de la barre de combat qui l'accepte.
+    public enum SkillCat { Attaque, Mobilite, Competence, Ultime, Passif }
     public enum ItemKind { Potion, Weapon, Armor, Quest, Key }
     public enum QuestType { Talk, Kill, Collect }
 
@@ -12,14 +21,29 @@ namespace Brumeval
     {
         public string id, name, desc;
         public SkillKind kind;
+        public SkillCat cat = SkillCat.Competence;
+        public int unlock = 1;                  // niveau du héros qui débloque la compétence
         public float mp, cooldown, power = 1f, range, radius, duration, stun, slow;
+        public float pmHit;                     // attaque de base : PM rendus par coup qui touche
+        // Dégâts sur la durée : « dot » x l'attaque par seconde pendant « dotTime » secondes (sol brûlant…).
+        public float dot, dotTime;
+        public float delay;                     // temps d'annonce avant l'effet (Chute d'étoile, Tir de lanterne)
+        public float width;                     // largeur d'un tir en ligne, en cases
+        public float power2;                    // puissance sur les cibles suivantes d'un tir en ligne
+        // Paliers : texte de l'effet gagné aux niveaux 5 et 10 de la compétence. L'effet lui-même est codé
+        // par « id » dans Actor (lot 1 : paliers 5 seulement).
+        public string p5 = "", p10 = "";
+        public string perLv = "";               // ce que donne chaque niveau (fiche du menu)
+        public string lockText = "";            // « Niveau 5 requis », préparé une fois
         // --- Toupie (Whirl) : « hits » coups espacés de « hitEvery » secondes pendant « duration », chacun à
         // « hitMult » x la puissance ; le héros garde « moveMult » x sa vitesse pendant la rotation.
+        // MultiStrike : « hits » frappes réparties sur « duration » secondes.
         public int hits = 1;
         public float hitEvery, hitMult = 1f, moveMult = 1f;
-        // --- Bond (Leap) : « charges » bonds en réserve, une charge revient toutes les « cooldown » secondes.
-        // « range » = distance maximale, « duration » = temps en l'air, « radius » = onde de choc à l'atterrissage,
-        // « slow » = durée du ralentissement, « knockback » = recul des ennemis (en cases).
+        // --- Charges : « charges » utilisations en réserve (0 ou 1 = recharge simple), une charge revient toutes
+        // les « cooldown » secondes.
+        // --- Bond (Leap) : « range » = distance maximale, « duration » = temps en l'air, « radius » = onde de choc
+        // à l'atterrissage, « slow » = durée du ralentissement, « knockback » = recul des ennemis (en cases).
         // Visée assistée : parmi les ennemis entre « aimMin » et « aimRange » cases, dans un cône de « aimCone »
         // degrés autour de la direction demandée, on vise celui dont l'atterrissage (à « landGap » case de lui)
         // touche le plus d'ennemis. Le bond fait toujours au moins « minRange » cases.
@@ -41,13 +65,26 @@ namespace Brumeval
         public float hp, mp, atk, def, hpLv, mpLv, atkLv, defLv, range, interval, speed = 3.6f, crit;
         public bool ranged;
         public bool support;                   // soigneur du groupe : les monstres lui préfèrent une autre cible
+        // Toutes les compétences de la classe, toutes catégories confondues (l'Esquive commune comprise).
+        // L'ordre ne compte pas pour les sauvegardes : elles retiennent les « id ».
         public SkillDef[] skills;
-        // Compétence de mobilité : elle prend la place du bouton Esquive (null = la classe garde l'esquive).
-        // Elle reste hors de « skills » : pas de niveau ni de réglage d'IA, donc rien à ajouter aux sauvegardes.
-        public SkillDef mobility;
+        // Les 3 compétences d'avant la bêta 0.7, dans leur ancien ordre : sert à lire les anciennes sauvegardes.
+        public string[] legacy;
+        // Barre de départ : attaque, mobilité, compétence 1, compétence 2, emplacement doré, passif ("" = vide).
+        public string[] defaultBar;
+        // Les 3 compétences montrées à l'écran de choix du héros (calculées dans BuildClasses).
+        public SkillDef[] showcase;
         // Bruitages de l'attaque de base : « attaque_<id> » au départ du coup ou du tir,
         // « impact_<id> » quand un projectile touche. Remplis au démarrage (voir BuildClasses).
         public string sfxAttack, sfxImpact;
+
+        public int Index(string skillId)
+        {
+            if (string.IsNullOrEmpty(skillId)) return -1;
+            for (int i = 0; i < skills.Length; i++)
+                if (skills[i].id == skillId) return i;
+            return -1;
+        }
     }
 
     public class MonsterDef
@@ -133,7 +170,7 @@ namespace Brumeval
         public static readonly string[] Shop = { "potion_soin", "potion_mana", "arme_fer", "armure_cuir" };
 
         // --- Chapitre en cours et textes d'habillage
-        public const string Version = "Bêta 0.6";
+        public const string Version = "Bêta 0.7";
         public const string GameTitle = "Les Veilleurs de Brumeval";
         public const string GameSubtitle = "Quand la lanterne s'éteint, quelque chose remonte de la crypte.";
         public const string ChapterLabel = "Chapitre 1";
@@ -144,7 +181,75 @@ namespace Brumeval
 
         // --- Bruitages génériques (fichiers dans Assets/Resources/Sfx). Liste des sons par classe : specs/sons-classes.md
         public const string SfxHit = "coup", SfxCrit = "critique", SfxHeal = "soin", SfxKill = "mort_monstre";
-        public const string SfxTrapBoom = "comp_piege_explosion";
+        public const string SfxTrapBoom = "comp_piege_explosion", SfxDodge = "esquive", SfxLevel = "niveau";
+        public const float SkillUpVolume = 0.5f;            // le son « niveau » joue moins fort pour une compétence
+
+        // --- Barre de combat : 6 emplacements par héros (specs/menu-competences.md).
+        public const int SlotAttack = 0, SlotMove = 1, SlotSkill1 = 2, SlotSkill2 = 3, SlotUlt = 4, SlotPassive = 5, BarSlots = 6;
+        public static readonly string[] SlotNames = { "Attaque", "Mobilité", "Compétence 1", "Compétence 2", "Ultime", "Passif" };
+        public static readonly string[] CatNames = { "Attaque de base", "Mobilité", "Compétence", "Ultime", "Passif" };
+        public static readonly string[] CatLists = { "Attaques de base", "Mobilités", "Compétences", "Ultimes", "Passifs" };
+
+        // --- Progression à l'usage : XP pour passer du niveau N au niveau N + 1 (N = 1 à 9), gains par niveau.
+        public static readonly int[] SkillXpCost = { 90, 220, 380, 560, 760, 980, 1220, 1480, 1760 };
+        public const int SkillMaxLv = 10, SkillStep1 = 5, SkillStep2 = 10;
+        public const float SkillDmgPerLv = 0.05f, SkillCdPerLv = 0.02f;
+        public const float MultiTargetXp = 0.2f, MultiTargetXpMax = 0.6f;   // +20 % d'XP par ennemi en plus, au plus +60 %
+        public const float MinSkillXp = 4f;                 // une compétence rapporte sa recharge en XP, au moins 4
+        public const int UltXp = 45, MobXp = 3, BaseXp = 1, PassiveXp = 1;
+        public const float BuffXpRange = 8f;                // un bonus ne rapporte de l'XP que lancé près d'un ennemi
+        public const float MobXpRange = 3f;                 // une mobilité « utile » finit à moins de 3 cases d'un ennemi
+        public const float UltKillCdr = 1f;                 // secondes de recharge d'ultime rendues par ennemi tué
+        public const float SwapCdRange = 12f;               // équiper près d'un monstre : la compétence part en recharge
+        public const float SkillUpGroup = 2f;               // les montées de niveau de moins de 2 s font un seul message
+        public const int SkillUpMaxNames = 4;
+        public const int LegacyMaxLv = 5;                   // niveau maximal de l'ancien système (points à répartir)
+        public const int MercSkillCap = 5, MercSkillEvery = 3;   // mercenaire : compétences au niveau min(5, 1 + niveau / 3)
+
+        // --- Passifs
+        public const float RageAt = 0.5f, RageAtP5 = 0.6f, RageBase = 0.15f, RagePerLv = 0.02f;
+        public const float CritBase = 0.08f, CritPerLv = 0.01f, CritPmP5 = 1f;
+        // --- Effets de base des bonus (+5 % par niveau de la compétence)
+        public const float CriAtk = 0.25f, BenedictionCrit = 0.2f, FaiblesseVuln = 0.3f;
+        // --- Paliers 5 des compétences du lot 1 (l'effet est codé par id dans Actor)
+        public const int TailleArcEvery = 3;                // Taille : 1 coup sur 3 frappe en arc
+        public const float TailleArcRange = 1.4f, TailleArcDot = 0.5f;      // arc de 120° devant le héros
+        public const int EcuStunEvery = 4;                  // Coup d'écu : 1 coup sur 4 étourdit
+        public const float EcuStun = 0.5f;
+        public const float LamesDoubleChance = 0.1f;        // Lames jumelles : chance de frapper 2 fois
+        public const int CarreauPierceEvery = 4;            // Carreau : 1 tir sur 4 traverse
+        public const float TraitHealShare = 0.2f;           // Trait lumineux : soin = 20 % des dégâts
+        public const float EtincelleBurnChance = 0.15f, EtincelleBurn = 0.3f, EtincelleBurnTime = 3f;
+        public const float BondStun = 0.5f;
+        public const int TourbillonExtraHits = 1;
+        public const float CriPushRange = 3f, CriPush = 1f, CriInterrupt = 0.2f;
+        public const float JusticeSplashRange = 1.5f, JusticeSplashStun = 0.8f;
+        public const float ProvocGuard = 0.2f;
+        public const float PriereSecondShare = 0.5f;
+        public const float DoubleFrappeThird = 0.6f;
+        public const float FaiblesseSpread = 2f;
+        public const int FaiblesseExtra = 2;
+        public const float PiegeSecondGap = 1.2f;
+        public const float SoinCostP5 = 7f;
+        public const float BenedictionDmg = 0.1f;
+        public const float BouleBurn = 0.3f, BouleBurnTime = 2f;
+        public const float GivreFreeze = 1f, GivreMemory = 25f;     // gelé si touché par deux Pluies de givre en moins de 25 s
+        public const float BouclierBurst = 1f, BouclierBurstRadius = 2f, BouclierPush = 1f;
+        public const float PierceLength = 6f, PierceHalfWidth = 0.6f;       // tir qui traverse : ligne derrière la cible
+        public const int PierceAll = 99;
+        public const float SplashMult = 0.7f;               // dégâts des voisins d'un projectile qui explose
+        public const int ExtraChargeP5 = 1;                 // Esquive et Pas de l'ombre : 2 charges au palier 5
+        // --- Ultimes
+        public const float ColosseDmg = 1.5f, ColosseHaste = 1.25f, ColosseLeech = 0.015f, ColosseTimeP5 = 15f;
+        public const float RempartGuard = 0.5f, RempartHeal = 0.02f, RempartSlow = 0.7f, RempartTimeP5 = 10f;
+        public const int EntaillesP5 = 8;
+        public const float EntaillesGap = 0.8f;             // le Voleur surgit à cette distance de chaque victime
+        public const float LanterneWidthP5 = 2f, LanternePush = 1.5f;
+        public const float AubeRevive = 0.4f, AubeGuard = 0.3f, AubeGuardTime = 5f;
+        public const float EtoileRadiusP5 = 4.5f;
+        public const float DashFree = 4f;                   // Pas de l'ombre sans cible : saut de 4 cases
+        public const float ZoneTick = 0.5f;                 // rythme des zones au sol (brûlure, dôme)
+        public const float CritMult = 1.8f;
 
         // --- Astuces de première fois (une seule fois chacune). Même ordre dans les trois tableaux.
         public const int TipAttack = 0, TipSkill = 1, TipTalk = 2;
@@ -152,13 +257,13 @@ namespace Brumeval
         public static readonly string[] TipsTouch =
         {
             "Maintiens Attaque : ton héros va au contact",
-            "Point de compétence gagné : Menu > Compétences",
+            "Nouvelle compétence : Menu > Compétences",
             "Touche Parler pour discuter"
         };
         public static readonly string[] TipsKeys =
         {
             "Maintiens Espace : ton héros va au contact",
-            "Point de compétence gagné : Échap > Compétences",
+            "Nouvelle compétence : Échap > Compétences",
             "Appuie sur E pour parler"
         };
 
@@ -181,9 +286,45 @@ namespace Brumeval
             return null;
         }
 
-        static SkillDef S(string id, string name, SkillKind kind, float mp, float cd, float power, string desc)
+        /// Catégorie normale d'un emplacement de la barre. L'emplacement doré accepte en plus une compétence
+        /// ordinaire tant que le héros n'a aucun ultime (voir Actor.Accepts).
+        public static SkillCat SlotCat(int slot)
         {
-            return new SkillDef { id = id, name = name, kind = kind, mp = mp, cooldown = cd, power = power, desc = desc, sfx = "comp_" + id };
+            switch (slot)
+            {
+                case SlotAttack: return SkillCat.Attaque;
+                case SlotMove: return SkillCat.Mobilite;
+                case SlotUlt: return SkillCat.Ultime;
+                case SlotPassive: return SkillCat.Passif;
+                default: return SkillCat.Competence;
+            }
+        }
+
+        static SkillDef S(string id, string name, SkillCat cat, SkillKind kind, float mp, float cd, float power, string desc, string p5 = "", string p10 = "")
+        {
+            var s = new SkillDef { id = id, name = name, cat = cat, kind = kind, mp = mp, cooldown = cd, power = power, desc = desc, p5 = p5, p10 = p10, sfx = "comp_" + id };
+            switch (cat)
+            {
+                case SkillCat.Attaque: s.perLv = "+5 % de dégâts"; break;
+                case SkillCat.Passif: s.perLv = ""; break;
+                default: s.perLv = cd > 0f ? "+5 % d'effet, -2 % de recharge" : "+5 % d'effet"; break;
+            }
+            return s;
+        }
+
+        /// Attaque de base d'une classe : le coup (ou le tir) de toujours, qui rend maintenant des PM quand il touche.
+        static SkillDef Basic(string id, string name, float pmHit, string desc, string p5, string p10)
+        {
+            var s = S(id, name, SkillCat.Attaque, SkillKind.Basic, 0, 0, 1f, desc, p5, p10);
+            s.pmHit = pmHit;
+            return s;
+        }
+
+        static SkillDef Ultimate(string id, string name, SkillKind kind, float cd, float power, string desc, string p5, string p10)
+        {
+            var s = S(id, name, SkillCat.Ultime, kind, 0, cd, power, desc, p5, p10);
+            s.unlock = 5;
+            return s;
         }
 
         static Database()
@@ -198,97 +339,217 @@ namespace Brumeval
 
         static void BuildClasses()
         {
+            // Esquive : la mobilité commune aux 6 classes. Roulade de 0,2 s pendant laquelle on ne prend aucun coup.
+            var esquive = S("esquive", "Esquive", SkillCat.Mobilite, SkillKind.Dodge, 0, 1.6f, 1f,
+                "Roulade rapide dans la direction de la manette : aucun coup ne porte pendant la roulade.",
+                "2 charges", "+30 % de vitesse pendant 1 s après la roulade");
+            esquive.duration = 0.2f;
+            esquive.sfx = SfxDodge;
+
             // --- Barbare
+            var taille = Basic("taille", "Taille", 3, "Coup de hache. Chaque coup qui touche rend 3 PM.",
+                "1 coup sur 3 frappe en arc tous les ennemis devant", "+1 PM par coup");
             // Toupie : 0,9 s de rotation, 3 coups (un toutes les 0,3 s) à 0,6 x la puissance, en se déplaçant à 80 %.
-            var tourbillon = S("tourbillon", "Tourbillon", SkillKind.Whirl, 8, 5, 1.4f, "Tourne sur lui-même en avançant : 3 coups sur tous les ennemis autour.");
+            var tourbillon = S("tourbillon", "Tourbillon", SkillCat.Competence, SkillKind.Whirl, 8, 5, 1.4f,
+                "Tourne sur lui-même en avançant : 3 coups sur tous les ennemis autour.",
+                "4 coups au lieu de 3", "Aspire les ennemis à 3 cases au début");
             tourbillon.radius = 1.4f; tourbillon.duration = 0.9f;
             tourbillon.hits = 3; tourbillon.hitEvery = 0.3f; tourbillon.hitMult = 0.6f; tourbillon.moveMult = 0.8f;
-            var cri = S("cri_guerre", "Cri de guerre", SkillKind.BuffAtk, 10, 18, 1f, "+25 % d'attaque pour le groupe pendant 10 s.");
+            var cri = S("cri_guerre", "Cri de guerre", SkillCat.Competence, SkillKind.BuffAtk, 10, 18, 1f,
+                "+25 % d'attaque pour le groupe pendant 10 s.",
+                "Les ennemis à 3 cases reculent et leur attaque annoncée est annulée", "+15 % de vitesse au groupe pendant la durée");
             cri.duration = 10f;
-            var rage = S("rage", "Rage", SkillKind.Passive, 0, 0, 1f, "Passif : frappe plus fort sous 50 % de PV.");
+            var rage = S("rage", "Rage", SkillCat.Passif, SkillKind.Passive, 0, 0, 1f,
+                "Sous 50 % des PV : +15 % de dégâts.",
+                "Seuil à 60 % des PV", "Sous le seuil, +15 % de vitesse d'attaque");
+            rage.perLv = "+2 % de dégâts";
             // Bond : 3 charges (une toutes les 2,5 s), sans PM. 3,5 cases au plus, 0,3 s en l'air, puis onde de choc
             // de 1,6 case : 0,8 x l'attaque, ralentissement de 2 s, recul de 0,6 case.
-            var bond = S("bond", "Bond", SkillKind.Leap, 0, 2.5f, 0.8f, "Bondit au cœur de la mêlée, 3 fois d'affilée. L'atterrissage blesse et ralentit les ennemis autour.");
+            var bond = S("bond", "Bond", SkillCat.Mobilite, SkillKind.Leap, 0, 2.5f, 0.8f,
+                "Bondit au cœur de la mêlée, 3 fois d'affilée, par-dessus les obstacles. L'atterrissage blesse et ralentit les ennemis autour.",
+                "L'atterrissage étourdit 0,5 s", "4 charges");
             bond.charges = 3; bond.range = 3.5f; bond.duration = 0.3f; bond.radius = 1.6f; bond.slow = 2f; bond.knockback = 0.6f;
             bond.aimMin = 1.5f; bond.aimRange = 4f; bond.aimCone = 50f; bond.landGap = 0.7f; bond.minRange = 2f;
+            // Colosse : 12 s de fureur. Les chiffres du bonus sont dans les constantes « Colosse… » plus haut.
+            var colosse = Ultimate("colosse", "Colosse", SkillKind.SelfBuff, 75, 1f,
+                "12 s de fureur : +50 % de dégâts, +25 % de vitesse d'attaque, et chaque coup rend 1,5 % des PV.",
+                "Dure 15 s", "Au lancement, onde de choc qui étourdit 1 s");
+            colosse.duration = 12f;
             Classes.Add(new ClassDef
             {
                 id = "barbare", name = "Barbare", role = "Dégâts de zone, résistant", pitch = "Fonce dans la mêlée et frappe tout ce qui l'entoure. Simple et solide.", color = new Color(0.78f, 0.36f, 0.24f),
                 hp = 130, mp = 30, atk = 13, def = 5, hpLv = 16, mpLv = 3, atkLv = 2.6f, defLv = 1.0f,
-                range = 1.2f, interval = 1.0f, crit = 0.08f, skills = new[] { tourbillon, cri, rage }, mobility = bond
+                range = 1.2f, interval = 1.0f, crit = 0.08f,
+                skills = new[] { taille, bond, esquive, tourbillon, cri, colosse, rage },
+                legacy = new[] { "tourbillon", "cri_guerre", "rage" },
+                defaultBar = new[] { "taille", "bond", "tourbillon", "cri_guerre", "", "rage" }
             });
 
             // --- Templier
-            var justice = S("coup_justice", "Coup de justice", SkillKind.MeleeSingle, 8, 6, 1.8f, "Coup puissant qui étourdit la cible.");
+            var coupEcu = Basic("coup_ecu", "Coup d'écu", 2, "Coup de masse et d'écu. Chaque coup qui touche rend 2 PM.",
+                "1 coup sur 4 étourdit 0,5 s", "+1 PM par coup");
+            var justice = S("coup_justice", "Coup de justice", SkillCat.Competence, SkillKind.MeleeSingle, 8, 6, 1.8f,
+                "Coup puissant qui étourdit la cible.",
+                "Étourdit aussi les ennemis à 1,5 case (0,8 s)", "+6 PM si la cible préparait une attaque");
             justice.range = 1.5f; justice.stun = 1.5f;
-            var provoc = S("provocation", "Provocation", SkillKind.Taunt, 8, 12, 1f, "Force les ennemis proches à vous attaquer pendant 5 s.");
+            var provoc = S("provocation", "Provocation", SkillCat.Competence, SkillKind.Taunt, 8, 12, 1f,
+                "Force les ennemis proches à vous attaquer pendant 5 s.",
+                "-20 % de dégâts subis pendant la durée", "Rayon de 6 cases");
             provoc.radius = 4f; provoc.duration = 5f;
-            var priere = S("priere_lumiere", "Prière de lumière", SkillKind.Heal, 12, 9, 1.2f, "Soigne l'allié le plus blessé.");
+            var priere = S("priere_lumiere", "Prière de lumière", SkillCat.Competence, SkillKind.Heal, 12, 9, 1.2f,
+                "Soigne l'allié le plus blessé.",
+                "Soigne aussi un 2e allié (50 %)", "Retire étourdissement et ralentissement");
+            // Rempart : dôme posé autour du Templier. Chiffres dans les constantes « Rempart… ».
+            var rempart = Ultimate("rempart_lumiere", "Rempart de lumière", SkillKind.Dome, 80, 1f,
+                "Dôme de 3 cases pendant 8 s : les alliés dedans subissent -50 % de dégâts et sont soignés, les ennemis sont ralentis.",
+                "Dure 10 s", "Au lancement, provoque tous les ennemis du dôme");
+            rempart.radius = 3f; rempart.duration = 8f;
             Classes.Add(new ClassDef
             {
                 id = "templier", name = "Templier", role = "Tank, protège le groupe", pitch = "Encaisse à la place des autres, étourdit, et soigne quand ça tourne mal.", color = new Color(0.86f, 0.78f, 0.45f),
                 hp = 150, mp = 40, atk = 10, def = 8, hpLv = 18, mpLv = 4, atkLv = 2.0f, defLv = 1.5f,
-                range = 1.1f, interval = 1.1f, crit = 0.05f, skills = new[] { justice, provoc, priere }
+                range = 1.1f, interval = 1.1f, crit = 0.05f,
+                skills = new[] { coupEcu, esquive, justice, provoc, priere, rempart },
+                legacy = new[] { "coup_justice", "provocation", "priere_lumiere" },
+                defaultBar = new[] { "coup_ecu", "esquive", "coup_justice", "provocation", "priere_lumiere", "" }
             });
 
             // --- Voleur
-            var doubleFrappe = S("double_frappe", "Double frappe", SkillKind.MeleeSingle, 7, 4, 2.2f, "Deux coups de dague en un instant.");
+            var lames = Basic("lames_jumelles", "Lames jumelles", 2, "Coups de dague rapides. Chaque coup qui touche rend 2 PM.",
+                "10 % de chances de frapper 2 fois", "+1 PM par coup");
+            var doubleFrappe = S("double_frappe", "Double frappe", SkillCat.Competence, SkillKind.MeleeSingle, 7, 4, 2.2f,
+                "Deux coups de dague en un instant.",
+                "3e coup à 0,6 x l'attaque", "Un critique remet la recharge à zéro");
             doubleFrappe.range = 1.4f;
-            var pasOmbre = S("pas_ombre", "Pas de l'ombre", SkillKind.Dash, 9, 8, 1.5f, "Surgit dans le dos de la cible ; le coup suivant est critique.");
+            // Pas de l'ombre : passé en mobilité en bêta 0.7 (avant : 9 PM, recharge 8 s).
+            var pasOmbre = S("pas_ombre", "Pas de l'ombre", SkillCat.Mobilite, SkillKind.Dash, 5, 6, 1.5f,
+                "Surgit dans le dos de la cible ; le coup suivant est critique. Sans cible : saut de 4 cases.",
+                "2 charges", "Les monstres perdent la cible 1,5 s");
             pasOmbre.range = 6f;
-            var critiques = S("coups_critiques", "Coups critiques", SkillKind.Passive, 0, 0, 1f, "Passif : augmente les chances de critique.");
+            var critiques = S("coups_critiques", "Coups critiques", SkillCat.Passif, SkillKind.Passive, 0, 0, 1f,
+                "+8 % de chances de critique.",
+                "Chaque critique rend 1 PM", "Critique x2,0 au lieu de x1,8");
+            critiques.perLv = "+1 % de critique";
+            // Mille entailles : 3 s intouchable, 6 frappes critiques réparties sur les ennemis à 6 cases.
+            var entailles = Ultimate("mille_entailles", "Mille entailles", SkillKind.MultiStrike, 70, 1.2f,
+                "3 s intouchable : 6 frappes, toutes critiques, réparties sur les ennemis proches (la cible d'abord).",
+                "8 frappes", "Recharge de 55 s");
+            entailles.range = 6f; entailles.duration = 3f; entailles.hits = 6;
             Classes.Add(new ClassDef
             {
                 id = "voleur", name = "Voleur", role = "Gros dégâts sur une cible", pitch = "Rapide mais fragile. Surgit dans le dos de l'ennemi et frappe fort.", color = new Color(0.55f, 0.42f, 0.72f),
                 hp = 95, mp = 35, atk = 14, def = 4, hpLv = 11, mpLv = 3, atkLv = 3.0f, defLv = 0.8f,
-                range = 1.0f, interval = 0.7f, crit = 0.15f, skills = new[] { doubleFrappe, pasOmbre, critiques }
+                range = 1.0f, interval = 0.7f, crit = 0.15f,
+                skills = new[] { lames, pasOmbre, esquive, doubleFrappe, entailles, critiques },
+                legacy = new[] { "double_frappe", "pas_ombre", "coups_critiques" },
+                defaultBar = new[] { "lames_jumelles", "pas_ombre", "double_frappe", "", "", "coups_critiques" }
             });
 
             // --- Chasseur de l'ombre
-            var tir = S("tir_perforant", "Tir perforant", SkillKind.Projectile, 7, 4, 1.6f, "Carreau qui blesse la cible et ses voisins.");
+            var carreau = Basic("carreau", "Carreau", 2, "Tir d'arbalète. Chaque tir qui touche rend 2 PM.",
+                "1 tir sur 4 traverse la cible", "+1 PM par tir");
+            var tir = S("tir_perforant", "Tir perforant", SkillCat.Competence, SkillKind.Projectile, 7, 4, 1.6f,
+                "Carreau qui blesse la cible et ses voisins.",
+                "Traverse toute la ligne", "Ralentit 40 % pendant 1,5 s");
             tir.range = 6f; tir.radius = 1.0f;
-            var faiblesse = S("faiblesse", "Faiblesse exposée", SkillKind.Debuff, 9, 12, 1f, "La cible subit +30 % de dégâts pendant 8 s.");
+            var faiblesse = S("faiblesse", "Faiblesse exposée", SkillCat.Competence, SkillKind.Debuff, 9, 12, 1f,
+                "La cible subit +30 % de dégâts pendant 8 s.",
+                "Touche aussi 2 voisins (2 cases)", "+40 % de dégâts subis");
             faiblesse.range = 6f; faiblesse.duration = 8f;
-            var piege = S("piege", "Piège", SkillKind.Trap, 10, 10, 1.6f, "Pose un piège qui explose et étourdit.");
+            var piege = S("piege", "Piège", SkillCat.Competence, SkillKind.Trap, 10, 10, 1.6f,
+                "Pose un piège qui explose et étourdit.",
+                "2 pièges posés en même temps", "Attire les ennemis à 3 cases avant d'exploser");
             piege.radius = 1.8f; piege.stun = 1.5f;
+            // Tir de lanterne : 0,8 s de visée, puis un rayon de 12 cases. 9 x sur le premier ennemi, 5 x sur les suivants.
+            var lanterne = Ultimate("tir_lanterne", "Tir de lanterne", SkillKind.LineShot, 70, 9f,
+                "Vise 0,8 s puis tire un rayon de 12 cases : énormes dégâts sur le premier ennemi, gros dégâts et recul sur les suivants.",
+                "Rayon 2 fois plus large", "Recharge de 55 s");
+            lanterne.range = 12f; lanterne.width = 1f; lanterne.delay = 0.8f; lanterne.power2 = 5f;
             Classes.Add(new ClassDef
             {
                 id = "chasseur", name = "Chasseur de l'ombre", role = "Distance, affaiblit l'ennemi", pitch = "Tire de loin, pose des pièges et rend sa proie vulnérable.", color = new Color(0.30f, 0.62f, 0.50f),
                 hp = 100, mp = 40, atk = 12, def = 4, hpLv = 12, mpLv = 4, atkLv = 2.6f, defLv = 0.8f,
-                range = 5f, interval = 1.1f, crit = 0.10f, ranged = true, skills = new[] { tir, faiblesse, piege }
+                range = 5f, interval = 1.1f, crit = 0.10f, ranged = true,
+                skills = new[] { carreau, esquive, tir, piege, faiblesse, lanterne },
+                legacy = new[] { "tir_perforant", "faiblesse", "piege" },
+                defaultBar = new[] { "carreau", "esquive", "tir_perforant", "piege", "faiblesse", "" }
             });
 
             // --- Prêtre
-            var soin = S("soin", "Soin", SkillKind.Heal, 10, 5, 1.6f, "Soigne l'allié le plus blessé.");
-            var benediction = S("benediction", "Bénédiction", SkillKind.BuffCrit, 12, 20, 1f, "+20 % de critique pour le groupe pendant 15 s.");
+            var trait = Basic("trait_lumineux", "Trait lumineux", 2, "Trait de lumière. Chaque tir qui touche rend 2 PM.",
+                "Chaque tir soigne l'allié le plus blessé (20 % des dégâts)", "+1 PM par tir");
+            var soin = S("soin", "Soin", SkillCat.Competence, SkillKind.Heal, 10, 5, 1.6f,
+                "Soigne l'allié le plus blessé.",
+                "Coûte 7 PM", "Soigne 2 alliés");
+            var benediction = S("benediction", "Bénédiction", SkillCat.Competence, SkillKind.BuffCrit, 12, 20, 1f,
+                "+20 % de critique pour le groupe pendant 15 s.",
+                "+10 % de dégâts en plus", "Dure 20 s");
             benediction.duration = 15f;
-            var lumiere = S("lumiere_sacree", "Lumière sacrée", SkillKind.Projectile, 8, 5, 1.6f, "Trait de lumière sur la cible.");
+            var lumiere = S("lumiere_sacree", "Lumière sacrée", SkillCat.Competence, SkillKind.Projectile, 8, 5, 1.6f,
+                "Trait de lumière sur la cible.",
+                "Traverse et touche 2 ennemis en ligne", "Soigne l'allié le plus blessé (30 % des dégâts)");
             lumiere.range = 6f;
+            // Aube : tout le groupe à 100 % de PV, un héros tombé se relève avec 40 % de ses PV.
+            var aube = Ultimate("aube", "Aube", SkillKind.HealAll, 90, 1f,
+                "Soigne tout le groupe à 100 %, retire étourdissement et ralentissement, et relève un héros tombé (40 % de ses PV).",
+                "Le groupe subit -30 % de dégâts pendant 5 s", "Recharge de 70 s");
             Classes.Add(new ClassDef
             {
                 id = "pretre", name = "Prêtre", role = "Soins et bénédictions", pitch = "Garde le groupe debout : soins, bénédictions et traits de lumière.", color = new Color(0.85f, 0.85f, 0.95f),
                 hp = 90, mp = 70, atk = 9, def = 3, hpLv = 10, mpLv = 7, atkLv = 1.8f, defLv = 0.7f,
-                range = 4.5f, interval = 1.3f, crit = 0.05f, ranged = true, support = true, skills = new[] { soin, benediction, lumiere }
+                range = 4.5f, interval = 1.3f, crit = 0.05f, ranged = true, support = true,
+                skills = new[] { trait, esquive, soin, lumiere, benediction, aube },
+                legacy = new[] { "soin", "benediction", "lumiere_sacree" },
+                defaultBar = new[] { "trait_lumineux", "esquive", "soin", "lumiere_sacree", "benediction", "" }
             });
 
             // --- Archimage
-            var feu = S("boule_feu", "Boule de feu", SkillKind.Projectile, 9, 4, 1.8f, "Explose à l'impact.");
+            var etincelle = Basic("etincelle", "Étincelle", 2, "Éclat de magie. Chaque tir qui touche rend 2 PM.",
+                "15 % de chances de brûler la cible 3 s", "+1 PM par tir");
+            var feu = S("boule_feu", "Boule de feu", SkillCat.Competence, SkillKind.Projectile, 9, 4, 1.8f,
+                "Explose à l'impact.",
+                "Laisse un sol brûlant pendant 2 s", "Rayon de 2,2 cases");
             feu.range = 6f; feu.radius = 1.5f;
-            var givre = S("pluie_givre", "Pluie de givre", SkillKind.AreaAtTarget, 14, 9, 1.2f, "Zone de givre qui blesse et ralentit.");
+            var givre = S("pluie_givre", "Pluie de givre", SkillCat.Competence, SkillKind.AreaAtTarget, 14, 9, 1.2f,
+                "Zone de givre qui blesse et ralentit.",
+                "Gèle 1 s les ennemis touchés 2 fois de suite", "Rayon de 3 cases");
             givre.range = 6f; givre.radius = 2.2f; givre.slow = 3f;
-            var bouclier = S("bouclier_mana", "Bouclier de mana", SkillKind.Shield, 12, 14, 1.5f, "Absorbe les prochains dégâts.");
+            var bouclier = S("bouclier_mana", "Bouclier de mana", SkillCat.Competence, SkillKind.Shield, 12, 14, 1.5f,
+                "Absorbe les prochains dégâts.",
+                "Quand il casse : onde qui blesse et repousse", "Protège aussi l'allié le plus proche (50 %)");
+            // Chute d'étoile : cercle annoncé 1 s, impact de 10 x sur 3,5 cases, puis sol brûlant 4 s (0,5 x par seconde).
+            var etoile = Ultimate("chute_etoile", "Chute d'étoile", SkillKind.Meteor, 75, 10f,
+                "Une étoile tombe sur la cible après 1 s : énormes dégâts sur 3,5 cases, puis le sol brûle 4 s.",
+                "Rayon de 4,5 cases", "Recharge de 60 s");
+            etoile.range = 7f; etoile.radius = 3.5f; etoile.delay = 1f; etoile.dot = 0.5f; etoile.dotTime = 4f;
             Classes.Add(new ClassDef
             {
                 id = "archimage", name = "Archimage", role = "Magie de zone", pitch = "Feu et givre sur toute une zone. Dévastateur, mais à protéger.", color = new Color(0.30f, 0.50f, 0.90f),
                 hp = 80, mp = 80, atk = 13, def = 2, hpLv = 9, mpLv = 8, atkLv = 2.8f, defLv = 0.6f,
-                range = 5f, interval = 1.3f, crit = 0.06f, ranged = true, skills = new[] { feu, givre, bouclier }
+                range = 5f, interval = 1.3f, crit = 0.06f, ranged = true,
+                skills = new[] { etincelle, esquive, feu, givre, bouclier, etoile },
+                legacy = new[] { "boule_feu", "pluie_givre", "bouclier_mana" },
+                defaultBar = new[] { "etincelle", "esquive", "boule_feu", "pluie_givre", "bouclier_mana", "" }
             });
 
-            // Noms des bruitages d'attaque, préparés une fois pour toutes.
             foreach (var c in Classes)
             {
+                // Noms des bruitages d'attaque, préparés une fois pour toutes.
                 c.sfxAttack = "attaque_" + c.id;
                 c.sfxImpact = "impact_" + c.id;
+                foreach (var s in c.skills) s.lockText = "Niveau " + s.unlock + " requis";
+                // Choix du héros : 3 compétences à montrer. D'abord celles de la barre de départ, puis la mobilité
+                // si elle est propre à la classe (le Bond, le Pas de l'ombre), puis le passif.
+                var show = new List<SkillDef>();
+                int[] order = { SlotSkill1, SlotSkill2, SlotUlt, SlotMove, SlotPassive };
+                foreach (int slot in order)
+                {
+                    int i = c.Index(c.defaultBar[slot]);
+                    if (i < 0 || show.Count >= 3) continue;
+                    if (slot == SlotMove && c.skills[i].kind == SkillKind.Dodge) continue;
+                    show.Add(c.skills[i]);
+                }
+                c.showcase = show.ToArray();
             }
         }
 
@@ -300,7 +561,11 @@ namespace Brumeval
             Monsters["loup"] = new MonsterDef { id = "loup", level = 2, name = "Loup gris", color = new Color(0.50f, 0.52f, 0.58f), hp = 29, atk = 7.2f, def = 2, speed = 3.0f, aggro = 4.5f, xp = 9, goldMin = 1, goldMax = 4, windup = 0.25f };
             Monsters["champignon"] = new MonsterDef { id = "champignon", level = 1, name = "Champignon rôdeur", color = new Color(0.72f, 0.30f, 0.42f), hp = 21, atk = 5.6f, def = 1, speed = 1.8f, aggro = 3.5f, xp = 9, goldMin = 1, goldMax = 3, scale = 0.8f };
             Monsters["slime"] = new MonsterDef { id = "slime", level = 3, name = "Slime de mousse", color = new Color(0.36f, 0.66f, 0.30f), hp = 38, atk = 6.4f, def = 4, speed = 1.6f, aggro = 3.5f, xp = 10, goldMin = 1, goldMax = 5 };
-            Monsters["cerf"] = new MonsterDef { id = "cerf", level = 6, name = "Grand Cerf blanc", color = new Color(0.92f, 0.93f, 0.98f), hp = 520, atk = 20, def = 6, speed = 3.2f, range = 1.5f, interval = 1.4f, aggro = 6f, xp = 220, goldMin = 60, goldMax = 90, boss = true, scale = 1.6f, phase2Msg = "Le Cerf se cabre !" };
+            // Bêta 0.7 : 520 -> 8 000 PV. Avec les PM rendus par l'attaque de base, les compétences qui montent et
+            // les ultimes, un groupe de 3 de niveau 6 fait environ 125 à 155 dégâts par seconde (70 % du temps passé
+            // à frapper, calcul dans STUDIO.md) : le combat dure à peu près 55 à 65 s sur le papier, un peu plus avec
+            // des compagnons qui ne lancent pas tout dès que c'est prêt. À 520 PV, il tombait en 5 s.
+            Monsters["cerf"] = new MonsterDef { id = "cerf", level = 6, name = "Grand Cerf blanc", color = new Color(0.92f, 0.93f, 0.98f), hp = 8000, atk = 20, def = 6, speed = 3.2f, range = 1.5f, interval = 1.4f, aggro = 6f, xp = 220, goldMin = 60, goldMax = 90, boss = true, scale = 1.6f, phase2Msg = "Le Cerf se cabre !" };
         }
 
         static void BuildItems()

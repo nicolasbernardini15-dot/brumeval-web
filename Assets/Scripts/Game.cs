@@ -8,8 +8,20 @@ namespace Brumeval
     public class HeroSave
     {
         public string cls, name, weapon, armor;
-        public int level, xp, sp;
+        public int level, xp;
+        // Ancien système (avant la bêta 0.7) : points à répartir et niveaux des 3 compétences de la classe, dans
+        // l'ordre de ClassDef.legacy. Encore lus pour convertir une ancienne sauvegarde ; plus jamais remplis.
+        public int sp;
         public int[] skillLv, ai;
+        // Ajoutés en bêta 0.7 (absents d'une ancienne sauvegarde : « ver » vaut alors 0 et tout est converti).
+        public int ver;                                         // 2 = barre de combat et progression à l'usage
+        public List<string> skIds = new List<string>();         // compétences de niveau > 1 ou avec de l'XP
+        public List<int> skLv = new List<int>();                // même ordre que skIds
+        public List<int> skXp = new List<int>();                // XP dans le niveau en cours
+        public string[] bar;                                    // 6 id : attaque, mobilité, comp. 1, comp. 2, doré, passif ("" = vide)
+        public List<string> aiIds = new List<string>();         // réglage d'IA par compétence (0 Normal, 1 Élevé, 2 Off)
+        public List<int> aiModes = new List<int>();
+        public List<string> skSeen = new List<string>();        // compétences débloquées déjà regardées dans le menu
     }
 
     [System.Serializable]
@@ -113,6 +125,11 @@ namespace Brumeval
         int combatNext;
         readonly Dictionary<string, float> sfxLast = new Dictionary<string, float>();   // dernier départ de chaque son de combat
         readonly bool[] tipSeen = new bool[Database.TipIds.Length];
+        // Montées de niveau de compétences en attente d'annonce (regroupées, et retenues pendant un boss).
+        string upText = "";
+        int upCount;
+        float upFlushAt;
+        const int SaveVersion = 2;
 
         const int MercenaryPrice = 60;
         static readonly string[] MercNames = { "Brenn", "Sora", "Talis", "Mirko", "Ivy", "Corwin" };
@@ -219,6 +236,7 @@ namespace Brumeval
         {
             var a = Actor.CreateHero(c, name);
             a.level = Mathf.Max(1, level);
+            a.InitSkills();                 // barre conseillée pour ce niveau (un mercenaire arrive avec son ultime)
             a.Recompute(true);
             party.Add(a);
             return a;
@@ -260,6 +278,7 @@ namespace Brumeval
             lastQuestId = "";
             inInn = false;
             wiping = false;
+            upCount = 0;
             // Un nouveau joueur revoit les astuces de première fois.
             for (int i = 0; i < tipSeen.Length; i++)
             {
@@ -311,6 +330,7 @@ namespace Brumeval
             session++;
             started = false;
             wiping = false;
+            upCount = 0;
             bossActive = null;
             objValid = false;
             World.Unload();
@@ -342,6 +362,7 @@ namespace Brumeval
                 nextSlowTick = Time.time + 0.25f;
                 UpdateObjective();
                 if (!modal) CheckTips();
+                FlushSkillUps();
             }
             if (modal || wasModal) return;
 
@@ -350,12 +371,15 @@ namespace Brumeval
             if (L.dead) { SwitchToNextAlive(); L = Leader; }
 
             if (InputBridge.Down(GKey.Switch)) CycleLeader();
-            if (InputBridge.Down(GKey.Skill1)) L.UseSkill(0);
-            if (InputBridge.Down(GKey.Skill2)) L.UseSkill(1);
-            if (InputBridge.Down(GKey.Skill3)) L.UseSkill(2);
+            // Clavier : Espace attaque (voir Actor.LeaderThink), Maj mobilité, 1 et 2 compétences, 3 ultime.
+            Vector2 aim = hud.joyAim + InputBridge.KeyboardMove();
+            if (InputBridge.Down(GKey.Skill1)) L.UseSlot(Database.SlotSkill1, aim);
+            if (InputBridge.Down(GKey.Skill2)) L.UseSlot(Database.SlotSkill2, aim);
+            if (InputBridge.Down(GKey.Skill3)) L.UseSlot(Database.SlotUlt, aim);
             if (InputBridge.Down(GKey.Potion)) UsePotion();
-            if (InputBridge.Down(GKey.Dodge)) DoDodge();
-            if (InputBridge.Down(GKey.Interact)) TryTalk();
+            if (InputBridge.Down(GKey.Dodge)) DoMobility();
+            // Près d'un PNJ, la touche d'attaque sert aussi à parler (comme le gros bouton) ; E parle toujours.
+            if (InputBridge.Down(GKey.Interact) || (hud.TalkMode && InputBridge.Down(GKey.Attack))) TryTalk();
             if (InputBridge.Down(GKey.Menu)) hud.OpenMenu();
 
             ExitDef ex;
@@ -379,15 +403,20 @@ namespace Brumeval
             yield return hud.Fade(0f);
         }
 
-        /// Bouton d'esquive du héros contrôlé, dans la direction de la manette (ou droit devant).
-        /// Une classe qui a une compétence de mobilité (le Bond du Barbare) la lance à la place de l'esquive.
-        public void DoDodge()
+        /// Bouton de mobilité du héros contrôlé (Esquive, Bond, Pas de l'ombre…), dans la direction de la
+        /// manette, ou droit devant.
+        public void DoMobility()
         {
             var L = Leader;
             if (L == null) return;
-            Vector2 dir = hud.joy + InputBridge.KeyboardMove();
-            if (L.cls != null && L.cls.mobility != null) L.Leap(dir);
-            else L.Dodge(dir);
+            L.UseSlot(Database.SlotMove, hud.joyAim + InputBridge.KeyboardMove());
+        }
+
+        /// Vrai si un ennemi debout se trouve à moins de « dist » cases du héros contrôlé.
+        public bool FoeNear(float dist)
+        {
+            var L = Leader;
+            return L != null && Nearest(L, dist) != null;
         }
 
         public void Shake(float amount)
@@ -516,24 +545,39 @@ namespace Brumeval
 
         // ------------------------------------------------------------------ combat
 
-        /// « hitSfx » : bruitage de l'impact (par défaut le coup générique). Un critique a toujours son propre son.
-        public void Damage(Actor src, Actor tgt, float mult, string hitSfx = Database.SfxHit)
+        /// Inflige « mult » x l'attaque de « src » à « tgt ». Renvoie les dégâts du coup s'il a porté, 0 s'il a été
+        /// esquivé ou n'a pas eu lieu. « hitSfx » : bruitage de l'impact (par défaut le coup générique) ; un
+        /// critique a toujours son propre son. « quiet » : dégâts sur la durée (brûlure, sol brûlant) : pas de
+        /// critique, pas de défense, ni son, ni arrêt sur image, ni recul.
+        public float Damage(Actor src, Actor tgt, float mult, string hitSfx = Database.SfxHit, bool quiet = false)
         {
-            if (src == null || tgt == null || tgt.dead) return;
+            if (src == null || tgt == null || tgt.dead) return 0f;
             float a = src.atk * mult;
-            if (Time.time < src.atkBuffUntil) a *= 1.25f;
-            if (src.cls != null)
+            if (Time.time < src.atkBuffUntil) a *= 1f + src.atkBuffK;          // Cri de guerre
+            if (Time.time < src.dmgBuffUntil) a *= 1f + Database.BenedictionDmg;   // Bénédiction, palier 5
+            bool colossus = Time.time < src.colossusUntil;
+            if (colossus) a *= Database.ColosseDmg;
+            float rage = src.cls != null ? src.RageBonus() : 0f;
+            if (rage > 0f) a *= 1f + rage;
+            bool crit = false;
+            if (!quiet)
             {
-                int r = src.SkillLevel("rage");
-                if (r > 0 && src.hp < src.maxHp * 0.5f) a *= 1.1f + 0.05f * r;
+                float cc = src.crit + (Time.time < src.critBuffUntil ? src.critBuffK : 0f);
+                crit = src.nextCrit || Random.value < cc;
+                src.nextCrit = false;
+                if (crit) a *= Database.CritMult;
             }
-            float cc = src.crit + (Time.time < src.critBuffUntil ? 0.2f : 0f);
-            bool crit = src.nextCrit || Random.value < cc;
-            src.nextCrit = false;
-            if (crit) a *= 1.8f;
-            if (Time.time < tgt.vulnUntil) a *= 1.3f;
-            float d = Mathf.Max(1f, a * Random.Range(0.9f, 1.1f) - tgt.def * 0.6f);
-            if (!tgt.TakeDamage(d, src, crit)) return;          // esquivé : aucun effet d'impact
+            if (Time.time < tgt.vulnUntil) a *= 1f + tgt.vulnK;                // Faiblesse exposée
+            float d = Mathf.Max(1f, a * Random.Range(0.9f, 1.1f) - (quiet ? 0f : tgt.def * 0.6f));
+            if (!tgt.TakeDamage(d, src, crit)) return 0f;       // esquivé : aucun effet d'impact
+
+            if (src.cls != null && !src.dead)
+            {
+                src.OnDealt(crit, rage > 0f);                   // passifs : XP, PM rendus par un critique
+                // Colosse : chaque coup rend un peu de vie.
+                if (colossus && !quiet) src.Heal(src.maxHp * Database.ColosseLeech, false);
+            }
+            if (quiet) return d;
 
             CombatSfx(crit ? Database.SfxCrit : hitSfx, Database.SfxHit, src);
 
@@ -549,6 +593,7 @@ namespace Brumeval
                     tgt.knock = (tgt.Pos - src.Pos).normalized * (crit ? 7f : 4f);
             }
             else if (tgt == Leader) Shake(0.1f);
+            return d;
         }
 
         public static int XpNeed(int level)
@@ -560,25 +605,91 @@ namespace Brumeval
         {
             if (p.dead) return;
             p.xp += amount;
-            bool leveled = false;
+            int before = p.level;
             while (p.xp >= XpNeed(p.level))
             {
                 p.xp -= XpNeed(p.level);
                 p.level++;
-                p.skillPoints++;
                 p.Recompute(false);
                 p.hp = p.maxHp;
                 p.mp = p.maxMp;
-                leveled = true;
                 Fx.Text(p.Pos, "Niveau " + p.level + " !", new Color(1f, 0.9f, 0.4f), 0.45f);
-                hud.Toast(p.displayName + " passe niveau " + p.level);
             }
-            if (leveled)
+            if (p.level == before) return;
+            Fx.Ring(p.Pos, 1.4f, new Color(1f, 0.9f, 0.4f, 0.5f), 0.5f);
+            Sfx(Database.SfxLevel);
+            // Plus de point à répartir : un niveau peut débloquer des compétences (annoncées dans le même message).
+            if (!CheckUnlocks(p, before)) hud.Toast(p.displayName + " passe niveau " + p.level);
+        }
+
+        /// Compétences débloquées entre le niveau « fromLevel » (exclu) et le niveau actuel du héros : elles vont
+        /// d'elles-mêmes dans un emplacement libre, le Menu clignote, et un message l'annonce.
+        /// Renvoie vrai si quelque chose a été débloqué.
+        bool CheckUnlocks(Actor p, int fromLevel)
+        {
+            var sk = p.cls.skills;
+            bool any = false;
+            for (int i = 0; i < sk.Length; i++)
             {
-                Fx.Ring(p.Pos, 1.4f, new Color(1f, 0.9f, 0.4f, 0.5f), 0.5f);
-                Sfx("niveau");
-                Tip(Database.TipSkill);
+                var s = sk[i];
+                if (s.unlock <= fromLevel || s.unlock > p.level) continue;
+                any = true;
+                p.skillSeen[i] = false;
+                var displaced = p.AutoEquip(i);
+                string who = p.displayName + " niveau " + p.level + " — ";
+                if (s.cat == SkillCat.Ultime)
+                {
+                    hud.ToastGold(who + "Ultime débloqué : " + s.name + " !", UltToastTime);
+                    // La compétence qui occupait l'emplacement doré n'est pas perdue : on le dit pour le héros du joueur.
+                    if (displaced != null && p == Leader) hud.Toast(displaced.name + " reste dans tes compétences (Menu)");
+                }
+                else hud.Toast(who + "nouvelle compétence : " + s.name);
             }
+            if (any) Tip(Database.TipSkill);
+            return any;
+        }
+
+        /// Une compétence vient de monter de niveau à l'usage (appelé par Actor.GainSkillXp).
+        public void OnSkillLevel(Actor a, int i)
+        {
+            var s = a.cls.skills[i];
+            int lv = a.skillLv[i];
+            Fx.Text(a.Pos + Vector2.up * 0.4f, s.name + " niv " + lv, new Color(1f, 0.9f, 0.5f), 0.3f);
+            SfxVol(Database.SfxLevel, Database.SkillUpVolume);
+            if (lv == Database.SkillStep1 || lv == Database.SkillStep2)
+            {
+                // Palier : un nouvel effet arrive. Toujours annoncé, même en plein combat de boss.
+                string effect = lv == Database.SkillStep1 ? s.p5 : s.p10;
+                hud.ToastGold(s.name + " niveau " + lv + (effect.Length > 0 ? " : " + effect + " !" : " !"), StepToastTime);
+                Fx.Ring(a.Pos, 1.6f, new Color(1f, 0.85f, 0.4f, 0.6f), 0.6f);
+                return;
+            }
+            // Les autres montées sont regroupées : plusieurs en moins de 2 s ne font qu'un message.
+            if (upCount == 0)
+            {
+                upFlushAt = Time.unscaledTime + Database.SkillUpGroup;
+                upText = s.name;
+            }
+            else if (upCount < Database.SkillUpMaxNames)
+            {
+                // À partir de la 2e, on passe au format court : « Tourbillon niv 3 · Soin niv 4 ».
+                if (upCount == 1) upText += " niv " + upFirstLv;
+                upText += " · " + s.name + " niv " + lv;
+            }
+            if (upCount == 0) upFirstLv = lv;
+            upCount++;
+        }
+
+        int upFirstLv;
+        const float UltToastTime = 3f, StepToastTime = 3.5f;
+
+        /// Annonce les montées de niveau en attente. Pendant un combat de boss, elles attendent la fin.
+        void FlushSkillUps()
+        {
+            if (upCount == 0 || Time.unscaledTime < upFlushAt || bossActive != null) return;
+            hud.Toast(upCount == 1 ? upText + " passe niveau " + upFirstLv : upText);
+            upCount = 0;
+            upText = "";
         }
 
         public void OnKill(Actor m)
@@ -593,6 +704,8 @@ namespace Brumeval
                 Fx.Text(m.Pos + Vector2.up * 0.3f, "+" + g + " or", new Color(1f, 0.85f, 0.3f), 0.3f);
                 Fx.Coins(m.Pos, Mathf.Clamp(2 + g / 2, 3, md.boss ? 14 : 7));
             }
+            // Chaque ennemi tué par le groupe avance la recharge des ultimes d'une seconde.
+            foreach (var p in party) p.UltKill(Database.UltKillCdr);
             foreach (var p in party) GainXp(p, md.xp);
 
             foreach (var q in Database.Quests)
@@ -935,6 +1048,7 @@ namespace Brumeval
                 p.Revive(1f);
                 p.hp = p.maxHp;
                 p.mp = p.maxMp;
+                p.ReadyAll();
             }
             Save();
             Sfx("soin");
@@ -960,6 +1074,13 @@ namespace Brumeval
                 gold -= MercenaryPrice;
                 var c = list[k];
                 var a = AddHero(c, MercNames[Random.Range(0, MercNames.Length)], Leader != null ? Leader.level : 1);
+                // Pour ne pas être en retard sur le groupe, il arrive avec les compétences de sa barre déjà montées :
+                // niveau min(5, 1 + niveau du héros / 3).
+                int mercLv = Mathf.Clamp(1 + a.level / Database.MercSkillEvery, 1, Database.MercSkillCap);
+                for (int slot = 0; slot < a.bar.Length; slot++)
+                    if (a.bar[slot] >= 0) a.skillLv[a.bar[slot]] = mercLv;
+                a.ReadyAll();
+                a.Recompute(true);
                 a.transform.position = Leader != null ? Leader.Pos + new Vector2(0.7f, -0.6f) : Vector2.zero;
                 hud.Toast(a.displayName + " (" + c.name + ") rejoint le groupe");
             });
@@ -1063,12 +1184,31 @@ namespace Brumeval
             var s = new SaveData { gold = gold, playTime = playTime, kills = kills };
             foreach (var p in party)
             {
-                s.heroes.Add(new HeroSave
+                var h = new HeroSave
                 {
                     cls = p.cls.id, name = p.displayName, weapon = p.weaponId, armor = p.armorId,
-                    level = p.level, xp = p.xp, sp = p.skillPoints,
-                    skillLv = (int[])p.skillLv.Clone(), ai = (int[])p.aiMode.Clone()
-                });
+                    level = p.level, xp = p.xp, ver = SaveVersion, bar = new string[Database.BarSlots]
+                };
+                // Les compétences sont retenues par leur id : l'ordre de la liste d'une classe peut changer.
+                var sk = p.cls.skills;
+                for (int i = 0; i < sk.Length; i++)
+                {
+                    if (p.skillLv[i] > 1 || p.skillXp[i] > 0)
+                    {
+                        h.skIds.Add(sk[i].id);
+                        h.skLv.Add(p.skillLv[i]);
+                        h.skXp.Add(p.skillXp[i]);
+                    }
+                    if (p.aiMode[i] != 0)
+                    {
+                        h.aiIds.Add(sk[i].id);
+                        h.aiModes.Add(p.aiMode[i]);
+                    }
+                    if (p.skillSeen[i] && p.Unlocked(i)) h.skSeen.Add(sk[i].id);
+                }
+                for (int slot = 0; slot < h.bar.Length; slot++)
+                    h.bar[slot] = p.bar[slot] >= 0 ? sk[p.bar[slot]].id : "";
+                s.heroes.Add(h);
             }
             foreach (var kv in inv) { s.invIds.Add(kv.Key); s.invCounts.Add(kv.Value); }
             foreach (var kv in qState) { s.qIds.Add(kv.Key); s.qStates.Add(kv.Value); s.qProg.Add(Prog(kv.Key)); }
@@ -1086,19 +1226,22 @@ namespace Brumeval
 
             session++;
             ClearParty();
+            bool converted = false;
             foreach (var h in s.heroes)
             {
                 var a = Actor.CreateHero(Database.Class(h.cls), h.name);
                 a.level = Mathf.Max(1, h.level);
-                a.xp = h.xp;
-                a.skillPoints = h.sp;
-                if (h.skillLv != null && h.skillLv.Length == a.skillLv.Length) a.skillLv = h.skillLv;
-                if (h.ai != null && h.ai.Length == a.aiMode.Length) a.aiMode = h.ai;
+                a.xp = Mathf.Max(0, h.xp);
+                a.InitSkills();             // base : tout au niveau 1, barre conseillée pour ce niveau
+                if (h.ver >= SaveVersion) ReadSkills(a, h);
+                else { ConvertOldSkills(a, h); converted = true; }
+                a.ReadyAll();
                 a.weaponId = h.weapon ?? "";
                 a.armorId = h.armor ?? "";
                 a.Recompute(true);
                 party.Add(a);
             }
+            upCount = 0;
             gold = s.gold;
             inv.Clear();
             if (s.invIds != null && s.invCounts != null)
@@ -1125,7 +1268,84 @@ namespace Brumeval
             started = true;
             World.Load("brumeval", '@');
             UpdateObjective();
+            if (converted) hud.Toast("Nouveau : tes compétences montent à l'usage. Regarde Menu > Compétences");
             return true;
+        }
+
+        /// Compétences d'une sauvegarde de la bêta 0.7 ou plus. Tout champ absent ou inconnu est ignoré :
+        /// le héros garde alors la valeur de départ (niveau 1, barre conseillée).
+        void ReadSkills(Actor a, HeroSave h)
+        {
+            var c = a.cls;
+            if (h.skIds != null)
+            {
+                for (int k = 0; k < h.skIds.Count; k++)
+                {
+                    int i = c.Index(h.skIds[k]);
+                    if (i < 0) continue;            // compétence retirée du jeu depuis
+                    int lv = h.skLv != null && k < h.skLv.Count ? h.skLv[k] : 1;
+                    a.skillLv[i] = Mathf.Clamp(lv, 1, Database.SkillMaxLv);
+                    int x = h.skXp != null && k < h.skXp.Count ? h.skXp[k] : 0;
+                    // XP dans le niveau en cours : jamais plus que ce qu'il faut pour le niveau suivant.
+                    a.skillXp[i] = a.skillLv[i] >= Database.SkillMaxLv ? 0 : Mathf.Clamp(x, 0, Database.SkillXpCost[a.skillLv[i] - 1] - 1);
+                }
+            }
+            if (h.aiIds != null)
+            {
+                for (int k = 0; k < h.aiIds.Count; k++)
+                {
+                    int i = c.Index(h.aiIds[k]);
+                    if (i >= 0 && h.aiModes != null && k < h.aiModes.Count) a.aiMode[i] = Mathf.Clamp(h.aiModes[k], 0, 2);
+                }
+            }
+            if (h.bar != null && h.bar.Length == Database.BarSlots)
+            {
+                int attack = a.bar[Database.SlotAttack];        // attaque de la barre conseillée, en secours
+                for (int slot = 0; slot < a.bar.Length; slot++) a.bar[slot] = -1;
+                for (int slot = 0; slot < a.bar.Length; slot++)
+                {
+                    int i = c.Index(h.bar[slot]);
+                    // On ne garde que ce qui est encore valable : débloqué, bonne catégorie, pas en double.
+                    if (i >= 0 && a.Accepts(slot, i) && a.SlotOf(i) < 0) a.bar[slot] = i;
+                }
+                if (a.bar[Database.SlotAttack] < 0) a.bar[Database.SlotAttack] = attack;    // jamais sans attaque de base
+            }
+            // Une compétence débloquée absente de la liste « vue » fait clignoter le Menu (par exemple une
+            // compétence ajoutée au jeu depuis la sauvegarde).
+            if (h.skSeen != null)
+            {
+                for (int i = 0; i < c.skills.Length; i++)
+                    if (a.Unlocked(i)) a.skillSeen[i] = h.skSeen.Contains(c.skills[i].id);
+            }
+        }
+
+        /// Ancienne sauvegarde (points à répartir, 3 compétences par classe). Les niveaux sont gardés (1 à 5),
+        /// l'XP repart de zéro, la barre est la barre conseillée, et chaque point non dépensé donne un niveau,
+        /// à tour de rôle, aux compétences de la barre (compétence 1, compétence 2, emplacement doré, passif).
+        void ConvertOldSkills(Actor a, HeroSave h)
+        {
+            var c = a.cls;
+            for (int k = 0; k < c.legacy.Length; k++)
+            {
+                int i = c.Index(c.legacy[k]);
+                if (i < 0) continue;
+                if (h.skillLv != null && k < h.skillLv.Length) a.skillLv[i] = Mathf.Clamp(h.skillLv[k], 1, Database.LegacyMaxLv);
+                if (h.ai != null && k < h.ai.Length) a.aiMode[i] = Mathf.Clamp(h.ai[k], 0, 2);
+            }
+            int points = Mathf.Max(0, h.sp);
+            bool given = true;
+            while (points > 0 && given)
+            {
+                given = false;
+                for (int slot = Database.SlotSkill1; slot <= Database.SlotPassive && points > 0; slot++)
+                {
+                    int i = a.bar[slot];
+                    if (i < 0 || a.skillLv[i] >= Database.LegacyMaxLv) continue;
+                    a.skillLv[i]++;
+                    points--;
+                    given = true;
+                }
+            }
         }
 
         // ------------------------------------------------------------------ musique et bruitages
@@ -1188,6 +1408,14 @@ namespace Brumeval
         /// Identifiants génériques : coup, critique, esquive, mort_monstre, soin, niveau, quete, ui, pietinement,
         /// charge, boss_phase. Sons par classe et par compétence : voir specs/sons-classes.md.
         public void Sfx(string id) { Sfx(id, null); }
+
+        /// Même bruitage, joué à « k » fois le volume des effets (0 à 1).
+        public void SfxVol(string id, float k)
+        {
+            if (Settings.sfx <= 0.001f || sfx == null) return;
+            var clip = SfxClip(id);
+            if (clip != null) sfx.PlayOneShot(clip, Settings.sfx * Mathf.Clamp01(k));
+        }
 
         /// Même chose avec un son de repli : si Sfx/<id> n'existe pas encore, on joue Sfx/<fallback>.
         public void Sfx(string id, string fallback)

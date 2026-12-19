@@ -14,6 +14,21 @@
 | ux-mobile | Commandes tactiles, interface, lisibilité iPhone |
 | testeur-qa | Tests avant publication, rapports de bugs |
 
+## Fait — bêta 0.7 « Barre de combat et compétences à l'usage » (19 déc. 2026) — code écrit sans compilateur, à compiler et tester sur le Mac
+Spécification : `specs/menu-competences.md` (lot 1), plus les retours du test de la 0.6 sur iPhone. Uniquement du code et des données ; aucune image ni son généré.
+- **Barre de combat** : Attaque, Mobilité (à la place d'Esquive), Compétence 1, Compétence 2, emplacement doré (Ultime ; avant le niveau 5 il reçoit une 3e compétence, contour gris), et un passif sans bouton. Clavier : Espace, Maj, 1, 2, 3. Un emplacement vide n'est pas dessiné. L'ultime prêt pulse en doré ; en recharge, son anneau doré se remplit.
+- **Menu Compétences** (onglet du Menu, aussi par le bouton « Compétences de … » de l'onglet Statut) : à gauche les 6 emplacements, au milieu les compétences de la catégorie (bloquées : cadenas et « Niveau N requis »), à droite la fiche (niveau, barre d'XP, chiffres réels, coût, paliers 5 et 10, Équiper ou Retirer, IA). Toucher deux fois une compétence l'équipe. Bouton « Barre conseillée ». Même écran pour les compagnons. Le bouton Menu et le portrait clignotent tant qu'une nouvelle compétence n'a pas été regardée.
+- **Progression à l'usage** : plus de points à répartir. Chaque compétence équipée gagne de l'XP quand elle sert (règles du §4 de la spec), niveaux 1 à 10, +5 % d'effet et -2 % de recharge par niveau. Messages : « Nouvelle compétence », « Ultime débloqué » (doré), « X passe niveau N » (regroupés, retenus pendant un boss), palier 5 en doré.
+- **Attaque de base** : elle rend des PM quand elle touche (Barbare 3, les autres 2).
+- **Contenu** : les compétences existantes, l'Esquive commune aux 6 classes, le Bond et le Pas de l'ombre en mobilité (Pas de l'ombre : 5 PM, 6 s, saut de 4 cases sans cible), une attaque de base par classe, et 6 ultimes au niveau 5 : Colosse, Rempart de lumière, Mille entailles, Tir de lanterne, Aube, Chute d'étoile. Paliers 5 codés pour toutes ces compétences (ultimes compris). Les paliers 10 sont affichés mais pas codés (lot 3).
+- **Sauvegarde** : nouveaux champs (version 2). Une ancienne sauvegarde est convertie au chargement : niveaux gardés (1 à 5), points non dépensés distribués, barre conseillée, message d'information.
+- **Bouton Attaque** (retour iPhone) : chaque appui donne toujours un coup visible, même sans cible (trace de lame, son de la classe). Mêlée : tous les ennemis dans un arc de 100° devant. Distance : le tir part dans la direction visée. Le héros ne s'approche tout seul que manette au repos, ennemi à moins de 4 cases.
+- **Parler** (retour iPhone) : près d'un PNJ, le gros bouton devient « Parler » (doré) ; le petit bouton du milieu est supprimé. Un ennemi à moins de 3 cases : le bouton attaque. Touche E inchangée.
+- **Sortie de la Lisière** (retour iPhone) : couloir élargi à 3 cases de haut (`tools/maps.py`, `MapData.cs` régénéré), aide qui fait glisser le héros dans une sortie quand la manette pousse vers elle, repère lumineux au sol sur chaque sortie avec le nom de la destination à l'approche.
+- **Tourbillon** (retour iPhone) : image qui change de direction 12 fois par seconde avec un léger flou, lame rapide avec images fantômes, anneau de sillage, poussière projetée, éclat blanc sur chaque ennemi touché.
+- **Bond** : c'est un vrai saut, il passe au-dessus des rochers, des murs et de l'eau. Il se pose au point visé, sinon sur la première place libre en reculant ; jamais hors carte, dans l'eau, dans un mur, ni dans une clairière fermée du décor.
+- **Grand Cerf blanc** : 520 → 8 000 PV. Calcul (`niveau 6, compétences niveau 3, 70 % du temps à frapper`) : Barbare + Prêtre + Chasseur 141 dégâts/s, Barbare + Prêtre + Archimage 127, Voleur + Prêtre + Templier 130, Chasseur + Prêtre + Voleur 156, Barbare + Prêtre seuls 84. Soit 51 à 63 s à trois sur le papier (les compagnons lancent moins souvent que le calcul : viser 60 à 75 s en jeu), environ 95 s à deux.
+
 ## Fait — bêta 0.6 « Bond et meutes » (19 déc. 2026) — première version compilée (0 erreur) et testée une fois ; corrections du 1er test écrites, à recompiler
 Demande de Nicolas : des combats plus dynamiques, façon hack'n'slash, au lieu du 1 contre 1. Réglages chiffrés : `specs/bond-et-meutes.md`. Uniquement du code et des données ; aucune image ni son généré ici.
 - **Bond du Barbare** : à la place du bouton Esquive (même endroit, touche Maj), pour le Barbare seulement. 3 charges qui reviennent une à une en 2,5 s, sans PM. Saut de 3,5 cases au plus, 0,3 s en l'air (image qui monte, ombre au sol), intouchable pendant le saut. Direction de la manette, ou droit devant ; il fait toujours au moins 2 cases, ignore les ennemis collés au héros (moins de 1,5 case) et vise, dans un cône de 50°, l'atterrissage qui touche le plus d'ennemis. À l'atterrissage : onde de choc (dégâts, ralentissement, recul), secousse, poussière. Le bond s'arrête devant un mur et peut survoler un coin d'étang. Bouton avec 3 pastilles et un anneau de recharge. Son attendu : `comp_bond.ogg` (repli sur `coup`).
@@ -49,6 +64,12 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Version web en ligne, testée au démarrage sur ordinateur.
 
 ## Problèmes connus
+- Bêta 0.7 : écrite sans compilateur, jamais compilée ni jouée. À regarder en premier : le menu Compétences en 16:9, 19,5:9 et 4:3 (textes coupés ?), le bouton doré, la trace du coup de base, le Tourbillon, la sortie de la Lisière, une ancienne sauvegarde.
+- Bêta 0.7 : la sortie élargie de la Lisière déborde un peu sur le pied de l'arbre (ligne 3) et sur un buisson (ligne 5) de la carte peinte.
+- Bêta 0.7 : sons des 6 ultimes absents (`comp_colosse`, `comp_rempart_lumiere`, `comp_mille_entailles`, `comp_tir_lanterne`, `comp_aube`, `comp_chute_etoile`) : repli sur `critique` (ou `soin` pour Aube). À commander au sound-designer, avec chiffrage.
+- Bêta 0.7 : le Cerf à 8 000 PV n'a jamais été joué ; le combat dure 10 fois plus longtemps qu'avant, donc ses dégâts pèsent beaucoup plus. À rejouer avec 2 puis 3 héros (`MonsterDef` du cerf dans `Database.cs`).
+- Bêta 0.7 : lot 2 (2e attaques, mobilités de classe, nouvelles compétences et passifs) et lot 3 (ultimes du niveau 10, paliers 10) pas commencés. Templier, Chasseur, Prêtre et Archimage n'ont pas encore de passif.
+- Bêta 0.7 : au niveau 5, l'ultime prend l'emplacement doré ; le Templier perd donc sa Prière de lumière de la barre (elle reste dans la liste) tant que le joueur ne la remet pas.
 - Bêta 0.4 : compile sur le Mac (0 erreur) et premier test dans l'éditeur fait. Corrections du 1er retour écrites mais pas encore revues à l'écran : texte des dialogues au survol, place des notifications, caméra qui dépasse le bord de carte, carte peinte recalée sur la grille, flèche d'objectif hors des commandes.
 - Cartes peintes : `Assets/Editor/CarteImport.cs` garde leur taille d'origine à l'import. À faire une fois sur le Mac : menu **Brumeval > Réimporter les cartes peintes**.
 - Jamais testé au doigt sur un vrai iPhone (manette, boutons, zone sûre, mémoire, son).
@@ -64,7 +85,6 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Deux meutes voisines peuvent s'enchaîner (les loups du centre-est sont à 5 cases des deux meutes de slimes) : la carte est petite.
 - La meute de slimes du sud est à 5 cases du Cerf (repérage à 6) : s'y battre côté est peut attirer le boss.
 - Sons `comp_bond` et `comp_tourbillon` : fichiers absents à l'écriture du code (repli : `coup` pour le Bond, rien pour le départ du Tourbillon).
-- Le Bond n'a pas de niveau, et un Barbare compagnon (non contrôlé) ne bondit pas : il suit en courant.
 - Interface dessinée par code (formes simples) : pas encore de cadres illustrés.
 - Le boss peut être attiré loin de son coin : il abandonne alors le combat et se soigne (comportement de la 0.3, non revu).
 - Une sauvegarde faite hors de l'auberge reprend toujours au centre du village.
@@ -73,12 +93,12 @@ Spécification : `specs/chapitre1-finition.md`. Aucune nouvelle image ni son : u
 - Emblème d'éveil sans effet.
 - Pas de message « Tourne ton téléphone » pendant le chargement de la page (à faire dans le modèle de page web, car le build écrase `docs/`).
 
-## Prochaine étape proposée — valider la 0.6
-1. Compiler sur le Mac, corriger les erreurs éventuelles, puis jouer la Lisière avec le Barbare (testeur-qa) : Bond, Tourbillon, meutes.
-2. Déposer `comp_bond.ogg` et `comp_tourbillon.ogg` dans `Assets/Resources/Sfx` (sound-designer, après accord).
-3. Équilibrage chiffré des meutes, classe par classe, puis du Cerf (game-designer, combat-designer).
-4. Première partie de Nicolas sur iPhone : manette, bouton Bond, lisibilité des mêlées (ux-mobile).
-5. Une compétence de mobilité pour les cinq autres classes, si le Bond plaît (combat-designer).
+## Prochaine étape proposée — valider la 0.7
+1. Compiler sur le Mac, corriger les erreurs éventuelles, puis jouer (testeur-qa) : bouton Attaque, Parler, sortie de la Lisière, Bond par-dessus un rocher, Tourbillon, menu Compétences, montée d'une compétence, ultime au niveau 5, chargement d'une ancienne sauvegarde.
+2. Relecture tactile du menu Compétences et du bouton doré sur iPhone (ux-mobile).
+3. Rejouer le Cerf à 8 000 PV et régler ses dégâts (combat-designer).
+4. Sons des 6 ultimes et de la montée de compétence (sound-designer, après chiffrage et accord).
+5. Lot 2 de `specs/menu-competences.md`.
 6. Alléger la version web (programmeur-unity).
 
 ## Plus tard

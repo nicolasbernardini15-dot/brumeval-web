@@ -61,8 +61,11 @@ rect(l, 5, 14, 7, 14)           # rochers de l'étang
 rect(l, 15, 13, 18, 14)         # tronc couché
 for (x, y) in [(22, 8), (24, 7), (25, 7), (26, 7), (28, 8), (29, 9), (21, 10), (21, 11), (29, 11), (27, 13), (22, 13)]:
     l[y][x] = '#'                # pierres levées de l'arène
-l[4][0] = '1'
-put(l, 1 + 0, 4, '.') if False else None
+# Sortie vers Brumeval : 3 cases de haut (lignes 3 à 5), sur les colonnes 0 et 1. Avec une seule case de haut,
+# il fallait être aligné au pixel près pour entrer dans le couloir (le héros a un rayon de 0,28 case).
+for y in (3, 4, 5):
+    l[y][0] = '1'
+    l[y][1] = '.'
 l[4][1] = '<'
 for (x, y) in [(8, 6), (12, 7), (17, 10), (3, 13), (19, 12), (11, 3)]:
     put(l, x, y, 'w')

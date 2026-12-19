@@ -41,6 +41,9 @@ namespace Brumeval
     public class Hud : MonoBehaviour
     {
         public Vector2 joy;
+        // Dernière direction connue de la manette. Les boutons sont lus avant la manette dans Tick : au moment où un
+        // bouton de mobilité est touché, « joy » de cette image n'est pas encore calculé, « joyAim » si.
+        public Vector2 joyAim;
         public bool attackHeld;
 
         enum Mode { Title, ClassPick, Play, Menu, Shop, Options, ChapterEnd }
@@ -59,7 +62,18 @@ namespace Brumeval
         const float DragStart = 12f;           // déplacement du doigt à partir duquel on fait défiler une liste
         const float EndDelay = 1.6f;           // temps laissé à la récompense avant l'écran de fin de chapitre
         const int NoPointer = int.MinValue;
-        const int TabQuests = 4;
+        const int TabSkills = 1, TabQuests = 4;
+        const float TalkFoeRange = 3f;         // un ennemi à moins de 3 cases : le bouton Attaque attaque, il ne parle pas
+        // --- Menu Compétences
+        const float SkRowH = 76f, SkCardH = 84f, SkBtnH = 64f;
+        static readonly string[] LvText = { "", "niv 1", "niv 2", "niv 3", "niv 4", "niv 5", "niv 6", "niv 7", "niv 8", "niv 9", "niv 10" };
+        static readonly string[] AiLabels = { "IA : Normal", "IA : Élevé", "IA : Off" };
+        // Couleur du contour par catégorie : attaque, mobilité, compétence, ultime, passif.
+        static readonly Color[] CatColors =
+        {
+            new Color(0.95f, 0.45f, 0.35f), new Color(0.55f, 0.85f, 1f), new Color(0.85f, 0.87f, 0.95f),
+            new Color(0.96f, 0.82f, 0.45f), new Color(0.65f, 0.9f, 0.6f)
+        };
 
         // --- Choix du héros
         const float PickHeroSize = 432f;       // côté de l'image du héros : 60 % de la hauteur de l'écran
@@ -87,7 +101,6 @@ namespace Brumeval
         };
 
         static readonly string[] Tabs = { "Statut", "Compétences", "Équipement", "Sac", "Quêtes", "Options" };
-        static readonly string[] AiNames = { "Normal", "Élevé", "Off" };
         // Partie de la feuille du héros montrée dans les portraits : tête et épaules de la pose de face (case haut-gauche).
         static readonly Rect FaceCrop = new Rect(0.11f, 0.71f, 0.28f, 0.28f);
         static readonly Rect FaceFull = new Rect(0f, 0.5f, 0.5f, 0.5f);
@@ -124,14 +137,14 @@ namespace Brumeval
         Vector2 joyOrigin, joyPos, joyHome;
 
         // Zones du jeu
-        Rect rAttack, rDodge, rPotion, rMana, rTalk, rMenu, rSwitch, rMini, rQuest;
+        Rect rAttack, rDodge, rPotion, rMana, rMenu, rSwitch, rMini, rQuest;
         readonly Rect[] rSkill = new Rect[3];
         readonly Rect[] rPortrait = new Rect[3];
         float topY = 86f;               // hauteur du bandeau de cible / barre de boss
         float bandBottom = 86f;         // bas de ce bandeau quand il est affiché (les notifications se rangent dessous)
-        bool pAttack, pDodge, pPotion, pMana, pTalk, pMenu, pSwitch;
+        bool pAttack, pDodge, pPotion, pMana, pMenu, pSwitch;
         readonly bool[] pSkill = new bool[3];
-        bool npcNear;
+        bool npcNear, talkMode;
         string questLine = "";
         bool questMain;
         float nextQuestRefresh;
@@ -147,6 +160,13 @@ namespace Brumeval
         bool dragMoved;
         int menuClosedFrame = -1;
         readonly List<string> tmpKeys = new List<string>();
+        // Menu Compétences : héros affiché, emplacement choisi, compétence montrée dans la fiche
+        Actor skHero;
+        int skSlot = Database.SlotSkill1, skSel = -1;
+        // Textes de la fiche, refaits seulement quand ce qu'ils montrent change
+        Actor fHero;
+        int fIdx = -1, fLv, fXp, fAtk, fLevel;
+        string fLevelText = "", fXpText = "", fBody = "", fCost = "", fNext = "", fP5 = "", fP10 = "";
 
         // Boutons de menu : ils suivent les mêmes touchers que le jeu (InputBridge), pas les clics simulés par Unity.
         // Un bouton se déclenche quand le doigt se pose ET se relève dessus, sur le même écran (« epoch » inchangé).
@@ -179,8 +199,9 @@ namespace Brumeval
         readonly Txt[] tName = { new Txt(), new Txt(), new Txt() };
         readonly Txt[] tHp = { new Txt(), new Txt(), new Txt() };
         readonly Txt[] tMp = { new Txt(), new Txt(), new Txt() };
-        readonly Txt[] tCost = { new Txt(), new Txt(), new Txt() };
-        readonly Txt[] tCd = { new Txt(), new Txt(), new Txt() };
+        // Boutons de la barre de combat : compétence 1, compétence 2, emplacement doré, mobilité
+        readonly Txt[] tCost = { new Txt(), new Txt(), new Txt(), new Txt() };
+        readonly Txt[] tCd = { new Txt(), new Txt(), new Txt(), new Txt() };
         readonly Txt tPotion = new Txt(), tMana = new Txt(), tGold = new Txt(), tTarget = new Txt(), tBossHp = new Txt();
         readonly Txt tVolMusic = new Txt(), tVolSfx = new Txt();
 
@@ -188,6 +209,7 @@ namespace Brumeval
         GUIStyle sTitle, sText, sTextMid, sSmall, sTiny, sCenter, sCenterSmall, sBig, sBarNum, sDisc, sDiscBig, sLine, sSkill;
         GUIStyle sBtn, sBtnBig, sTab, sParch, sParchName, sBossName, sNote, sValue;
         GUIStyle sPickName, sPickSkill, sPickDesc, sPickNum;
+        GUIStyle sSkName, sSkInfo, sSkTag, sSkLv;
         GUIStyle bxPanel, bxDark, bxGold, bxParch;
         Texture2D texDisc, texRing, texGlow, texDiamond, texTitle, texEnd;
         readonly Texture2D[] texArrows = new Texture2D[Art.ArrowSteps];
@@ -199,6 +221,9 @@ namespace Brumeval
         public bool IntroPlaying { get { return introPlaying && InDialogue; } }
         public bool CardShowing { get { return Time.unscaledTime < cardStart + cardDur; } }
         static bool IsPortrait { get { return Screen.height > Screen.width; } }
+
+        /// Vrai quand le gros bouton Attaque sert à parler : un PNJ est à portée de voix et aucun ennemi n'est proche.
+        public bool TalkMode { get { return talkMode; } }
 
         /// Vrai quand le jeu doit attendre l'interface (menu, dialogue, écran de fin, téléphone à la verticale).
         public bool Blocking { get { return mode != Mode.Play || InDialogue || endPending || IsPortrait; } }
@@ -213,6 +238,9 @@ namespace Brumeval
 
         /// Notification courte. Jusqu'à 3 à l'écran : elles s'empilent, puis s'effacent en fondu.
         public void Toast(string t) { AddNote(t, NoteLife, false); }
+
+        /// Notification importante (ultime débloqué, palier de compétence) : texte doré, durée choisie.
+        public void ToastGold(string t, float life) { AddNote(t, life, true); }
 
         /// Astuce de première fois : reste plus longtemps et se distingue par sa couleur.
         public void Tip(string t) { AddNote("Astuce — " + t, TipLife, true); }
@@ -440,7 +468,8 @@ namespace Brumeval
             rSwitch = new Rect(vw - 250, 8, 116, 60);
             rMini = new Rect(vw - 210, 76, 200, 112);
 
-            // Pouce droit : l'attaque, la plus grosse, et autour d'elle l'esquive et les trois compétences en arc.
+            // Pouce droit : l'attaque, la plus grosse, et autour d'elle la mobilité, les deux compétences et,
+            // le plus loin du pouce (pas d'appui par erreur), l'emplacement doré de l'ultime.
             var a = new Vector2(vw - 108, VH - 132);
             rAttack = Around(a, 136);
             rDodge = Around(a + new Vector2(-141, 51), 84);
@@ -450,7 +479,6 @@ namespace Brumeval
 
             rPotion = new Rect(vw * 0.5f - 90, VH - 96, 82, 82);
             rMana = new Rect(vw * 0.5f + 8, VH - 96, 82, 82);
-            rTalk = new Rect(vw * 0.5f - 110, VH - 190, 220, 78);
             joyHome = new Vector2(44 + JoyR, VH - 44 - JoyR);
             // Sur un écran étroit (4:3), le bandeau du haut passe sous le suivi de quête.
             topY = vw >= 1180f ? 86f : 140f;
@@ -478,7 +506,7 @@ namespace Brumeval
             Layout();
             joy = Vector2.zero;
             attackHeld = false;
-            pAttack = pDodge = pPotion = pMana = pTalk = pMenu = pSwitch = false;
+            pAttack = pDodge = pPotion = pMana = pMenu = pSwitch = false;
             pSkill[0] = pSkill[1] = pSkill[2] = false;
             if (g == null) return;
 
@@ -529,6 +557,8 @@ namespace Brumeval
             }
 
             npcNear = g.TalkTarget() != null;
+            // Près d'un PNJ, le bouton Attaque devient « Parler », sauf si un ennemi est tout près (priorité au combat).
+            talkMode = npcNear && !g.FoeNear(TalkFoeRange);
             if (Time.unscaledTime >= nextQuestRefresh)
             {
                 nextQuestRefresh = Time.unscaledTime + 0.3f;
@@ -558,15 +588,17 @@ namespace Brumeval
                     for (int i = 0; i < 3; i++)
                     {
                         if (!InDisc(rSkill[i], q)) continue;
-                        if (L != null) L.UseSkill(i);
+                        // Compétence 1, compétence 2, emplacement doré. La direction sert aux compétences qui se dirigent.
+                        if (L != null) L.UseSlot(Database.SlotSkill1 + i, joyAim + InputBridge.KeyboardMove());
                         used = true;
                         break;
                     }
                     if (used) continue;
-                    if (InDisc(rDodge, q)) { g.DoDodge(); continue; }
+                    if (InDisc(rDodge, q)) { g.DoMobility(); continue; }
                     if (InDisc(rPotion, q)) { g.UsePotion(); continue; }
                     if (InDisc(rMana, q)) { g.UseManaPotion(); continue; }
-                    if (npcNear && rTalk.Contains(q)) { g.Sfx("ui"); g.TryTalk(); joyId = NoPointer; return; }
+                    // Le gros bouton parle quand un PNJ est à portée (voir talkMode) ; sinon il attaque (plus bas).
+                    if (talkMode && InDisc(rAttack, q)) { g.Sfx("ui"); g.TryTalk(); joyId = NoPointer; return; }
                     if (!InDisc(rAttack, q) && JoyZone(q))
                     {
                         joyId = p.id;
@@ -579,11 +611,10 @@ namespace Brumeval
                 }
                 if (p.ended) continue;
                 // Doigt posé : on allume le bouton qu'il couvre ; l'attaque reste active tant qu'on la maintient.
-                if (InDisc(rAttack, q)) { attackHeld = true; pAttack = true; }
+                if (InDisc(rAttack, q)) { attackHeld = !talkMode; pAttack = true; }
                 else if (InDisc(rDodge, q)) pDodge = true;
                 else if (InDisc(rPotion, q)) pPotion = true;
                 else if (InDisc(rMana, q)) pMana = true;
-                else if (rTalk.Contains(q)) pTalk = true;
                 else if (rMenu.Contains(q)) pMenu = true;
                 else if (rSwitch.Contains(q)) pSwitch = true;
                 else
@@ -608,6 +639,7 @@ namespace Brumeval
                 joy = Vector2.ClampMagnitude(d, 1f);
                 if (joy.magnitude < JoyDead) joy = Vector2.zero;
             }
+            joyAim = joy;
         }
 
         /// Suit le toucher qui sert aux boutons de menu : le dernier doigt posé (ou la souris).
@@ -798,6 +830,16 @@ namespace Brumeval
             sPickDesc = TextStyle(15, TextAnchor.UpperLeft, new Color(0.78f, 0.80f, 0.86f), true);
             sPickDesc.clipping = TextClipping.Clip;
             sPickNum = TextStyle(17, TextAnchor.MiddleRight, light, false);
+            sSkName = TextStyle(20, TextAnchor.MiddleLeft, light, false);
+            sSkName.fontStyle = FontStyle.Bold;
+            sSkName.clipping = TextClipping.Clip;
+            sSkInfo = TextStyle(17, TextAnchor.UpperLeft, new Color(0.8f, 0.82f, 0.88f), true);
+            sSkInfo.clipping = TextClipping.Clip;
+            sSkTag = TextStyle(15, TextAnchor.MiddleLeft, light, false);
+            sSkTag.fontStyle = FontStyle.Bold;
+            sSkTag.clipping = TextClipping.Clip;
+            sSkLv = TextStyle(18, TextAnchor.MiddleRight, Gold, false);
+            sSkLv.fontStyle = FontStyle.Bold;
 
             var border = new Color(0.62f, 0.58f, 0.46f, 0.9f);
             bxPanel = BoxStyle(Art.UiBox("panneau", new Color(0.04f, 0.05f, 0.10f, 0.78f), border));
@@ -1027,7 +1069,7 @@ namespace Brumeval
 
             // L'aide clavier n'a de sens que sur ordinateur.
             if (!Application.isMobilePlatform)
-                GUI.Label(new Rect(20, VH - 64, vw - 40, 28), "Clavier : ZQSD ou flèches · Espace attaque · Maj esquive ou bond · 1-2-3 compétences · R potion · E parler · Tab héros · Échap menu", sCenterSmall);
+                GUI.Label(new Rect(20, VH - 64, vw - 40, 28), "Clavier : ZQSD ou flèches · Espace attaque · Maj mobilité · 1-2 compétences · 3 ultime · R potion · E parler · Tab héros · Échap menu", sCenterSmall);
             GUI.Label(new Rect(20, VH - 36, vw - 40, 28), Database.Version, sCenterSmall);
         }
 
@@ -1273,15 +1315,6 @@ namespace Brumeval
             return Tap(hit);
         }
 
-        /// Compétence montrée à la ligne « i » du panneau. Il n'y a que 3 lignes : pour une classe qui a une
-        /// compétence de mobilité (le Bond du Barbare), celle-ci prend la place du passif.
-        static SkillDef PickSkill(ClassDef c, int i)
-        {
-            var sk = c.skills[i];
-            if (c.mobility != null && sk.kind == SkillKind.Passive) return c.mobility;
-            return sk;
-        }
-
         /// Panneau de droite : nom, rôle, phrase d'accroche, 4 barres, 3 compétences, bouton de départ.
         /// « a » et « shift » : fondu et léger glissement du contenu quand on change de héros.
         void DrawPickPanel(Rect panel, ClassDef c, float a, float shift)
@@ -1329,9 +1362,10 @@ namespace Brumeval
             y += gap;
 
             // Compétences : nom et une courte description.
-            for (int i = 0; i < 3 && i < c.skills.Length; i++)
+            // Les 3 compétences à montrer sont choisies dans Database (ClassDef.showcase).
+            for (int i = 0; i < 3 && i < c.showcase.Length; i++)
             {
-                var sk = PickSkill(c, i);
+                var sk = c.showcase[i];
                 Tint(texDisc, new Rect(x, y + 4f, 16f, 16f), new Color(c.color.r, c.color.g, c.color.b, a));
                 GUI.color = white;
                 GUI.Label(new Rect(x + 26f, y, w - 26f, 24f), sk.name, sPickSkill);
@@ -1369,6 +1403,8 @@ namespace Brumeval
             }
 
             DrawSmallButton(rMenu, "Menu", pMenu);
+            // Une compétence débloquée pas encore regardée : le bouton Menu clignote en doré.
+            if (AnyUnseen() && Mathf.Repeat(Time.unscaledTime, 1f) < 0.6f) Box(rMenu, bxGold);
             DrawSmallButton(rSwitch, "Héros", pSwitch);
             DrawMiniMap(L);
             bandBottom = topY;
@@ -1394,46 +1430,24 @@ namespace Brumeval
                 Tint(texDisc, Around(joyHome, 76f), new Color(1f, 1f, 1f, a * 0.5f));
             }
 
-            // Compétences
+            // Barre de combat : compétence 1, compétence 2, emplacement doré, mobilité. Un emplacement vide n'est pas dessiné.
             if (L != null)
             {
-                for (int i = 0; i < 3 && i < L.cls.skills.Length; i++)
-                {
-                    var sk = L.cls.skills[i];
-                    var r = rSkill[i];
-                    bool passive = sk.kind == SkillKind.Passive;
-                    float left = L.cdReady[i] - Time.time;
-                    float cd = passive || sk.cooldown <= 0f ? 0f : Mathf.Clamp01(left / sk.cooldown);
-                    bool disabled = passive || L.dead || L.mp < sk.mp;
-                    Disc(r, L.cls.color, pSkill[i] && !disabled, disabled, cd);
-                    if (cd > 0f)
-                    {
-                        // En recharge : les secondes restantes, en gros.
-                        Shadow(r, tCd[i].Of(L, Mathf.CeilToInt(left), "", "", ""), sDiscBig);
-                    }
-                    else
-                    {
-                        if (sk.hudLabel == null) SkillLabel(sk);
-                        sSkill.fontSize = sk.hudSize;
-                        Shadow(new Rect(r.x + 6, r.y + 12, r.width - 12, r.height - 36), sk.hudLabel, sSkill);
-                        string cost = passive ? "passif" : tCost[i].Of(sk, Mathf.RoundToInt(sk.mp), "", "", " PM");
-                        var old = GUI.color;
-                        GUI.color = passive ? new Color(0.8f, 0.8f, 0.8f) : new Color(0.65f, 0.8f, 1f);
-                        GUI.Label(new Rect(r.x, r.yMax - 30, r.width, 20), cost, sBarNum);
-                        GUI.color = old;
-                    }
-                }
-
-                if (L.cls.mobility != null) DrawLeapButton(L, L.cls.mobility);
-                else
-                {
-                    float dl = L.dodgeReady - Time.time;
-                    Disc(rDodge, new Color(0.55f, 0.8f, 0.95f), pDodge, L.dead, Mathf.Clamp01(dl / Actor.DodgeCooldown));
-                    Shadow(rDodge, "Esquive", sDisc);
-                }
+                for (int i = 0; i < 3; i++) DrawBarButton(L, Database.SlotSkill1 + i, rSkill[i], pSkill[i], i);
+                DrawBarButton(L, Database.SlotMove, rDodge, pDodge, 3);
             }
-            Disc(rAttack, new Color(0.95f, 0.4f, 0.3f), pAttack, false, 0f);
-            Shadow(rAttack, "Attaque", sDiscBig);
+            // Gros bouton : « Attaque », ou « Parler » (doré) quand un PNJ est à portée et qu'aucun ennemi n'est proche.
+            if (talkMode)
+            {
+                Disc(rAttack, Gold, pAttack, false, 0f);
+                Tint(texRing, Scaled(rAttack, 1.06f + 0.03f * Mathf.Sin(Time.unscaledTime * 5f)), Gold);
+                Shadow(rAttack, "Parler", sDiscBig);
+            }
+            else
+            {
+                Disc(rAttack, new Color(0.95f, 0.4f, 0.3f), pAttack, L != null && L.dead, 0f);
+                Shadow(rAttack, "Attaque", sDiscBig);
+            }
 
             // Potions
             int nSoin = g.Count("potion_soin"), nMana = g.Count("potion_mana");
@@ -1443,47 +1457,106 @@ namespace Brumeval
             Disc(rMana, new Color(0.3f, 0.5f, 0.95f), pMana && nMana > 0, nMana == 0, 0f);
             Shadow(new Rect(rMana.x, rMana.y + 14, rMana.width, 26), "Mana", sDisc);
             GUI.Label(new Rect(rMana.x, rMana.y + 42, rMana.width, 22), tMana.Of(null, nMana, "", "x", ""), sBarNum);
-
-            if (npcNear)
-            {
-                var r = pTalk ? Scaled(rTalk, 0.95f) : rTalk;
-                Box(r, bxDark);
-                Box(r, bxGold);
-                Shadow(r, "Parler", sCenter);
-            }
         }
 
-        /// Bouton du Bond (à la place de l'Esquive) : une pastille par charge, et un anneau doré qui monte autour
-        /// du bouton pendant qu'une charge revient. Sans aucune charge, le bouton est grisé et se vide comme une recharge.
-        void DrawLeapButton(Actor L, SkillDef sk)
+        bool AnyUnseen()
         {
-            int n = L.LeapCharges;
-            float prog = L.LeapProgress;
-            bool empty = n <= 0;
-            Disc(rDodge, L.cls.color, pDodge && !empty && !L.dead, L.dead || empty, empty ? 1f - prog : 0f);
+            var party = g.party;
+            for (int i = 0; i < party.Count; i++) if (party[i].HasUnseen) return true;
+            return false;
+        }
 
-            if (n < sk.charges && !L.dead)
+        /// Bouton rond d'un emplacement de la barre de combat. Recharge simple : remplissage sombre et secondes
+        /// restantes. Plusieurs charges (Bond, Esquive au palier 5) : une pastille par charge et un anneau doré qui
+        /// monte pendant qu'une charge revient. Ultime : contour doré, anneau de recharge doré, et le bouton pulse
+        /// lentement quand il est prêt. « cache » : numéro des textes mis en cache pour ce bouton.
+        void DrawBarButton(Actor L, int slot, Rect r, bool pressed, int cache)
+        {
+            int idx = L.bar[slot];
+            if (idx < 0) return;
+            var sk = L.cls.skills[idx];
+            bool ult = sk.cat == SkillCat.Ultime;
+            int max = L.MaxCharges(idx), n = L.Charges(idx);
+            float prog = L.ChargeProgress(idx), left = L.ChargeLeft(idx);
+            float cost = L.Cost(idx);
+            bool empty = n <= 0;
+            bool disabled = L.dead || empty || L.mp < cost;
+            Color col = slot == Database.SlotMove && sk.kind == SkillKind.Dodge ? new Color(0.55f, 0.8f, 0.95f) : L.cls.color;
+            Disc(r, col, pressed && !disabled, disabled, empty ? 1f - prog : 0f);
+
+            if (slot == Database.SlotUlt)
             {
-                // L'anneau se dessine de bas en haut : on ne montre que la part déjà revenue.
-                var rr = Scaled(rDodge, LeapRingScale);
+                // Emplacement doré : contour doré pour un ultime, gris pour une compétence ordinaire (avant le niveau 5).
+                Color edge = ult ? Gold : new Color(0.7f, 0.72f, 0.78f, 0.9f);
+                var rr = Scaled(r, LeapRingScale);
+                if (ult && empty && !L.dead)
+                {
+                    // En recharge : l'anneau doré se dessine de bas en haut, à mesure que l'ultime revient.
+                    Tint(texRing, rr, new Color(edge.r, edge.g, edge.b, 0.25f));
+                    float h = rr.height * Mathf.Clamp01(prog);
+                    GUI.BeginGroup(new Rect(rr.x, rr.yMax - h, rr.width, h));
+                    Tint(texRing, new Rect(0f, h - rr.height, rr.width, rr.height), edge);
+                    GUI.EndGroup();
+                }
+                else if (ult && !disabled)
+                {
+                    // Prêt : pulsation lente.
+                    float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 2.2f);
+                    Tint(texGlow, Scaled(r, 1.5f), new Color(Gold.r, Gold.g, Gold.b, 0.18f + 0.22f * pulse));
+                    Tint(texRing, Scaled(r, LeapRingScale + 0.05f * pulse), edge);
+                }
+                else Tint(texRing, rr, edge);
+            }
+            else if (max > 1 && n < max && !L.dead)
+            {
+                // Charges : l'anneau se dessine de bas en haut, on ne montre que la part déjà revenue.
+                var rr = Scaled(r, LeapRingScale);
                 float h = rr.height * Mathf.Clamp01(prog);
                 GUI.BeginGroup(new Rect(rr.x, rr.yMax - h, rr.width, h));
                 Tint(texRing, new Rect(0f, h - rr.height, rr.width, rr.height), Gold);
                 GUI.EndGroup();
             }
 
-            Shadow(new Rect(rDodge.x, rDodge.y + 12f, rDodge.width, 34f), sk.name, sDisc);
-
-            float total = sk.charges * LeapDot + (sk.charges - 1) * LeapDotGap;
-            float x0 = rDodge.center.x - total * 0.5f, y = rDodge.yMax - 16f - LeapDot;
-            for (int i = 0; i < sk.charges; i++)
+            if (empty && max <= 1)
             {
-                var dot = new Rect(x0 + i * (LeapDot + LeapDotGap), y, LeapDot, LeapDot);
-                Tint(texDisc, dot, new Color(0f, 0f, 0f, 0.65f));
-                if (i < n) Tint(texDisc, Scaled(dot, 0.78f), Gold);
-                // La charge qui revient grossit dans sa pastille.
-                else if (i == n && !L.dead) Tint(texDisc, Scaled(dot, 0.78f * Mathf.Clamp01(prog)), new Color(Gold.r, Gold.g, Gold.b, 0.6f));
+                // En recharge : les secondes restantes, en gros.
+                Shadow(r, tCd[cache].Of(L, Mathf.CeilToInt(left), "", "", ""), sDiscBig);
+                return;
             }
+
+            if (sk.hudLabel == null) SkillLabel(sk);
+            sSkill.fontSize = sk.hudSize;
+            Shadow(new Rect(r.x + 6, r.y + 12, r.width - 12, r.height - 36), sk.hudLabel, sSkill);
+
+            if (max > 1)
+            {
+                // Une pastille par charge ; celle qui revient grossit dans son rond.
+                float total = max * LeapDot + (max - 1) * LeapDotGap;
+                float x0 = r.center.x - total * 0.5f, y = r.yMax - 16f - LeapDot;
+                for (int i = 0; i < max; i++)
+                {
+                    var dot = new Rect(x0 + i * (LeapDot + LeapDotGap), y, LeapDot, LeapDot);
+                    Tint(texDisc, dot, new Color(0f, 0f, 0f, 0.65f));
+                    if (i < n) Tint(texDisc, Scaled(dot, 0.78f), Gold);
+                    else if (i == n && !L.dead) Tint(texDisc, Scaled(dot, 0.78f * Mathf.Clamp01(prog)), new Color(Gold.r, Gold.g, Gold.b, 0.6f));
+                }
+                return;
+            }
+
+            // Sous le nom : le coût en PM, ou « Ultime ».
+            var old = GUI.color;
+            var line = new Rect(r.x, r.yMax - 30, r.width, 20);
+            if (ult)
+            {
+                GUI.color = Gold;
+                GUI.Label(line, "Ultime", sBarNum);
+            }
+            else if (cost > 0f)
+            {
+                GUI.color = new Color(0.65f, 0.8f, 1f);
+                GUI.Label(line, tCost[cache].Of(sk, Mathf.RoundToInt(cost), "", "", " PM"), sBarNum);
+            }
+            GUI.color = old;
         }
 
         void DrawSmallButton(Rect r, string label, bool pressed)
@@ -1510,9 +1583,9 @@ namespace Brumeval
             }
             else Tint(texDisc, fr, p.cls.color);
             if (p.dead) Shadow(fr, "K.O.", sBarNum);
-            else if (p.skillPoints > 0 && Mathf.Repeat(Time.unscaledTime, 1f) < 0.65f)
+            else if (p.HasUnseen && Mathf.Repeat(Time.unscaledTime, 1f) < 0.65f)
             {
-                // Point de compétence à dépenser : pastille dorée qui clignote.
+                // Nouvelle compétence à regarder dans le menu : pastille dorée qui clignote.
                 var dot = new Rect(fr.xMax - 16, fr.y - 4, 22, 22);
                 Tint(texDisc, dot, Gold);
                 GUI.color = Color.black;
@@ -1610,7 +1683,7 @@ namespace Brumeval
             // Zone de jeu libre : à droite de la manette, à gauche des boutons ronds,
             // sous les bandeaux du haut et la mini-carte, au-dessus des potions.
             float x0 = joyHome.x + JoyR + 30f, x1 = rSkill[0].x - 40f;
-            float y0 = rMini.yMax + 50f, y1 = rTalk.y - 30f;
+            float y0 = rMini.yMax + 50f, y1 = rPotion.y - 30f;
             if (x1 - x0 < 60f || y1 - y0 < 60f) return;
 
             // On part du héros à l'écran (ramené dans la zone libre) et on avance dans la direction jusqu'au bord de la zone.
@@ -1784,7 +1857,8 @@ namespace Brumeval
                 {
                     var p = g.party[i];
                     var r = new Rect(12 + i * 216, top, 208, 52);
-                    if (Btn(r, p.skillPoints > 0 ? p.displayName + " (+" + p.skillPoints + ")" : p.displayName, sTab)) { menuHero = i; ResetList(); }
+                    // « (nouveau) » : ce héros a une compétence débloquée pas encore regardée.
+                    if (Btn(r, menuTab == TabSkills && p.HasUnseen ? p.displayName + " (nouveau)" : p.displayName, sTab)) { menuHero = i; ResetList(); }
                     if (i == menuHero) Box(r, bxGold);
                 }
                 top += 64f;
@@ -1825,55 +1899,345 @@ namespace Brumeval
             Bar(new Rect(x, a.y + 108, Mathf.Min(420f, w), 10), need > 0 ? (float)h.xp / need : 0f, Gold);
             string t = "PV " + Mathf.CeilToInt(h.hp) + " / " + Mathf.RoundToInt(h.maxHp) + "     PM " + Mathf.FloorToInt(h.mp) + " / " + Mathf.RoundToInt(h.maxMp) + "\n"
                 + "Attaque " + Mathf.RoundToInt(h.atk) + "     Défense " + Mathf.RoundToInt(h.def) + "     Critique " + Mathf.RoundToInt(h.crit * 100f) + " %\n"
-                + "Points de compétence : " + h.skillPoints + "\n"
                 + "Or du groupe : " + g.gold;
-            GUI.Label(new Rect(x, a.y + 130, w, 170), t, sText);
+            GUI.Label(new Rect(x, a.y + 130, w, 130), t, sText);
+            // Raccourci vers la barre de combat du héros.
+            if (Btn(new Rect(x, a.y + 270, Mathf.Min(360f, w), 64), "Compétences de " + h.displayName)) { menuTab = TabSkills; ResetList(); }
         }
 
+        /// Menu Compétences : à gauche la barre du héros (6 emplacements), au milieu les compétences que
+        /// l'emplacement choisi peut recevoir, à droite la fiche de la compétence choisie. Tout se fait en
+        /// touchant : un emplacement, une compétence, puis « Équiper » (ou la compétence une 2e fois).
+        /// Les compagnons se règlent de la même façon, par leur onglet.
         void DrawSkills(Actor h, Rect a)
         {
-            GUI.Label(new Rect(a.x, a.y, a.width, 28), "Points à répartir : " + h.skillPoints + "   ·   niveau max 5   ·   « IA » règle l'usage quand tu ne contrôles pas ce héros", sSmall);
-            var la = new Rect(a.x, a.y + 34, a.width, a.height - 34);
+            if (!ReferenceEquals(h, skHero))
+            {
+                skHero = h;
+                skSlot = Database.SlotSkill1;
+                skSel = h.bar[skSlot];
+            }
+            skSlot = Mathf.Clamp(skSlot, 0, Database.BarSlots - 1);
+            if (skSel >= h.cls.skills.Length) skSel = -1;
+
+            const float gap = 10f;
+            float wl = Mathf.Floor(a.width * 0.30f), wm = Mathf.Floor(a.width * 0.34f);
+            float wr = a.width - wl - wm - gap * 2f;
+            var cl = new Rect(a.x, a.y, wl, a.height);
+            var cm = new Rect(cl.xMax + gap, a.y, wm, a.height);
+            var cr = new Rect(cm.xMax + gap, a.y, wr, a.height);
+
+            // --- Colonne de gauche : la barre du héros.
+            float rowGap = 4f;
+            float rowH = Mathf.Min(SkRowH, (cl.height - 58f - 8f - rowGap * 5f) / Database.BarSlots);
+            for (int slot = 0; slot < Database.BarSlots; slot++)
+            {
+                var r = new Rect(cl.x, cl.y + slot * (rowH + rowGap), cl.width, rowH);
+                int idx = h.bar[slot];
+                var cat = Database.SlotCat(slot);
+                Box(r, bxDark);
+                if (slot == skSlot) Box(r, bxGold);
+                float ic = Mathf.Min(52f, rowH - 16f);
+                var icon = new Rect(r.x + 10f, r.center.y - ic * 0.5f, ic, ic);
+                SkillIcon(icon, h, idx >= 0 ? h.cls.skills[idx].cat : cat, idx < 0);
+                float tx = icon.xMax + 10f, twd = r.xMax - 8f - tx;
+                var old = GUI.color;
+                GUI.color = CatColors[(int)cat];
+                GUI.Label(new Rect(tx, r.y + 6f, twd, 20f), Database.SlotNames[slot], sSkTag);
+                GUI.color = old;
+                if (idx >= 0)
+                {
+                    GUI.Label(new Rect(tx, r.y + 26f, twd - 66f, rowH - 32f), h.cls.skills[idx].name, sSkName);
+                    GUI.Label(new Rect(r.xMax - 76f, r.y + 26f, 66f, rowH - 32f), LvText[Mathf.Clamp(h.skillLv[idx], 1, 10)], sSkLv);
+                }
+                else
+                {
+                    GUI.color = new Color(1f, 1f, 1f, 0.45f);
+                    GUI.Label(new Rect(tx, r.y + 26f, twd, rowH - 32f), "vide", sSkName);
+                    GUI.color = old;
+                }
+                // Pastille dorée : une compétence pas encore regardée attend dans cette catégorie.
+                if (h.UnseenIn(slot) && Mathf.Repeat(Time.unscaledTime, 1f) < 0.65f) Tint(texDisc, new Rect(r.xMax - 22f, r.y + 6f, 14f, 14f), Gold);
+                if (Tap(r))
+                {
+                    skSlot = slot;
+                    skSel = h.bar[slot];
+                    scroll = Vector2.zero;
+                }
+            }
+            if (Btn(new Rect(cl.x, cl.yMax - 58f, cl.width, 58f), "Barre conseillée", sTab))
+            {
+                h.ApplyRecommended();
+                skSel = h.bar[skSlot];
+            }
+
+            // --- Colonne du milieu : les compétences de la catégorie de l'emplacement choisi.
+            var slotCat = Database.SlotCat(skSlot);
+            var oldc = GUI.color;
+            GUI.color = CatColors[(int)slotCat];
+            GUI.Label(new Rect(cm.x + 4f, cm.y, cm.width - 8f, 28f), Database.CatLists[(int)slotCat], sSkTag);
+            GUI.color = oldc;
+            var la = new Rect(cm.x, cm.y + 32f, cm.width, cm.height - 32f);
             BeginList(la);
-            float lw = la.width - 8f;
-            float y = 0f;
+            float lw = la.width - 8f, y = 0f;
+            int equip = -1;
             for (int i = 0; i < h.cls.skills.Length; i++)
             {
                 var sk = h.cls.skills[i];
-                var r = new Rect(0, y, lw, 116);
+                if (!h.AcceptsCat(skSlot, sk.cat)) continue;
+                bool locked = !h.Unlocked(i);
+                var r = new Rect(0f, y, lw, SkCardH);
                 Box(r, bxDark);
-                float textW = r.width - 32 - 400;
-                GUI.Label(new Rect(r.x + 16, r.y + 8, textW, 32), sk.name + "  —  niveau " + h.skillLv[i], sText);
-                string info = sk.desc + (sk.kind == SkillKind.Passive ? "" : "  (" + sk.mp + " PM, recharge " + sk.cooldown + " s)");
-                GUI.Label(new Rect(r.x + 16, r.y + 44, textW, 66), info, sSmall);
-                if (h.skillPoints > 0 && h.skillLv[i] < 5)
+                if (i == skSel) Box(r, bxGold);
+                var icon = new Rect(r.x + 10f, r.y + 16f, 52f, 52f);
+                SkillIcon(icon, h, sk.cat, locked);
+                if (locked) DrawLock(new Rect(icon.center.x - 11f, icon.center.y - 13f, 22f, 26f));
+                float tx = icon.xMax + 10f, twd = r.xMax - 10f - tx;
+                var old = GUI.color;
+                if (locked) GUI.color = new Color(1f, 1f, 1f, 0.55f);
+                GUI.Label(new Rect(tx, r.y + 8f, twd - 70f, 28f), sk.name, sSkName);
+                if (locked)
                 {
-                    if (Btn(new Rect(r.xMax - 396, r.y + 24, 180, 68), "Apprendre +"))
+                    // Bloquée : le nom reste lisible, avec le niveau qui l'ouvrira.
+                    GUI.Label(new Rect(tx, r.y + 40f, twd, 34f), sk.lockText, sSkInfo);
+                }
+                else
+                {
+                    GUI.Label(new Rect(r.xMax - 80f, r.y + 8f, 70f, 28f), LvText[Mathf.Clamp(h.skillLv[i], 1, 10)], sSkLv);
+                    int at = h.SlotOf(i);
+                    if (at >= 0)
                     {
-                        h.skillLv[i]++;
-                        h.skillPoints--;
-                        h.Recompute(false);
+                        GUI.color = Gold;
+                        GUI.Label(new Rect(tx, r.y + 44f, twd, 24f), "ÉQUIPÉE", sSkTag);
                     }
+                    else if (!h.skillSeen[i])
+                    {
+                        GUI.color = new Color(0.6f, 1f, 0.6f);
+                        GUI.Label(new Rect(tx, r.y + 44f, twd, 24f), "NOUVEAU", sSkTag);
+                    }
+                    else GUI.Label(new Rect(tx, r.y + 40f, twd, 34f), "Touche pour voir la fiche", sSkInfo);
                 }
-                if (sk.kind != SkillKind.Passive)
+                GUI.color = old;
+                if (Tap(r))
                 {
-                    if (Btn(new Rect(r.xMax - 206, r.y + 24, 190, 68), "IA : " + AiNames[h.aiMode[i]]))
-                        h.aiMode[i] = (h.aiMode[i] + 1) % 3;
+                    // Toucher une 2e fois la compétence déjà choisie l'équipe directement.
+                    if (i == skSel && !locked && h.bar[skSlot] != i) equip = i;
+                    skSel = i;
                 }
-                y += 126f;
+                y += SkCardH + 6f;
             }
-            // Compétence de mobilité (le Bond du Barbare) : toujours disponible, sans niveau ni réglage d'IA.
-            var mb = h.cls.mobility;
-            if (mb != null)
+            if (y < 1f)
             {
-                var r = new Rect(0, y, lw, 116);
-                Box(r, bxDark);
-                GUI.Label(new Rect(r.x + 16, r.y + 8, r.width - 32, 32), mb.name + "  —  mobilité (bouton à la place de l'Esquive)", sText);
-                string info = mb.desc + "  (" + mb.charges + " charges, une toutes les " + mb.cooldown + " s, sans PM)";
-                GUI.Label(new Rect(r.x + 16, r.y + 44, r.width - 32, 66), info, sSmall);
-                y += 126f;
+                GUI.Label(new Rect(4f, 0f, lw - 8f, 60f), "Aucune compétence de cette catégorie pour l'instant.", sSkInfo);
+                y = 64f;
             }
             EndList(y);
+            if (equip >= 0 && h.Equip(skSlot, equip)) Toast(h.cls.skills[equip].name + " équipée");
+
+            // --- Colonne de droite : la fiche.
+            Box(cr, bxDark);
+            if (skSel < 0)
+            {
+                GUI.Label(new Rect(cr.x + 16f, cr.y + 16f, cr.width - 32f, 120f), "Touche un emplacement à gauche, puis une compétence au milieu pour voir sa fiche et l'équiper.", sSkInfo);
+                return;
+            }
+            DrawSkillCard(h, skSel, cr);
+        }
+
+        /// Icône ronde d'une compétence : disque à la couleur de la classe, contour à la couleur de la catégorie.
+        void SkillIcon(Rect r, Actor h, SkillCat cat, bool dim)
+        {
+            var c = h.cls.color;
+            float k = dim ? 0.25f : 0.6f;
+            Tint(texDisc, r, new Color(c.r * k, c.g * k, c.b * k, 0.95f));
+            var e = CatColors[(int)cat];
+            Tint(texRing, r, new Color(e.r, e.g, e.b, dim ? 0.45f : 1f));
+        }
+
+        /// Petit cadenas dessiné avec les formes de l'interface (anse en anneau, corps plein).
+        void DrawLock(Rect r)
+        {
+            var c = new Color(0.85f, 0.85f, 0.9f, 0.95f);
+            Tint(texRing, new Rect(r.x + 2f, r.y, r.width - 4f, r.width - 4f), c);
+            Panel(new Rect(r.x, r.y + r.height * 0.42f, r.width, r.height * 0.58f), c);
+        }
+
+        /// Refait les textes de la fiche quand la compétence montrée, son niveau, son XP ou l'attaque du héros changent.
+        void BuildSkillCard(Actor h, int i)
+        {
+            var sk = h.cls.skills[i];
+            int lv = h.skillLv[i], atk = Mathf.RoundToInt(h.atk);
+            if (ReferenceEquals(h, fHero) && i == fIdx && lv == fLv && h.skillXp[i] == fXp && atk == fAtk && h.level == fLevel) return;
+            fHero = h; fIdx = i; fLv = lv; fXp = h.skillXp[i]; fAtk = atk; fLevel = h.level;
+
+            fLevelText = "niveau " + lv + " / " + Database.SkillMaxLv;
+            fXpText = lv >= Database.SkillMaxLv ? "Max" : h.skillXp[i] + " / " + Database.SkillXpCost[lv - 1] + " XP";
+
+            // Effet, avec les vrais chiffres au niveau actuel.
+            float power = h.Power(i);
+            string num = "";
+            switch (sk.kind)
+            {
+                case SkillKind.Basic:
+                    num = "Dégâts : " + power.ToString("0.00") + " x ATQ (environ " + Mathf.RoundToInt(h.atk * power) + "). +" + Mathf.RoundToInt(sk.pmHit) + " PM par coup qui touche.";
+                    break;
+                case SkillKind.Whirl:
+                    int hits = sk.hits + (lv >= Database.SkillStep1 ? Database.TourbillonExtraHits : 0);
+                    num = hits + " coups de " + (power * sk.hitMult).ToString("0.00") + " x ATQ (environ " + Mathf.RoundToInt(h.atk * power * sk.hitMult) + " chacun).";
+                    break;
+                case SkillKind.Heal:
+                    num = "Soin : environ " + Mathf.RoundToInt(12f + h.atk * power * 1.5f) + " PV.";
+                    break;
+                case SkillKind.Shield:
+                    num = "Absorbe environ " + Mathf.RoundToInt(15f + h.atk * power * 1.5f) + " dégâts.";
+                    break;
+                case SkillKind.BuffAtk:
+                    num = "Bonus actuel : +" + Mathf.RoundToInt(Database.CriAtk * h.LvMult(i) * 100f) + " % d'attaque.";
+                    break;
+                case SkillKind.BuffCrit:
+                    num = "Bonus actuel : +" + Mathf.RoundToInt(Database.BenedictionCrit * h.LvMult(i) * 100f) + " % de critique.";
+                    break;
+                case SkillKind.Debuff:
+                    num = "Effet actuel : +" + Mathf.RoundToInt(Database.FaiblesseVuln * h.LvMult(i) * 100f) + " % de dégâts subis.";
+                    break;
+                case SkillKind.Taunt:
+                    num = "Durée actuelle : " + (sk.duration * h.LvMult(i)).ToString("0.0") + " s.";
+                    break;
+                case SkillKind.LineShot:
+                    num = "Dégâts : " + power.ToString("0.0") + " x ATQ sur le premier ennemi (environ " + Mathf.RoundToInt(h.atk * power) + "), " + (sk.power2 * h.LvMult(i)).ToString("0.0") + " x sur les suivants.";
+                    break;
+                case SkillKind.Meteor:
+                    num = "Dégâts : " + power.ToString("0.0") + " x ATQ (environ " + Mathf.RoundToInt(h.atk * power) + "), puis " + (sk.dot * h.LvMult(i)).ToString("0.00") + " x par seconde pendant " + sk.dotTime + " s.";
+                    break;
+                case SkillKind.MultiStrike:
+                    num = (lv >= Database.SkillStep1 ? Database.EntaillesP5 : sk.hits) + " frappes critiques de " + power.ToString("0.00") + " x ATQ (environ " + Mathf.RoundToInt(h.atk * power * Database.CritMult) + " chacune).";
+                    break;
+                case SkillKind.Dome:
+                    num = "Soin actuel : " + (Database.RempartHeal * h.LvMult(i) * 100f).ToString("0.0") + " % des PV par seconde.";
+                    break;
+                case SkillKind.Passive:
+                    if (sk.id == "rage") num = "Bonus actuel : +" + Mathf.RoundToInt((Database.RageBase + Database.RagePerLv * (lv - 1)) * 100f) + " % de dégâts.";
+                    else if (sk.id == "coups_critiques") num = "Bonus actuel : +" + Mathf.RoundToInt((Database.CritBase + Database.CritPerLv * (lv - 1)) * 100f) + " % de critique.";
+                    break;
+                case SkillKind.Dodge:
+                case SkillKind.SelfBuff:
+                case SkillKind.HealAll:
+                    break;
+                default:
+                    if (sk.power > 0f) num = "Dégâts : " + power.ToString("0.00") + " x ATQ (environ " + Mathf.RoundToInt(h.atk * power) + ").";
+                    break;
+            }
+            fBody = num.Length > 0 ? sk.desc + "\n" + num : sk.desc;
+
+            // Coût et recharge.
+            float cd = h.Cooldown(i);
+            int max = h.MaxCharges(i);
+            float cost = h.Cost(i);
+            if (sk.cat == SkillCat.Passif) fCost = "Toujours actif quand il est équipé";
+            else if (sk.cat == SkillCat.Attaque) fCost = "Sans PM, sans recharge";
+            else
+            {
+                fCost = cost > 0f ? Mathf.RoundToInt(cost) + " PM" : "Sans PM";
+                if (max > 1) fCost += " · " + max + " charges, une toutes les " + cd.ToString("0.0") + " s";
+                else if (cd > 0f) fCost += " · recharge " + cd.ToString("0.0") + " s";
+                if (sk.cat == SkillCat.Ultime) fCost += " (1 s de moins par ennemi tué)";
+            }
+
+            fNext = lv >= Database.SkillMaxLv ? "Niveau maximal atteint" : (sk.perLv.Length > 0 ? "Niveau suivant : " + sk.perLv : "");
+            fP5 = sk.p5.Length > 0 ? "Niv 5 : " + sk.p5 : "";
+            fP10 = sk.p10.Length > 0 ? "Niv 10 : " + sk.p10 : "";
+        }
+
+        /// Fiche d'une compétence : nom, catégorie, niveau, barre d'XP, effet chiffré, coût, paliers, et les deux
+        /// gros boutons (Équiper ou Retirer, réglage de l'IA).
+        void DrawSkillCard(Actor h, int i, Rect cr)
+        {
+            var sk = h.cls.skills[i];
+            bool locked = !h.Unlocked(i);
+            if (!locked) h.skillSeen[i] = true;        // montrée dans la fiche : elle n'est plus « nouvelle »
+            BuildSkillCard(h, i);
+            int lv = h.skillLv[i];
+            float x = cr.x + 16f, w = cr.width - 32f, y = cr.y + 10f;
+            var old = GUI.color;
+
+            GUI.color = Gold;
+            GUI.Label(new Rect(x, y, w, 32f), sk.name, sText);
+            GUI.color = CatColors[(int)sk.cat];
+            GUI.Label(new Rect(x, y + 32f, w * 0.5f, 22f), Database.CatNames[(int)sk.cat], sSkTag);
+            GUI.color = old;
+            if (locked)
+            {
+                GUI.Label(new Rect(x + w * 0.5f, y + 32f, w * 0.5f, 22f), sk.lockText, sSkLv);
+            }
+            else
+            {
+                GUI.Label(new Rect(x + w * 0.5f, y + 32f, w * 0.5f, 22f), fLevelText, sSkLv);
+            }
+            y += 60f;
+
+            // Barre d'XP chiffrée.
+            if (!locked)
+            {
+                float ratio = lv >= Database.SkillMaxLv ? 1f : (float)h.skillXp[i] / Database.SkillXpCost[lv - 1];
+                var br = new Rect(x, y, w, 20f);
+                Bar(br, ratio, Gold);
+                Shadow(br, fXpText, sBarNum);
+            }
+            y += 28f;
+
+            // Le texte occupe la place libre entre la barre d'XP et les boutons.
+            float bottom = cr.yMax - 12f - SkBtnH - 10f;
+            float stepH = 44f, lineH = 24f;
+            float bodyH = Mathf.Max(60f, bottom - y - lineH * 2f - stepH * 2f - 8f);
+            GUI.Label(new Rect(x, y, w, bodyH), fBody, sSkInfo);
+            y += bodyH;
+            GUI.color = new Color(0.65f, 0.8f, 1f);
+            GUI.Label(new Rect(x, y, w, lineH), fCost, sSkTag);
+            y += lineH;
+            GUI.color = new Color(0.8f, 0.82f, 0.88f);
+            GUI.Label(new Rect(x, y, w, lineH), fNext, sSkTag);
+            y += lineH + 4f;
+            // Paliers : gris tant qu'ils ne sont pas atteints, dorés une fois acquis.
+            GUI.color = !locked && lv >= Database.SkillStep1 ? Gold : new Color(0.62f, 0.63f, 0.68f);
+            GUI.Label(new Rect(x, y, w, stepH), fP5, sSkInfo);
+            y += stepH;
+            GUI.color = !locked && lv >= Database.SkillStep2 ? Gold : new Color(0.62f, 0.63f, 0.68f);
+            GUI.Label(new Rect(x, y, w, stepH), fP10, sSkInfo);
+            GUI.color = old;
+
+            // Boutons : Équiper ou Retirer à gauche, réglage de l'IA à droite.
+            float by = cr.yMax - 12f - SkBtnH, bw = (w - 10f) * 0.5f;
+            var b1 = new Rect(x, by, bw, SkBtnH);
+            var b2 = new Rect(x + bw + 10f, by, bw, SkBtnH);
+            if (locked)
+            {
+                Box(b1, bxPanel);
+                GUI.Label(b1, sk.lockText, sCenterSmall);
+                return;
+            }
+            int at = h.SlotOf(i);
+            if (h.bar[skSlot] == i)
+            {
+                // L'attaque de base ne se retire pas : on la remplace par une autre.
+                if (skSlot != Database.SlotAttack)
+                {
+                    if (Btn(b1, "Retirer")) h.Unequip(skSlot);
+                }
+                else
+                {
+                    Box(b1, bxPanel);
+                    GUI.Label(b1, "Équipée", sCenter);
+                }
+            }
+            else if (h.Accepts(skSlot, i))
+            {
+                if (Btn(b1, "Équiper") && h.Equip(skSlot, i)) Toast(sk.name + " équipée");
+            }
+            // L'IA ne se règle que pour ce qu'un compagnon peut choisir de lancer.
+            if (at >= 0 && sk.cat != SkillCat.Passif && sk.cat != SkillCat.Attaque)
+            {
+                if (Btn(b2, AiLabels[Mathf.Clamp(h.aiMode[i], 0, 2)])) h.aiMode[i] = (h.aiMode[i] + 1) % 3;
+            }
         }
 
         void DrawEquip(Actor h, Rect a)

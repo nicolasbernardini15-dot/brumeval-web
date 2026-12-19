@@ -12,12 +12,16 @@ namespace Brumeval
         public static int W, H;
         static bool[,] blocked;
         static char[,] cells;
+        static int[,] area;             // numéro de la partie de carte de chaque case (voir BuildAreas)
+        static readonly int[] AreaDx = { 1, -1, 0, 0 };
+        static readonly int[] AreaDy = { 0, 0, 1, -1 };
         static GameObject root;
         // Sorties de la carte en cours : carte de destination -> (somme x, somme y, nombre de cases).
         static readonly Dictionary<string, Vector3> exitAcc = new Dictionary<string, Vector3>();
+        // Centre de chaque case de sortie : sert à aider le héros à entrer dans le couloir (voir ExitNear).
+        static readonly List<Vector2> exitCells = new List<Vector2>();
 
         const string Blocking = "#~THDFLS";
-        const char Water = '~';
 
         public static Vector2 CellPos(int x, int row)
         {
@@ -44,19 +48,49 @@ namespace Brumeval
                 && !BlockedAt(p.x - r, p.y + r) && !BlockedAt(p.x + r, p.y + r);
         }
 
-        static bool SolidAt(float px, float py)
+        /// Vrai si « a » et « b » sont dans la même partie de la carte, c'est-à-dire reliées à pied. Un saut passe
+        /// par-dessus les obstacles : sans ce test, il pourrait poser le héros dans une clairière fermée (un morceau
+        /// de décor entouré d'arbres) dont il ne sortirait plus.
+        public static bool SameArea(Vector2 a, Vector2 b)
         {
-            int x = Mathf.RoundToInt(px), row = H - 1 - Mathf.RoundToInt(py);
-            if (blocked == null || x < 0 || x >= W || row < 0 || row >= H) return true;
-            return blocked[x, row] && cells[x, row] != Water;
+            int ra = AreaAt(a), rb = AreaAt(b);
+            return ra > 0 && ra == rb;
         }
 
-        /// Vrai si un mur (tout obstacle sauf l'eau, ou le bord de la carte) touche le carré de demi-côté « r »
-        /// autour de « p ». Un bond s'arrête devant un mur, alors qu'il peut survoler un coin d'étang.
-        public static bool Solid(Vector2 p, float r)
+        static int AreaAt(Vector2 p)
         {
-            return SolidAt(p.x - r, p.y - r) || SolidAt(p.x + r, p.y - r)
-                || SolidAt(p.x - r, p.y + r) || SolidAt(p.x + r, p.y + r);
+            int x = Mathf.RoundToInt(p.x), row = H - 1 - Mathf.RoundToInt(p.y);
+            if (area == null || x < 0 || x >= W || row < 0 || row >= H) return 0;
+            return area[x, row];
+        }
+
+        /// Numérote les parties de la carte reliées à pied (0 = case bloquée). Fait une fois au chargement.
+        static void BuildAreas()
+        {
+            area = new int[W, H];
+            var todo = new Queue<Vector2Int>();
+            int next = 0;
+            for (int row = 0; row < H; row++)
+            {
+                for (int x = 0; x < W; x++)
+                {
+                    if (blocked[x, row] || area[x, row] != 0) continue;
+                    next++;
+                    area[x, row] = next;
+                    todo.Enqueue(new Vector2Int(x, row));
+                    while (todo.Count > 0)
+                    {
+                        var c = todo.Dequeue();
+                        for (int k = 0; k < 4; k++)
+                        {
+                            int nx = c.x + AreaDx[k], ny = c.y + AreaDy[k];
+                            if (nx < 0 || nx >= W || ny < 0 || ny >= H || blocked[nx, ny] || area[nx, ny] != 0) continue;
+                            area[nx, ny] = next;
+                            todo.Enqueue(new Vector2Int(nx, ny));
+                        }
+                    }
+                }
+            }
         }
 
         /// Position (centre des cases) de la sortie qui mène à la carte « toMap ». Sert à la flèche d'objectif.
@@ -72,6 +106,24 @@ namespace Brumeval
             return false;
         }
 
+        /// Case de sortie la plus proche de « p », à « maxDist » au plus. Sert à faire glisser le héros dans un
+        /// couloir de sortie étroit quand la manette pousse vers lui.
+        public static bool ExitNear(Vector2 p, float maxDist, out Vector2 cell)
+        {
+            cell = Vector2.zero;
+            float best = maxDist * maxDist;
+            bool found = false;
+            for (int i = 0; i < exitCells.Count; i++)
+            {
+                float d = (exitCells[i] - p).sqrMagnitude;
+                if (d > best) continue;
+                best = d;
+                cell = exitCells[i];
+                found = true;
+            }
+            return found;
+        }
+
         /// Retire la carte en cours (retour à l'écran titre).
         public static void Unload()
         {
@@ -80,6 +132,7 @@ namespace Brumeval
             root = null;
             map = null;
             exitAcc.Clear();
+            exitCells.Clear();
             g.mobs.Clear();
             g.npcs.Clear();
         }
@@ -91,6 +144,7 @@ namespace Brumeval
             g.mobs.Clear();
             g.npcs.Clear();
             exitAcc.Clear();
+            exitCells.Clear();
 
             map = Database.Maps[id];
             H = map.rows.Length;
@@ -168,6 +222,7 @@ namespace Brumeval
                         Vector3 acc;
                         exitAcc.TryGetValue(exit.map, out acc);
                         exitAcc[exit.map] = acc + new Vector3(p.x, p.y, 1f);
+                        exitCells.Add(p);
                     }
 
                     string eid;
@@ -212,6 +267,16 @@ namespace Brumeval
                 }
             }
 
+            // Repère visible sur chaque sortie : flèche lumineuse au sol, et nom de la destination quand on approche.
+            foreach (var kv in exitAcc)
+            {
+                MapDef to;
+                if (kv.Value.z <= 0f || !Database.Maps.TryGetValue(kv.Key, out to)) continue;
+                var m = ExitMarker.Create(new Vector2(kv.Value.x / kv.Value.z, kv.Value.y / kv.Value.z), to.name);
+                m.transform.SetParent(root.transform, true);
+            }
+
+            BuildAreas();
             BuildMiniMap();
             g.mapId = id;
             g.PlaceParty(spawnPos);
@@ -250,6 +315,77 @@ namespace Brumeval
             sr.sprite = Art.Get("tuile_" + id, shape, color);
             sr.color = new Color(shade, shade, shade, 1f);
             sr.sortingOrder = order;
+        }
+    }
+
+    /// Repère d'une sortie de carte : halo et chevron lumineux qui pulsent au sol, pointés vers le bord de la
+    /// carte, et nom de la destination affiché quand le héros contrôlé approche.
+    public class ExitMarker : MonoBehaviour
+    {
+        const float ShowName = 4.5f;        // le nom apparaît à moins de 4,5 cases
+        const float Inset = 0.9f;           // le repère est dessiné un peu en retrait du bord, pour rester à l'écran
+        static readonly Color Light = new Color(0.6f, 0.9f, 1f, 1f);
+
+        SpriteRenderer glow, barA, barB;
+        GameObject label;
+
+        public static ExitMarker Create(Vector2 center, string destination)
+        {
+            // Sens de la flèche : vers le bord de carte le plus proche.
+            Vector2 d = Vector2.left;
+            float best = center.x;
+            if (World.W - 1 - center.x < best) { best = World.W - 1 - center.x; d = Vector2.right; }
+            if (center.y < best) { best = center.y; d = Vector2.down; }
+            if (World.H - 1 - center.y < best) d = Vector2.up;
+
+            var go = new GameObject("sortie " + destination);
+            go.transform.position = center - d * Inset;
+            var m = go.AddComponent<ExitMarker>();
+
+            var gl = new GameObject("halo");
+            gl.transform.SetParent(go.transform, false);
+            gl.transform.localScale = new Vector3(2.4f, 2.4f, 1f);
+            m.glow = gl.AddComponent<SpriteRenderer>();
+            m.glow.sprite = Art.Get("fx_halo", Shape.Glow, Color.white);
+            m.glow.sortingOrder = Fx.GroundOrder;
+
+            // Chevron : deux traits inclinés qui se rejoignent à la pointe.
+            float ang = Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg;
+            m.barA = Bar(go.transform, ang + 38f, d);
+            m.barB = Bar(go.transform, ang - 38f, d);
+
+            m.label = Art.WorldText(go.transform, destination, Light, 0.3f, new Vector3(0f, 0.75f, 0f)).gameObject;
+            m.label.SetActive(false);
+            return m;
+        }
+
+        static SpriteRenderer Bar(Transform parent, float angle, Vector2 d)
+        {
+            var b = new GameObject("trait");
+            b.transform.SetParent(parent, false);
+            float rad = angle * Mathf.Deg2Rad;
+            // Le trait part de la pointe (devant) et recule en biais.
+            Vector2 tip = d * 0.3f;
+            Vector2 back = new Vector2(Mathf.Cos(rad), Mathf.Sin(rad)) * 0.25f;
+            b.transform.localPosition = tip - back;
+            b.transform.localRotation = Quaternion.Euler(0f, 0f, angle);
+            b.transform.localScale = new Vector3(0.5f, 0.1f, 1f);
+            var sr = b.AddComponent<SpriteRenderer>();
+            sr.sprite = Art.White;
+            sr.sortingOrder = Fx.GroundOrder + 1;
+            return sr;
+        }
+
+        void Update()
+        {
+            float k = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 3f);
+            glow.color = new Color(Light.r, Light.g, Light.b, 0.18f + 0.14f * k);
+            var c = new Color(Light.r, Light.g, Light.b, 0.55f + 0.4f * k);
+            barA.color = c;
+            barB.color = c;
+            var L = Game.I != null ? Game.I.Leader : null;
+            bool near = L != null && ((Vector2)transform.position - L.Pos).sqrMagnitude < ShowName * ShowName;
+            if (label.activeSelf != near) label.SetActive(near);
         }
     }
 
