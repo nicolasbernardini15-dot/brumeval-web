@@ -590,6 +590,7 @@ namespace Brumeval
                 pic.sortingOrder = 2000 - Mathf.RoundToInt(restPos.y * 10f);
                 if (beam != null) beam.sortingOrder = pic.sortingOrder - 1;
                 Fx.Ring(restPos, 0.5f, new Color(tone.r, tone.g, tone.b, 0.5f), 0.25f);
+                if (gold <= 0) g.SfxOnce(Feel.SfxLootLand, null);      // un objet se pose (rien si le son manque)
                 return;
             }
 
