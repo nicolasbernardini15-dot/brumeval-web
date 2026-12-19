@@ -131,7 +131,7 @@ namespace Brumeval
         Vector2 lastPos, dodgeDir;
         public Vector2 knock;
         public float dodgeUntil;
-        GameObject bar, label;
+        GameObject hpBar, label;
         Transform barFill;
         float nextAttack, respawnAt, wanderUntil, nextAiSkill, nextSpecial, flashUntil, deathT;
         Vector2 wanderDir;
@@ -193,16 +193,16 @@ namespace Brumeval
             go.transform.localScale = Vector3.one * scale;
             a.baseScale = scale;
 
-            a.bar = new GameObject("barre");
-            a.bar.transform.SetParent(go.transform, false);
-            a.bar.transform.localPosition = new Vector3(0, 0.68f, 0);
-            var bg = a.bar.AddComponent<SpriteRenderer>();
+            a.hpBar = new GameObject("barre");
+            a.hpBar.transform.SetParent(go.transform, false);
+            a.hpBar.transform.localPosition = new Vector3(0, 0.68f, 0);
+            var bg = a.hpBar.AddComponent<SpriteRenderer>();
             bg.sprite = Art.White;
             bg.color = new Color(0, 0, 0, 0.7f);
             bg.sortingOrder = 5800;
-            a.bar.transform.localScale = new Vector3(0.9f, 0.1f, 1f);
+            a.hpBar.transform.localScale = new Vector3(0.9f, 0.1f, 1f);
             var fill = new GameObject("pv");
-            fill.transform.SetParent(a.bar.transform, false);
+            fill.transform.SetParent(a.hpBar.transform, false);
             var fs = fill.AddComponent<SpriteRenderer>();
             fs.sprite = Art.White;
             fs.color = team == Team.Party ? new Color(0.35f, 0.85f, 0.45f) : new Color(0.9f, 0.3f, 0.3f);
@@ -278,7 +278,7 @@ namespace Brumeval
             if (sheet != null) sr.sprite = sheet[0];
             else { sr.sprite = single; flipWhenRight = true; }
             halfH = half;
-            bar.transform.localPosition = new Vector3(0, half + 0.12f, 0);
+            hpBar.transform.localPosition = new Vector3(0, half + 0.12f, 0);
             ring.transform.localPosition = new Vector3(0, -half * 0.75f, 0);
             float rw = Mathf.Max(1.1f, half * 1.6f);
             ring.transform.localScale = new Vector3(rw, rw * 0.48f, 1f);
@@ -1098,7 +1098,7 @@ namespace Brumeval
             barFill.localScale = new Vector3(r, 1f, 1f);
             barFill.localPosition = new Vector3(-0.5f + r * 0.5f, 0, 0);
             bool showBar = !dead && (team == Team.Party || hp < maxHp);
-            if (bar.activeSelf != showBar) bar.SetActive(showBar);
+            if (hpBar.activeSelf != showBar) hpBar.SetActive(showBar);
 
             var L = Game.I != null ? Game.I.Leader : null;
             bool isLeader = L == this;
